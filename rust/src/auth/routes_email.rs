@@ -128,7 +128,7 @@ pub async fn sign_in(Fields(typed): Fields<SignIn>, visit: Visit) -> Answer {
     } else {
         Ok(sessions::sign_in(tx, &visit, &user).await?)
     };
-    limits::forgive_sign_in(auth.db.pool(), &address, &email).await?;
+    limits::forgive_sign_in(auth.db.pool(), &address, &email).await;
     if answer.is_err() {
         auth.mail_confirm(&address, &email, user.id).await;
     }
@@ -226,7 +226,7 @@ pub async fn finish_reset(Fields(typed): Fields<FinishReset>, visit: Visit) -> A
 
     visit.clear_cookie(Cookie::Session);
     auth.notify(&user, News::PasswordReset { linked, unlinked });
-    limits::forgive_reset(auth.db.pool(), &visit.address(), &link.email).await?;
+    limits::forgive_reset(auth.db.pool(), &visit.address(), &link.email).await;
     Ok(ok())
 }
 

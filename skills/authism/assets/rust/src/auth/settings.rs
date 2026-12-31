@@ -1,11 +1,10 @@
 //! What the environment says. Half a setting, or a dangerous one, stops the server.
 
-use std::env;
+use std::{env, sync::OnceLock};
 
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Map, Value};
-use tokio::sync::OnceCell;
 use url::{Host, Url};
 
 use super::{
@@ -274,7 +273,7 @@ fn clients(on_https: bool) -> Result<Vec<Client>, String> {
         }
         clients.push(Client {
             provider: read(filled_in(entry, &values))?,
-            found: OnceCell::new(),
+            found: OnceLock::new(),
             id: get(&var("client_id"))?.unwrap_or_default(),
             secret: get(&var("client_secret"))?.unwrap_or_default(),
             key,

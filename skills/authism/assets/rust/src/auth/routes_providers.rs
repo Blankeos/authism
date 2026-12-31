@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::{AnyConnection, FromRow};
 use url::form_urlencoded;
 
@@ -17,7 +17,7 @@ use super::{
     db::{self, User, now},
     limits,
     mail::News,
-    providers::{Client, Email, Person, Trade},
+    providers::{Client, Email, Person, Trade, read_json},
     refusal::Refusal,
     routes_email::create_user,
     secrets, sessions,
@@ -347,7 +347,7 @@ pub async fn form_back(State(auth): State<Auth>, request: Request, next: Next) -
 /// Apple tells the name only here, only the first time, inside JSON. The email beside it is unsigned, and
 /// stays out of the address.
 fn name_in(user: &str) -> Option<String> {
-    let user: Value = serde_json::from_str(user).ok()?;
+    let user = read_json(user.as_bytes())?;
     let parts = ["firstName", "lastName"].map(|part| user["name"][part].as_str());
     let name: Vec<_> = parts.into_iter().flatten().collect();
     Some(name.join(" ").chars().take(200).collect())

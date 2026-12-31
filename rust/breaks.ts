@@ -182,7 +182,7 @@ const BREAKS: Break[] = [
     ["limits.rs", "ELSE auth_limit.count + 1 END", "ELSE $4 + 1 END"],
     ["limits.rs", "    .bind(now)\n    .fetch_one", "    .bind(now)\n    .bind(before.unwrap_or(0))\n    .fetch_one"])),
   b("limits", "limits never end", ["limits.rs", /auth_limit\.resets_at <= \$3/g, "auth_limit.resets_at <= $$3 - 900000000"]),
-  b("limits", "a correct password doesn't clear the count", ["routes_email.rs", "    limits::forgive_sign_in(auth.db.pool(), &address, &email).await?;\n", ""]),
+  b("limits", "a correct password doesn't clear the count", ["routes_email.rs", "    limits::forgive_sign_in(auth.db.pool(), &address, &email).await;\n", ""]),
   b("limits", "the owner signing in hands out new guesses", ["routes_email.rs", "limits::forgive_sign_in(", "limits::forgive_reset("]),
   b("limits", "a reset leaves the account paused", ["routes_email.rs", "limits::forgive_reset(", "limits::forgive_sign_in("]),
   b("limits", "no limit per account from everywhere", ["limits.rs", "count(db, &sign_in_email_key(email), 100, DAY).await?;", ""]),

@@ -43,14 +43,14 @@ pub async fn count_start(db: &AnyPool, address: &str) -> Result<(), Refusal> {
 
 /// After a correct password. The count for the account from everywhere stays: otherwise the owner
 /// signing in would hand a guesser a new hundred.
-pub async fn forgive_sign_in(db: &AnyPool, address: &str, email: &str) -> Result<(), Refusal> {
-    forget(db, &sign_in_key(email, address)).await
+pub async fn forgive_sign_in(db: &AnyPool, address: &str, email: &str) {
+    forget(db, &sign_in_key(email, address)).await;
 }
 
 /// After a finished reset the old guesses are worth nothing.
-pub async fn forgive_reset(db: &AnyPool, address: &str, email: &str) -> Result<(), Refusal> {
-    forget(db, &sign_in_key(email, address)).await?;
-    forget(db, &sign_in_email_key(email)).await
+pub async fn forgive_reset(db: &AnyPool, address: &str, email: &str) {
+    forget(db, &sign_in_key(email, address)).await;
+    forget(db, &sign_in_email_key(email)).await;
 }
 
 fn sign_in_key(email: &str, address: &str) -> String {
@@ -91,7 +91,9 @@ async fn stop_if_full(db: &AnyPool, key: &str, most: i64) -> Result<(), Refusal>
     full.map_or(Ok(()), |resets_at| Err(Refusal::TooManyRequests(resets_at - now)))
 }
 
-async fn forget(db: &AnyPool, key: &str) -> Result<(), Refusal> {
-    sqlx::query("DELETE FROM auth_limit WHERE key = $1").bind(key).execute(db).await?;
-    Ok(())
+/// The sign-in or the reset is done by now, so a failure only goes to the log.
+async fn forget(db: &AnyPool, key: &str) {
+    if let Err(error) = sqlx::query("DELETE FROM auth_limit WHERE key = $1").bind(key).execute(db).await {
+        Refusal::from(error).log();
+    }
 }

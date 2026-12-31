@@ -72,7 +72,13 @@ impl Mailer {
                     .subject(mail.subject)
                     .multipart(MultiPart::alternative_plain_html(mail.text.clone(), html(&mail.text)))
                     .map_err(|error| error.to_string())?;
-                smtp.transport.send(message).await.map(|_| ()).map_err(|error| error.to_string())
+                let sent = smtp.transport.send(message).await;
+                // Only the number: a mail server's words often repeat the address, and could repeat a link.
+                sent.map(|_| ()).map_err(|error| match error.status() {
+                    Some(code) => format!("the mail server said {code}"),
+                    None if error.is_response() => "the mail server's answer can't be read".into(),
+                    None => error.to_string(),
+                })
             }
         }
     }
@@ -105,10 +111,8 @@ impl Auth {
             match db::user_by_email(auth.db.pool(), &email).await? {
                 Some(user) if user.is_unproven() && auth.settings.confirm_email => {
                     // Counted as a reset, and quietly nothing when those are used up.
-                    if limits::count_mail_to(auth.db.pool(), Purpose::ResetPassword, &email).await.is_ok() {
-                        auth.send_confirm(&email, &user.id).await?;
-                    }
-                    Ok(())
+                    limits::count_mail_to(auth.db.pool(), Purpose::ResetPassword, &email).await?;
+                    auth.send_confirm(&email, &user.id).await
                 }
                 Some(_) => auth.send(&email, already_have_one(&auth)).await,
                 None => {
@@ -155,8 +159,8 @@ impl Auth {
     /// For an account from before confirmation was on. It opens a reset, so whoever holds the inbox
     /// chooses the password, not whoever typed the address first.
     pub async fn mail_confirm(&self, address: &str, email: &str, user_id: String) {
-        if limits::count_mail(self.db.pool(), address, Purpose::ResetPassword, email).await.is_err() {
-            return;
+        if let Err(full) = limits::count_mail(self.db.pool(), address, Purpose::ResetPassword, email).await {
+            return full.log();
         }
         let (auth, email) = (self.clone(), email.to_owned());
         self.later("confirm mail", async move { auth.send_confirm(&email, &user_id).await });

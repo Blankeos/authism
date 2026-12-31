@@ -1,6 +1,8 @@
 //! Talking to a provider: where to send the browser, and who came back. What each one needs is in
 //! `providers.json`; nothing here knows any of them by name.
 
+use std::sync::OnceLock;
+
 use aws_lc_rs::{rand::SystemRandom, signature::EcdsaKeyPair};
 use base64::{
     Engine,
@@ -11,7 +13,6 @@ use reqwest::{
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Map, Value, json};
-use tokio::sync::OnceCell;
 use url::form_urlencoded;
 
 use super::{
@@ -34,7 +35,7 @@ pub struct Client {
     /// Its entry, with the settings filled in.
     pub provider: Provider,
     /// The entry of one that has its addresses in a discovery document, once that was read.
-    pub found: OnceCell<Provider>,
+    pub found: OnceLock<Provider>,
     pub id: String,
     /// Empty when there is a `key` to sign one with each time.
     pub secret: String,
@@ -190,7 +191,13 @@ impl Client {
                 ..self.provider.clone()
             })
         };
-        self.found.get_or_try_init(discover).await
+        if let Some(found) = self.found.get() {
+            return Ok(found);
+        }
+        // Everyone asks for themselves until one gets an answer. In line behind a silent issuer, the
+        // tenth would wait ten times as long.
+        let found = discover().await?;
+        Ok(self.found.get_or_init(|| found))
     }
 
     async fn trade_code(&self, http: &Http, provider: &Provider, trade: &Trade<'_>) -> Result<Value, String> {
@@ -250,8 +257,7 @@ impl Client {
     /// Connect Core 3.1.3.7). Never do this with an ID token from anywhere else.
     fn read_id_token(&self, provider: &Provider, token: &str, nonce: &str) -> Result<Value, String> {
         let claims = token.split('.').nth(1).and_then(|part| BASE64_URL_SAFE_NO_PAD.decode(part).ok());
-        let claims: Value =
-            claims.and_then(|json| serde_json::from_slice(&json).ok()).ok_or("the ID token can't be read")?;
+        let claims: Value = claims.and_then(|json| read_json(&json)).ok_or("the ID token can't be read")?;
         let told = json!({ "claims": claims });
         let now = now();
 
@@ -368,7 +374,10 @@ fn permanent_id(told: &Value, paths: &[String]) -> Result<String, String> {
     let parts: Option<Vec<String>> = paths
         .iter()
         .map(|path| match look(told, path)? {
-            Value::String(id) if !id.is_empty() && !id.contains('\0') => Some(id.clone()),
+            // U+FFFD stands for something unreadable, so two people could share it.
+            Value::String(id) if !id.is_empty() && !id.contains(['\0', char::REPLACEMENT_CHARACTER]) => {
+                Some(id.clone())
+            }
             Value::Number(id) => id.as_u64().filter(|id| *id <= MOST_EXACT).map(|id| id.to_string()),
             _ => None,
         })
@@ -449,5 +458,36 @@ async fn fetch(request: RequestBuilder, headers: HeaderMap) -> Result<Value, Str
         }
         body.extend_from_slice(&piece);
     }
-    serde_json::from_slice(&body).map_err(|_| "the answer isn't JSON".into())
+    read_json(&body).ok_or("the answer isn't JSON".into())
+}
+
+/// Forgives half a character, which serde_json doesn't: a name that a provider cut in the middle of an
+/// emoji would keep that person out. It becomes one `\u{fffd}`, as in a browser.
+pub fn read_json(json: &[u8]) -> Option<Value> {
+    let json = String::from_utf8_lossy(json);
+    serde_json::from_str(&json).or_else(|_| serde_json::from_str(&whole_characters(&json))).ok()
+}
+
+/// Replaces each `\ud83d` that has no other half.
+fn whole_characters(json: &str) -> String {
+    let unit = |text: &str| u16::from_str_radix(text.strip_prefix("\\u")?.get(..4)?, 16).ok();
+    let mut whole = String::with_capacity(json.len());
+    let mut rest = json;
+    while let Some(at) = rest.find('\\') {
+        let (before, escape) = rest.split_at(at);
+        whole += before;
+        let length = match unit(escape) {
+            Some(0xD800..=0xDBFF) if matches!(escape.get(6..).and_then(unit), Some(0xDC00..=0xDFFF)) => 12,
+            Some(0xD800..=0xDFFF) => {
+                whole.push(char::REPLACEMENT_CHARACTER);
+                rest = &escape[6..];
+                continue;
+            }
+            // The backslash and what it escapes, so that the second of two backslashes starts nothing.
+            _ => 1 + escape[1..].chars().next().map_or(0, char::len_utf8),
+        };
+        whole += &escape[..length];
+        rest = &escape[length..];
+    }
+    whole + rest
 }
