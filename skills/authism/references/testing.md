@@ -169,4 +169,4 @@ A few checks measure time. They try again when the machine is busy, but if one o
 
 ## Do the tests notice?
 
-We break Authism on purpose, [hundreds of ways](../assets/javascript/breaks.ts), one at a time, and check that a test fails each time. The checks for other sign-ins are tried on [a small app](../assets/suite/sample) with 30 holes that we can switch on. [How the suite is made](https://github.com/Blankeos/authism/blob/main/suite/README.md).
+We break Authism on purpose, [hundreds of ways](../assets/javascript/breaks.ts), one at a time, and check that a test fails each time. The checks for other sign-ins are tried on [a small app](../assets/suite/sample) with 31 holes that we can switch on. [How the suite is made](https://github.com/Blankeos/authism/blob/main/suite/README.md).
