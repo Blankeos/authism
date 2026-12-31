@@ -30,9 +30,23 @@ export const forgiveSignIn = (network: string, email: string) => forgive(`sign_i
 
 export const forgiveReset = (network: string, email: string) => forgive(`sign_in:${email}:${network}`, `sign_in_email:${email}`)
 
-export async function countMail(network: string, purpose: Purpose, email: string) {
-  await count({ key: `mail_address:${network}`, most: 20, seconds: HOUR })
-  await count({ key: `mail:${purpose}:${email}`, most: 5, seconds: HOUR })
+export const countAsker = (network: string) => count({ key: `mail_address:${network}`, most: 20, seconds: HOUR })
+
+/** `who` it is about: an address, or for a new address the user who asks and the address. */
+export const countMail = (purpose: Purpose, who: string) => count({ key: `mail:${purpose}:${who}`, most: 5, seconds: HOUR })
+
+/**
+ * Whether one more reset may go to this address. Asked only when a mail would really go out: counted earlier,
+ * a stranger could use them up while there is no account, and the owner would get none.
+ */
+export async function mayReset(email: string) {
+  try {
+    await countMail("reset_password", email)
+    return true
+  } catch (error) {
+    if (error instanceof Refusal) return false
+    throw error
+  }
 }
 
 /** Making accounts without a mail in between. */
