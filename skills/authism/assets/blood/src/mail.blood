@@ -61,7 +61,7 @@ pub fn send(s: Settings, to: str, letter: Letter) needs { Native, std.sys.Clock,
         return
     }
     let date = std.text.replace(http.format_date(std.sys.Clock.wall()), "GMT", "+0000")
-    let head = "From: ${smtp.from}\r\nTo: <$to>\r\nSubject: ${letter.subject}\r\nDate: $date\r\nMessage-ID: <${new_id()}@${domain_of(smtp.from_address)}>\r\nAuto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+    let head = "From: ${smtp.from}\r\nTo: <$to>\r\nSubject: ${if is_ascii(letter.subject) { letter.subject.clone() } else { encoded_words(letter.subject) }}\r\nDate: $date\r\nMessage-ID: <${new_id()}@${domain_of(smtp.from_address)}>\r\nAuto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
     let message = "$head${std.text.replace(letter.text, "\n", "\r\n")}"
     let scheme = if smtp.tls == .Tls { "smtps" } else { "smtp" }
     // The last part is how curl greets the server. Without it, it says this machine's name.
@@ -79,9 +79,16 @@ priv fn domain_of(address: str) -> str { std.text.split(address, "@")[1].clone()
 
 /// A name for a header: quoted, or encoded where it is not ASCII.
 pub fn header_words(name: str) -> str {
-    let plain = true
-    for b in bytes_of(name) { if b < 32 || b >= 127 { plain = false } }
-    if plain { return "\"${std.text.replace(std.text.replace(name, "\\", "\\\\"), "\"", "\\\"")}\"" }
+    if is_ascii(name) { return "\"${std.text.replace(std.text.replace(name, "\\", "\\\\"), "\"", "\\\"")}\"" }
+    encoded_words(name)
+}
+
+priv fn is_ascii(text: str) -> bool {
+    for b in bytes_of(text) { if b < 32 || b >= 127 { return false } }
+    true
+}
+
+priv fn encoded_words(name: str) -> str {
     // Each encoded word may be 75 characters long: 10 of any kind always fit.
     let words: Vec<str> = []
     let rest = name.clone()

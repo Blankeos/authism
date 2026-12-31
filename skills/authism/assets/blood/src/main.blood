@@ -1,4 +1,4 @@
-/// A small server around the auth: `/auth`, and one page for everything else.
+/// A small server around the auth: `/auth`, and the demo's pages for everything else.
 namespace authism
 
 /// How many requests may be worked on at once, and how many of those may be waiting for a provider.

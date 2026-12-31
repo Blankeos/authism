@@ -99,7 +99,7 @@ const BREAKS: Break[] = [
   b("providers", "another Microsoft tenant comes in", ["exchange", "if look_text(told, claim) != .Some(given)", "if false"]),
   b("providers", "the audience is ignored", ["exchange", "if !is_for(claims, p.client_id)", "if false"]),
   b("providers", "one of many audiences is enough", ["exchange", "if aud.len() != 1 { return false }", ""]),
-  b("providers", "an old ID token is fine", ["exchange", `(look_number(claims, "exp") ?? 0) <= time - 60`, "false"]),
+  b("providers", "an old ID token is fine", ["exchange", `(look_time(claims, "exp") ?? 0) <= time - 60`, "false"]),
   b("providers", "the nonce is ignored", ["exchange", `look_text(claims, "nonce") != .Some(nonce.clone())`, "false"]),
   b("providers", "a missing id becomes a word", ["exchange", `look_text(told, path) ?? ""`, `look_text(told, path) ?? "undefined"`]),
   b("providers", "ids run into each other", ["exchange", ` || (paths.len() > 1 && part.contains(":"))`, ""]),
@@ -152,7 +152,7 @@ const BREAKS: Break[] = [
   b("settings", "missing mail turns confirmation off", ["settings", `setting("AUTH_CONFIRM_EMAIL") ?? "on"`, `setting("AUTH_CONFIRM_EMAIL") ?? (if setting("SMTP_HOST") is .Some(_) { "on" } else { "off" })`]),
   b("settings", "plain http in production", ["settings", "if !https && !is_this_machine(read.host)", "if false"]),
   b("settings", "a pretend provider anywhere", ["settings", "if !is_this_machine(read_url(name, value)?.host)", "if false"]),
-  b("sign-in", "a password in the log", ["accounts", "    // An address in a bad form is nobody's.\n", "    std.sys.Stdio.eprintln(password)\n"], ["accounts", "pub fn sign_in(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs {", "pub fn sign_in(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { std.sys.Stdio,"], ["auth", "priv fn route(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs {", "priv fn route(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { std.sys.Stdio,"]),
+  b("sign-in", "a password in the log", ["accounts", "    // An address in a bad form is nobody's.\n", "    std.sys.Stdio.eprintln(password)\n"], ["accounts", "pub fn sign_in(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs {", "pub fn sign_in(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { std.sys.Stdio,"]),
   b("token", "a JWT that lives a day", ["tokens", "exp: time + 5 * MINUTE", "exp: time + DAY"]),
   b("token", "a JWT signed with another key", ["tokens", "let _ = Native.sign(mut signature, mut len, text, secret)", "let _ = Native.sign(mut signature, mut len, claims.sub, secret)"]),
 ]
