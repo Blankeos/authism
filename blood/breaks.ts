@@ -99,7 +99,7 @@ const BREAKS: Break[] = [
   b("providers", "another Microsoft tenant comes in", ["exchange", "if look_text(told, claim) != .Some(given)", "if false"]),
   b("providers", "the audience is ignored", ["exchange", "if !is_for(claims, p.client_id)", "if false"]),
   b("providers", "one of many audiences is enough", ["exchange", "if aud.len() != 1 { return false }", ""]),
-  b("providers", "an old ID token is fine", ["exchange", `(look_number(claims, "exp") ?? 0) <= time - 60`, "false"]),
+  b("providers", "an old ID token is fine", ["exchange", `(look_time(claims, "exp") ?? 0) <= time - 60`, "false"]),
   b("providers", "the nonce is ignored", ["exchange", `look_text(claims, "nonce") != .Some(nonce.clone())`, "false"]),
   b("providers", "a missing id becomes a word", ["exchange", `look_text(told, path) ?? ""`, `look_text(told, path) ?? "undefined"`]),
   b("providers", "ids run into each other", ["exchange", ` || (paths.len() > 1 && part.contains(":"))`, ""]),

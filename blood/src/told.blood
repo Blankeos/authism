@@ -34,6 +34,15 @@ pub fn look_number(told: std.json.Value, path: str) -> Option<i64> {
     found.as_i64()
 }
 
+/// A moment in seconds. An ID token may write it with a fraction.
+pub fn look_time(told: std.json.Value, path: str) -> Option<i64> {
+    let .Some(found) = look(told, path) else { return .None }
+    if found.as_i64() is .Some(whole) { return .Some(whole) }
+    let .Some(exact) = found.as_f64() else { return .None }
+    // Far from what an i64 holds, where turning it into one would stop the program.
+    if exact > 0.0 && exact < 1.0e15 { .Some(exact.to_i64()) } else { .None }
+}
+
 /// Blood has no way to add to a JSON value, so a new one is written out and read back.
 pub fn object_of(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
     let lines = ["${std.json.encode(key)}:${value.encode()}" for (key, value) in pairs]
