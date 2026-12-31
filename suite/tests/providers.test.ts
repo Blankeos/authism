@@ -37,7 +37,7 @@ describe.each(["google", "github"] as const)("%s", (provider) => {
     expect(back.headers.get("location")).toMatch(/^(http:\/\/localhost:\d+)?\/inbox\?tab=2$/)
     expect(first.jar.has("auth_flow")).toBe(false)
     const user = await first.user()
-    expect(user).toMatchObject({ email, name: "Ana Reyes", has_password: false, providers: [provider] })
+    expect(user).toMatchObject({ email, email_confirmed: true, name: "Ana Reyes", has_password: false, providers: [provider] })
 
     const second = app.browser()
     await app.through(second, provider, { id, email: newEmail("moved"), verified: false })

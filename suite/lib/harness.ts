@@ -63,6 +63,7 @@ export class App {
   origin = ""
   output = ""
   private secrets = new Set<string>()
+  private env: Env = {}
   private process?: Bun.Subprocess<"ignore", "pipe", "pipe">
 
   constructor(
@@ -73,7 +74,8 @@ export class App {
   ) {}
 
   run(env: Env) {
-    this.origin = env.AUTH_URL ?? ""
+    this.env = env
+    this.origin = env.AUTH_URL ?? `http://localhost:${env.PORT}`
     this.base = `http://127.0.0.1:${env.PORT}`
     const full = { ...keep(process.env, ["PATH", "HOME", "TMPDIR", "SystemRoot"]), ...env }
     this.process = Bun.spawn(["sh", "-c", `exec ${COMMAND}`], {
@@ -105,6 +107,14 @@ export class App {
 
   leaked() {
     return [...this.secrets].filter((s) => this.output.includes(s))
+  }
+
+  /** The same database, started again with other settings. */
+  async restart(changes: Env) {
+    this.process?.kill()
+    await this.process?.exited
+    this.run({ ...this.env, ...changes })
+    return this.ready()
   }
 
   async stop() {
