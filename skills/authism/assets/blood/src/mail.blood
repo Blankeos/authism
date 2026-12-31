@@ -74,7 +74,13 @@ pub fn send(s: Settings, to: str, letter: Letter) needs { Native, std.sys.Clock,
     let host = if smtp.host.contains(":") && !smtp.host.starts_with("[") { "[${smtp.host}]" } else { smtp.host.clone() }
     let url = "$scheme://$host:${smtp.port}/${domain_of(smtp.from_address)}"
     let said: i32 = 0
-    let code = Native.mail(c_text(url)?, if smtp.tls == .Starttls { 1 } else { 0 }, c_text(smtp.user)?, c_text(smtp.password)?, c_text("<${smtp.from_address}>")?, c_text("<$to>")?, message, mut said)
+    let code: i32 = 0
+    for pause in [250i64, 1_000, 3_000, 0] {
+        code = Native.mail(c_text(url)?, if smtp.tls == .Starttls { 1 } else { 0 }, c_text(smtp.user)?, c_text(smtp.password)?, c_text("<${smtp.from_address}>")?, c_text("<$to>")?, message, mut said)
+        // From 400 to 499 it says "not now", such as when it has too many connections: again, on a new one.
+        if code == 0 || said < 400 || said >= 500 || pause == 0 { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: pause * 1_000_000 })
+    }
     if code != 0 {
         // Only its number: its words often repeat the address.
         if said != 0 { fail Broken { what: "the mail server said $said" } }
