@@ -3,11 +3,10 @@
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::{Any, AnyConnection, Transaction};
 
 use super::{
-    Answer,
-    db::{self, User, now},
+    Answer, accounts,
+    db::{self, Tx, User, now},
     limits,
     links::{self, Purpose},
     mail::News,
@@ -48,8 +47,9 @@ async fn sign_up_at_once(typed: SignUp, visit: &Visit) -> Answer {
     let hash = auth.passwords.hash(&password).await?;
 
     let mut tx = auth.db.begin().await?;
-    let user = User { name, password_hash: Some(hash), ..User::new(Some(email)) };
-    create_user(&mut tx, &user).await.map_err(db::or_taken(Refusal::EmailTaken))?;
+    let user = User { name, ..User::new(Some(email)) };
+    db::create_user(&mut tx, &user).await.map_err(db::or_taken(Refusal::EmailTaken))?;
+    accounts::set_password(&mut tx, &user.id, &hash).await?;
     sessions::sign_in(tx, visit, &user, None).await
 }
 
@@ -62,48 +62,24 @@ pub struct FinishSignUp {
 
 pub async fn finish_sign_up(Fields(typed): Fields<FinishSignUp>, visit: Visit) -> Answer {
     let auth = visit.auth();
-    let token = &typed.token.0;
-    let link = links::look_for(auth.db.pool(), token, Purpose::SignUp).await?;
+    let link = links::look_for(auth.db.pool(), &typed.token.0, Purpose::SignUp).await?;
     let email = link.email;
     words::check_password(&typed.password.0, &email)?;
     let name = words::name(typed.name.as_ref().map(|name| name.0.as_str()))?;
     limits::count_password(auth.db.pool(), &link.token_hash).await?;
     let hash = auth.passwords.hash(&typed.password.0).await?;
 
-    let user = User {
-        email_confirmed_at: Some(now()),
-        from_mail: 1,
-        name,
-        password_hash: Some(hash),
-        ..User::new(Some(email.clone()))
-    };
+    let user = User { email_confirmed_at: Some(now()), from_mail: 1, name, ..User::new(Some(email.clone())) };
     let mut tx = auth.db.begin().await?;
     // The user first: the unique email makes two links for one address wait for each other. The other
     // way round each would hold the row the other needs.
-    create_user(&mut tx, &user).await.map_err(db::or_taken(Refusal::EmailTaken))?;
-    links::use_up(&mut tx, token, Purpose::SignUp).await?;
+    db::create_user(&mut tx, &user).await.map_err(db::or_taken(Refusal::EmailTaken))?;
+    if !links::use_up(&mut tx, &link.token_hash).await? {
+        return Err(Refusal::InvalidToken);
+    }
+    accounts::set_password(&mut tx, &user.id, &hash).await?;
     links::delete_sign_ups(&mut tx, &email).await?;
     sessions::sign_in(tx, &visit, &user, None).await
-}
-
-pub async fn create_user(db: &mut AnyConnection, user: &User) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO auth_user
-           (id, email, email_confirmed_at, from_mail, auto_link, name, picture, password_hash, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)",
-    )
-    .bind(&user.id)
-    .bind(&user.email)
-    .bind(user.email_confirmed_at)
-    .bind(user.from_mail)
-    .bind(user.auto_link)
-    .bind(&user.name)
-    .bind(&user.picture)
-    .bind(&user.password_hash)
-    .bind(user.created_at)
-    .execute(db)
-    .await?;
-    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -139,7 +115,7 @@ pub async fn sign_in(Fields(typed): Fields<SignIn>, visit: Visit) -> Answer {
 
 enum Attempt {
     /// With a transaction that holds the user's row, so the password can't change before it ends.
-    Right(Transaction<'static, Any>, Box<User>),
+    Right(Tx, Box<User>),
     Wrong,
     /// Right a moment ago, but the stored hash is another one by now: look again.
     Changed,
@@ -147,26 +123,30 @@ enum Attempt {
 
 async fn try_password(visit: &Visit, email: Option<&str>, typed: &str) -> Result<Attempt, Refusal> {
     let auth = visit.auth();
-    let user = match email {
-        Some(email) => db::user_by_email(auth.db.pool(), email).await?,
-        None => None,
-    };
-    let stored = user.as_ref().and_then(|user| user.password_hash.as_deref());
-    let right = auth.passwords.verify(stored, typed).await?;
-    let (Some(user), Some(stored), true) = (&user, stored, right) else { return Ok(Attempt::Wrong) };
-
-    let ours = if password::is_outdated(stored) { auth.passwords.hash(typed).await? } else { stored.to_owned() };
-    let mut tx = auth.db.begin().await?;
-    let user = sqlx::query_as(
-        "UPDATE auth_user SET updated_at = $1, password_hash = $2 WHERE id = $3 AND password_hash = $4 RETURNING *",
+    // One query, also for an address without an account: a second one would take time that tells.
+    let found: Option<(String, String)> = sqlx::query_as(
+        "SELECT user_id, password_hash FROM auth_user JOIN auth_account ON user_id = auth_user.id
+         WHERE email = $1 AND provider = 'password'",
     )
-    .bind(now())
-    .bind(ours)
-    .bind(&user.id)
-    .bind(stored)
-    .fetch_optional(&mut *tx)
+    .bind(email.unwrap_or_default())
+    .fetch_optional(auth.db.pool())
     .await?;
-    Ok(user.map_or(Attempt::Changed, |user| Attempt::Right(tx, Box::new(user))))
+    let right = auth.passwords.verify(found.as_ref().map(|(_, stored)| stored.as_str()), typed).await?;
+    let (Some((user_id, stored)), true) = (&found, right) else { return Ok(Attempt::Wrong) };
+
+    let ours = if password::is_outdated(stored) { auth.passwords.hash(typed).await? } else { stored.clone() };
+    let mut tx = auth.db.begin().await?;
+    let Some(user) = db::lock_user(&mut tx, user_id).await? else { return Ok(Attempt::Changed) };
+    let still = sqlx::query(
+        "UPDATE auth_account SET password_hash = $1
+         WHERE user_id = $2 AND provider = 'password' AND password_hash = $3",
+    )
+    .bind(ours)
+    .bind(user_id)
+    .bind(stored)
+    .execute(&mut *tx)
+    .await?;
+    Ok(if still.rows_affected() > 0 { Attempt::Right(tx, Box::new(user)) } else { Attempt::Changed })
 }
 
 #[derive(Deserialize)]
@@ -192,54 +172,40 @@ pub struct FinishReset {
 
 pub async fn finish_reset(Fields(typed): Fields<FinishReset>, visit: Visit) -> Answer {
     let auth = visit.auth();
-    let token = &typed.token.0;
-    let link = links::look_for(auth.db.pool(), token, Purpose::ResetPassword).await?;
+    let link = links::look_for(auth.db.pool(), &typed.token.0, Purpose::ResetPassword).await?;
     words::check_password(&typed.password.0, &link.email)?;
     limits::count_password(auth.db.pool(), &link.token_hash).await?;
     let hash = auth.passwords.hash(&typed.password.0).await?;
 
     let mut tx = auth.db.begin().await?;
-    // The address must still be the account's: a link to an old inbox opens nothing. While nobody has shown
-    // that inbox, any account that has it will do: whoever was in the one before may have made this one.
+    // Asked again, now that we hold the row: `links::look` says why.
     let user: Option<User> = sqlx::query_as(
-        "UPDATE auth_user SET password_hash = $1, updated_at = $2
-         WHERE email = $3 AND (id = $4 OR from_mail = 0) RETURNING *",
+        "UPDATE auth_user SET updated_at = $1 WHERE email = $2 AND (id = $3 OR from_mail = 0) RETURNING *",
     )
-    .bind(hash)
     .bind(now())
     .bind(&link.email)
     .bind(&link.user_id)
     .fetch_optional(&mut *tx)
     .await?;
     let user = user.ok_or(Refusal::InvalidToken)?;
-    links::use_up(&mut tx, token, Purpose::ResetPassword).await?;
+    if !links::use_up(&mut tx, &link.token_hash).await? {
+        return Err(Refusal::InvalidToken);
+    }
     let is_first = user.from_mail == 0;
-    let unlinked = if is_first { take_back(&mut tx, &visit, &user).await? } else { Vec::new() };
-    sessions::end_all(&mut tx, &user.id).await?;
-    links::delete_changes(&mut tx, &user.id).await?;
-    links::delete_resets(&mut tx, &user.id, &link.email).await?;
-    let linked = db::linked(&mut tx, &user.id).await?;
+    let mut gone = if is_first { accounts::take_back(&mut tx, &visit, &user).await? } else { Vec::new() };
+    accounts::set_password(&mut tx, &user.id, &hash).await?;
+    sessions::put_out(&mut tx, &visit, &user.id, None).await?;
+    links::delete_shown(&mut tx, &user.id, &link.email).await?;
+    let mut left = accounts::of(&mut tx, &user.id).await?;
     tx.commit().await?;
 
     // The cookie stays: it may be another account's.
-    auth.notify(&link.email, News::PasswordReset { linked, unlinked });
+    gone.retain(|provider| provider != accounts::PASSWORD); // the new one says enough about the old one
+    left.retain(|account| !account.is_password());
+    let unlinked = gone.iter().map(|provider| auth.settings.label(provider)).collect();
+    auth.notify(&link.email, News::PasswordReset { linked: auth.open_ways(&left), unlinked });
     limits::forgive_reset(auth.db.pool(), &visit.address(), &link.email).await;
     Ok(ok())
-}
-
-/// The first time that somebody shows the inbox. Whoever used the account before may have been someone
-/// else, such as an earlier holder of the address, so their providers go, and none links itself again. The
-/// one that this browser came in with is this person's own. Says which are gone.
-async fn take_back(db: &mut AnyConnection, visit: &Visit, user: &User) -> Result<Vec<String>, sqlx::Error> {
-    let own = sessions::came_with(db, visit, &user.id).await?;
-    let unlinked = db::unlink_all_but(db, &user.id, own.as_deref()).await?;
-    sqlx::query("UPDATE auth_user SET email_confirmed_at = $1, from_mail = 1, auto_link = $2 WHERE id = $3")
-        .bind(now())
-        .bind(if unlinked.is_empty() { user.auto_link } else { 0 })
-        .bind(&user.id)
-        .execute(db)
-        .await?;
-    Ok(unlinked)
 }
 
 #[derive(Deserialize)]
