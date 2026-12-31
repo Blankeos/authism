@@ -10,11 +10,11 @@ const REPO = "https://github.com/Blankeos/authism/"
 /** Only for people reading the site. */
 const NOT_FOR_AGENTS = ["index.mdx", "start.md", "add.md"]
 /** What an agent copies or runs. Everything else stays in the repo. */
-const ASSETS = ["data", "demo/site", "schema", "suite", "javascript"]
-const LEAVE_OUT = /(^|\/)(node_modules|bun\.lock|\.DS_Store|suite\/README\.md)(\/|$)|\.db|\/figtree-/
+const ASSETS = ["data", "demo/site", "schema", "suite", "javascript", "rust"]
+const LEAVE_OUT = /(^|\/)(node_modules|bun\.lock|target|Cargo\.lock|\.DS_Store|suite\/README\.md|rust\/README\.md)(\/|$)|\.db|\/figtree-/
 /** A long list, wanted beside the code that reads it. The skill holds it only there. */
 const LIST = "data/common-passwords.txt"
-const LIST_IN_CODE = "javascript/src/auth/common-passwords.txt"
+const LISTS_IN_CODE = ["javascript", "rust"].map((language) => `${language}/src/auth/common-passwords.txt`)
 
 const read = (path: string) => readFileSync(join(root, path), "utf8")
 const filesIn = (folder: string): string[] =>
@@ -42,7 +42,7 @@ function links(text: string, from: string, up: string) {
     if (inRepo) {
       if (!existsSync(join(root, inRepo))) problems.push(`${from} links to ${inRepo}, which is not in the repo`)
       if (!ASSETS.some((asset) => `${inRepo}/`.startsWith(`${asset}/`))) return whole
-      return `](${up}assets/${inRepo === LIST ? LIST_IN_CODE : inRepo})`
+      return `](${up}assets/${inRepo === LIST ? LISTS_IN_CODE[0] : inRepo})`
     }
     if (!target.startsWith("/") || target === "/llms.txt") return whole
     const [path = "", anchor] = target.split("#")
@@ -82,8 +82,8 @@ for (const page of references) {
   const text = links(page.body, `docs/${page.source}`, "../")
   out[`${skill}/references/${page.name}`] = `# ${page.title}\n\n${text}\n`
 }
-out[LIST_IN_CODE] = out[`${skill}/assets/${LIST_IN_CODE}`] = read(LIST)
-for (const path of ASSETS.flatMap(filesIn)) if (path !== LIST && path !== LIST_IN_CODE) out[`${skill}/assets/${path}`] = pointers(read(path))
+for (const path of LISTS_IN_CODE) out[path] = out[`${skill}/assets/${path}`] = read(LIST)
+for (const path of ASSETS.flatMap(filesIn)) if (path !== LIST && !LISTS_IN_CODE.includes(path)) out[`${skill}/assets/${path}`] = pointers(read(path))
 // SKILL.md is written by hand, apart from the blocks between its markers.
 out[`${skill}/SKILL.md`] = read(`${skill}/SKILL.md`).replace(
   /(<!-- from the docs: (\w+) -->\n)[\s\S]*?(<!-- end -->)/g,
