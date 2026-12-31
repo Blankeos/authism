@@ -2,7 +2,7 @@
 
 Everything an implementation needs, in any language, with no need to read another implementation. **Must** is checked by the [suite](suite) wherever a request can show it; lines marked ◦ can't be seen from outside, so review them by hand. "Why" lines give the reason for a choice that isn't obvious.
 
-Contents: [Settings](#settings) · [Tables](#tables) · [Secrets](#secrets) · [Emails and passwords](#emails-and-passwords) · [Requests and answers](#requests-and-answers) · [Sessions](#sessions) · [Endpoints](#endpoints) · [Google and GitHub](#google-and-github) · [Mail](#mail) · [Limits](#limits) · [Races](#races) · [Token add-on](#token-add-on) · [Your pages](#your-pages) · [Later](#later)
+Contents: [Settings](#settings) · [Tables](#tables) · [Secrets](#secrets) · [Emails and passwords](#emails-and-passwords) · [Requests and answers](#requests-and-answers) · [Sessions](#sessions) · [Endpoints](#endpoints) · [Google and GitHub](#google-and-github) · [Mail](#mail) · [Limits](#limits) · [Races](#races) · [Token add-on](#token-add-on) · [Your frontend](#your-frontend) · [Later](#later)
 
 ## Settings
 
@@ -20,6 +20,7 @@ Environment variables. An empty value counts as not set.
 | `SMTP_USER`, `SMTP_PASSWORD` | together | If the mail server asks for them. |
 | `AUTH_TRUSTED_PROXIES` | no | How many of your own proxies stand in front. Default 0. See [Limits](#limits). |
 | `AUTH_TOKEN_KEY`, `AUTH_TOKEN_AUDIENCE` | together | Turns the [token add-on](#token-add-on) on. |
+| `PORT` | no | Where a standalone server listens. The suite sets it. |
 | `GOOGLE_ISSUER`, `GITHUB_URL`, `GITHUB_API_URL` | no | For tests: pretend providers. |
 
 The server **must not start**, and must exit with an error that names the variable and never prints a secret value, when:
@@ -61,7 +62,7 @@ Never log a token, password, `code`, cookie or a mail's body. The suite reads yo
 
 *Why 15: it is what NIST SP 800-63B-4 and OWASP ask for when a password is the only step.*
 
-**Stored** with Argon2id, version 19, a random salt of 16 bytes, at least 19 MiB of memory, 2 passes and 1 lane, in the usual form: `$argon2id$v=19$m=19456,t=2,p=1$salt$hash`. A hash made with other settings still verifies; after a correct sign-in with weaker ones, store a new hash. ◦ Hash at most a few at a time (one per processor is a good start) and let the rest wait: each takes 19 MiB. ◦
+**Stored** with Argon2id, version 19, a random salt of 16 bytes, at least 19 MiB of memory, 2 passes and 1 lane, in the usual form: `$argon2id$v=19$m=19456,t=2,p=1$salt$hash`. A hash made with other settings still verifies; after a correct sign-in with weaker ones, store a new hash. Hash at most a few at a time (one per processor is a good start) and let the rest wait: each takes 19 MiB. ◦
 
 The server hashes exactly the bytes it gets. Pages normalise to Unicode NFC before sending.
 
@@ -294,19 +295,34 @@ For services that check a JWT themselves, such as PowerSync. Sessions stay in th
 
 A token keeps working until it expires, even after signing out: at most 5 minutes. Never accept one as a session.
 
-## Your pages
+## Your frontend
 
-The app brings these pages. [`pages/`](pages) has plain ones to start from.
+Authism is a backend. Any frontend works, in any framework or none: it calls the endpoints above and brings these pages. [`example/index.html`](example/index.html) does all of it in one plain file.
 
-| Path | |
+| Path in your app | What it does |
 |---|---|
-| `/sign-in` | Shows `?error=<code>`. |
+| `/sign-in` | Asks for email and password, offers what `/auth/methods` says is on. Shows `?error=<code>` in your own words, and never prints the raw value. |
 | `/sign-up`, `/reset-password` | Ask for the email, then say "check your inbox", whatever happens. |
-| `/sign-up/finish`, `/reset-password/finish`, `/change-email/finish` | Read the token after `#` and remove it from the address bar. Ask `/auth/link` which address it is for, show that, and act only when the person presses the button. |
+| `/sign-up/finish`, `/reset-password/finish` | Read `token` after the `#`, then remove it from the address bar. Ask `/auth/link` which address it is for and show it. Act only when the person presses the button. |
+| `/change-email/finish` | The same, signed in. When signed out, send them to sign in and come back with the token. |
 
-Offer to show the password while typing, let people paste, and use `autocomplete="username"`, `"current-password"` and `"new-password"`. Send passwords as NFC.
+**Calling.** From the same origin as `AUTH_URL`, with `fetch` as it comes: the browser sends the cookie and the headers by itself. Send `Content-Type: application/json`. The session cookie is `HttpOnly`: ask `/auth/session` who is signed in, never look for the cookie.
 
-Your own endpoints that change things need the same cross-site check as `/auth`.
+**Deciding.** On `error.code`, never on `message`.
+
+| When you get | Do |
+|---|---|
+| `signed_out` | Go to `/sign-in`. |
+| `sign_in_again` | Ask them to sign in again, with their password or their provider, then repeat what they were doing. |
+| `invalid_token` | Say the link is old or already used, and offer a new one. |
+| `too_many_requests` | Say how long to wait, from `Retry-After`. |
+| `account_exists` | Say that address already has an account: sign in the usual way, then link the provider in the account settings. |
+
+**Google and GitHub.** POST to `/auth/:provider/start`, then `location.assign(url)`. The person comes back to `return_to`, or to `/sign-in?error=…`.
+
+**Passwords.** Offer to show what is typed, let people paste, use `autocomplete="username"`, `"current-password"` and `"new-password"`, and send `password.normalize("NFC")`.
+
+**Your own endpoints** find the user with the same session check, and those that change things need the same cross-site check as `/auth`.
 
 ## Later
 
