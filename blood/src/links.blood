@@ -1,0 +1,126 @@
+/// Links sent by mail, and the work that happens after the answer: looking an address up before
+/// answering would tell who has an account.
+namespace authism
+
+@derive(Copy, Eq, Show)
+pub enum Purpose { SignUp, ResetPassword, ChangeEmail }
+
+pub fn Purpose.name(p: Purpose) -> str {
+    match p { .SignUp => "sign_up", .ResetPassword => "reset_password", .ChangeEmail => "change_email" }
+}
+
+@derive(sql.Row)
+pub struct Link { purpose: str, email: str, user_id: Option<str> }
+
+/// A link that still works. Uses nothing up.
+pub fn find_link(token: str, purpose: Option<Purpose>) -> Link needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    if !is_secret(token) { fail No { why: .InvalidToken } }
+    let found = sql"SELECT purpose, email, user_id FROM auth_token WHERE token_hash = ${hash_secret(token)} AND expires_at > ${now()}".query_opt<Link>()?
+    let .Some(link) = found else { fail No { why: .InvalidToken } }
+    if purpose is .Some(p) { if link.purpose != p.name() { fail No { why: .InvalidToken } } }
+    link
+}
+
+/// Uses it up. The same link pressed twice finds nothing the second time.
+pub fn use_link(token: str, purpose: Purpose) needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let used = sql"DELETE FROM auth_token WHERE token_hash = ${hash_secret(token)} AND purpose = ${purpose.name()} AND expires_at > ${now()} RETURNING email".scalar_opt<str>()?
+    if used is .None { fail No { why: .InvalidToken } }
+}
+
+priv fn make_link(purpose: Purpose, email: str, user_id: Option<str>, seconds: i64) -> str needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
+    let token = new_secret()
+    let time = now()
+    let _ = sql"INSERT INTO auth_token (token_hash, purpose, email, user_id, created_at, expires_at)
+        VALUES (${hash_secret(token)}, ${purpose.name()}, $email, $user_id, $time, ${time + seconds})".exec()?
+    token
+}
+
+/// What a notice tells someone about their account.
+pub enum News {
+    PasswordSet,
+    /// After a reset: which providers are still linked.
+    PasswordReset { linked: Vec<str> },
+    EmailChanged,
+    Linked { provider: str },
+    Unlinked { provider: str },
+    Deleted,
+}
+
+/// Work for after the answer.
+pub enum Job {
+    SignUp { email: str },
+    Reset { email: str },
+    ChangeEmail { user_id: str, email: str },
+    Notice { email: str, news: News },
+}
+
+pub shareable service Later {
+    fn put(move job: Job)
+    /// Waits for the next one. `None` once it is closed and empty.
+    fn take() -> Option<Job>
+    fn close()
+}
+
+/// A line of work for `do_jobs`. When it is full, mail is dropped: better than everyone waiting.
+pub layer Later.Queue: Later needs { std.sys.Stdio } {
+    let jobs: std.sync.Channel<Job> = new_line()
+    defer drop_line(move jobs)
+
+    fn put(move job: Job) {
+        if jobs.try_send(move job) is .Err(_) { std.sys.Stdio.eprintln("Mail dropped: too much of it is waiting.") }
+    }
+    fn take() -> Option<Job> { (try jobs.recv()).ok() }
+    fn close() { std.sync.Channel.close(jobs) }
+}
+
+priv fn new_line() -> std.sync.Channel<Job> { std.sync.Channel.new<Job>(1000) }
+priv fn drop_line(move jobs: std.sync.Channel<Job>) { std.sync.Channel.release<Job>(move jobs) }
+
+/// Tells someone what happened to their account, unless nobody proved the address is theirs.
+pub fn notify(user: User, move news: News) needs { Later } {
+    if user.email_confirmed_at is .Some(_) { Later.put(.Notice { email: user.email.clone(), news: move news }) }
+}
+
+/// The mail an unconfirmed account gets instead of a session. It counts as a reset, and when that
+/// is full nothing goes out and nobody is told.
+pub fn confirm_later(network: str, email: str) needs { sql.Db, Later, std.sys.Clock } fails { sql.Error } {
+    try {
+        count_mail(network, .ResetPassword, email)?
+        Later.put(.Reset { email: email.clone() })
+    } catch { No { .. } => (), _ => ? }
+}
+
+/// Runs until there is no more to come.
+pub fn do_jobs(s: Settings) needs { sql.Db, Later, Native, std.sys.Clock, std.sys.Stdio } {
+    while Later.take() is .Some(job) {
+        try { do_job(s, job)? } catch {
+            Broken { what } => std.sys.Stdio.eprintln("Mail not sent: $what"),
+            e => std.sys.Stdio.eprintln("Mail not made: the database said $e"),
+        }
+    }
+}
+
+priv fn do_job(s: Settings, job: Job) needs { sql.Db, Native, std.sys.Clock, std.sys.Stdio } fails { sql.Error, Broken } {
+    match job {
+        .Notice { email, news } => if s.mails() { send(s, email, notice(s, news))? },
+        .SignUp { email } => match user_by_email(email)? {
+            .None => send(s, email, sign_up_mail(s, make_link(.SignUp, email, .None, DAY)?))?,
+            .Some(user) => if user.email_confirmed_at is .Some(_) { send(s, email, already_mail(s))? } else { send_reset(s, user)? },
+        },
+        .Reset { email } => if user_by_email(email)? is .Some(user) { send_reset(s, user)? },
+        .ChangeEmail { user_id, email } => match user_by_email(email)? {
+            .None => send(s, email, change_mail(s, make_link(.ChangeEmail, email, .Some(user_id.clone()), HOUR)?))?,
+            .Some(_) => send(s, email, already_mail(s))?,
+        },
+    }
+}
+
+/// The same link either way. While the address is unproven, opening it is what proves it.
+priv fn send_reset(s: Settings, user: User) needs { sql.Db, Native, std.sys.Clock, std.sys.Stdio } fails { sql.Error, Broken } {
+    let token = make_link(.ResetPassword, user.email, .Some(user.id.clone()), HOUR)?
+    send(s, user.email, if user.email_confirmed_at is .Some(_) { reset_mail(s, token) } else { confirm_mail(s, token) })?
+}
+
+pub fn user_by_email(email: str) -> Option<User> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM auth_user WHERE email = $email".query_opt<User>()?
+}
