@@ -43,9 +43,10 @@ func (s *Session) into() []any {
 
 // signedIn is the person behind a request.
 type signedIn struct {
-	user     *userRow
-	session  *Session
-	provider *string // what opened the session, or nil for a password. Only hold reads it
+	user      *userRow
+	session   *Session
+	tokenHash string  // of the cookie that this request came with
+	provider  *string // what opened the session, or nil for a password. Only hold reads it
 }
 
 func (s *signedIn) isFresh() bool { return s.session.CreatedAt > now()-fresh }
@@ -56,12 +57,12 @@ func (a *Auth) current(w http.ResponseWriter, r *http.Request) (*signedIn, error
 	if token == "" {
 		return nil, nil
 	}
-	ctx, time := r.Context(), now()
+	ctx, time, hash := r.Context(), now(), hashSecret(token)
 	s := &Session{Current: true}
 	var userID string
 	err := a.db.QueryRowContext(ctx,
 		"SELECT user_id, "+sessionColumns+" FROM auth_session WHERE token_hash = $1 AND expires_at > $2",
-		hashSecret(token), time).Scan(append([]any{&userID}, s.into()...)...)
+		hash, time).Scan(append([]any{&userID}, s.into()...)...)
 	if s, err = orNone(s, err); s == nil {
 		return nil, err
 	}
@@ -73,17 +74,17 @@ func (a *Auth) current(w http.ResponseWriter, r *http.Request) (*signedIn, error
 	if s.LastUsedAt <= time-hour {
 		expires := min(time+idle, s.CreatedAt+longest)
 		done, err := a.db.ExecContext(ctx,
-			"UPDATE auth_session SET last_used_at = $1, expires_at = $2 WHERE id = $3", time, expires, s.ID)
+			"UPDATE auth_session SET last_used_at = $1, expires_at = $2 WHERE token_hash = $3", time, expires, hash)
 		if err != nil {
 			return nil, err
 		}
 		if n, err := done.RowsAffected(); n == 0 {
-			return nil, err // ended a moment ago
+			return nil, err // ended a moment ago, or has another token now
 		}
 		s.LastUsedAt, s.ExpiresAt = time, expires
 		a.setCookie(w, a.sessionCookie(), token, expires-time)
 	}
-	return &signedIn{user: user, session: s}, nil
+	return &signedIn{user: user, session: s, tokenHash: hash}, nil
 }
 
 func (a *Auth) needUser(w http.ResponseWriter, r *http.Request) (*signedIn, error) {
@@ -104,15 +105,15 @@ func (a *Auth) needFreshUser(w http.ResponseWriter, r *http.Request) (*signedIn,
 }
 
 // hold starts a change made by someone signed in: it waits for other changes to this user, then
-// looks whether the session is still there. Otherwise a stolen one could act just after a reset. The
-// provider is read only now: it may have been unlinked a moment ago.
+// looks whether the session is still there, with the token that this request came with. Otherwise a
+// stolen one could act just after a reset, and a copied cookie just after an unlink.
 func hold(ctx context.Context, tx *sql.Tx, who *signedIn) (*userRow, error) {
 	user, err := touchUser(ctx, tx, who.user.id)
 	if err != nil {
 		return nil, err
 	}
-	err = tx.QueryRowContext(ctx, "SELECT provider FROM auth_session WHERE id = $1 AND expires_at > $2",
-		who.session.ID, now()).Scan(&who.provider)
+	err = tx.QueryRowContext(ctx, "SELECT provider FROM auth_session WHERE token_hash = $1 AND expires_at > $2",
+		who.tokenHash, now()).Scan(&who.provider)
 	if user == nil || errors.Is(err, sql.ErrNoRows) {
 		return nil, signedOut()
 	}

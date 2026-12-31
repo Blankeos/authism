@@ -127,7 +127,7 @@ var flaws = []flaw{
 	b("linking", "an earlier holder chooses a password that stays", "routes_account.go", "a.mustConfirm(who.user) || who.user.mustShowInbox()", "a.mustConfirm(who.user)"),
 	b("linking", "an earlier holder takes the account to their own address", "routes_account.go", "\tif who.user.mustShowInbox() {", "\tif false {"),
 	b("linking", "a first reset keeps a provider that was swapped", "routes_account.go", `if _, err := tx.ExecContext(ctx, "UPDATE auth_session SET provider = NULL WHERE user_id = $1 AND provider = $2", user.id, name); err != nil {`, "if err := error(nil); err != nil {"),
-	b("linking", "a new session keeps a provider unlinked meanwhile", "sessions.go", "Scan(&who.provider)", "Scan(new(*string))", "sessions.go", "\treturn &signedIn{user: user, session: s}, nil", "\twho := &signedIn{user: user, session: s}\n\ta.db.QueryRowContext(ctx, \"SELECT provider FROM auth_session WHERE id = $1\", s.ID).Scan(&who.provider)\n\treturn who, nil"),
+	b("linking", "a request under way outlives its cookie", "sessions.go", "SELECT provider FROM auth_session WHERE token_hash = $1", "SELECT provider FROM auth_session WHERE id = $1", "sessions.go", "who.tokenHash, now()", "who.session.ID, now()"),
 	b("linking", "a first reset takes out the provider you came with", "routes_email.go", "takeOver(ctx, tx, user, own)", "takeOver(ctx, tx, user, own[:0])"),
 	b("linking", "any browser that is signed in keeps its provider", "sessions.go", "token_hash = $1 AND user_id = $2 AND expires_at", "token_hash = $1 AND $2 <> '' AND expires_at"),
 	b("linking", "deleting the account ends the owner's link", "routes_email.go", "WHERE email = $3 AND (id = $4 OR from_mail = 0)", "WHERE email = $3 AND id = $4"),
