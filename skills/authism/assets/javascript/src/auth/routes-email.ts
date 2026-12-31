@@ -36,7 +36,7 @@ async function signUpAtOnce(c: Ctx) {
   await countSignUp(networkOf(addressOf(c)))
   const password_hash = await hashPassword(fields.password)
   const { user, made } = await db.transaction().execute(async (tx) => {
-    const user = await addUser(tx, { email, email_confirmed_at: null, email_confirmed_by: null, auto_link: 1, name, picture: null, password_hash })
+    const user = await addUser(tx, { email, email_confirmed_at: null, from_mail: 0, auto_link: 1, name, picture: null, password_hash })
     if (!user) throw emailTaken()
     return { user, made: await makeSession(tx, c, user.id) }
   })
@@ -53,7 +53,7 @@ emailRoutes.post("/sign-up/finish", async (c) => {
 
   const { user, made } = await db.transaction().execute(async (tx) => {
     // The user first: its unique email makes two links for one address wait here, before either holds a link.
-    const user = await addUser(tx, { email, email_confirmed_at: now(), email_confirmed_by: "mail", auto_link: 1, name, picture: null, password_hash })
+    const user = await addUser(tx, { email, email_confirmed_at: now(), from_mail: 1, auto_link: 1, name, picture: null, password_hash })
     if (!user) throw emailTaken()
     await useLink(tx, fields.token, "sign_up")
     await tx.deleteFrom("auth_token").where("purpose", "=", "sign_up").where("email", "=", email).execute()
@@ -133,15 +133,15 @@ emailRoutes.post("/reset-password/finish", async (c) => {
     // The address must still be the account's: a link to an old inbox opens nothing.
     const user = await tx
       .updateTable("auth_user").set({ password_hash, updated_at: now() })
-      .where("id", "=", link.user_id).where("email", "=", link.email).returning(["id", "email_confirmed_by"])
+      .where("id", "=", link.user_id).where("email", "=", link.email).returning(["id", "from_mail"])
       .executeTakeFirst()
     if (!user) throw invalidToken()
     await useLink(tx, token, "reset_password")
-    // Only a provider had proven the address, or nobody. Whoever used the account before may have been
-    // someone else, such as an earlier holder of the address, so their providers go and none links itself again.
-    const first = user.email_confirmed_by !== "mail"
+    // Nobody has shown this account an inbox yet. Whoever used it before may have been someone else, such as
+    // an earlier holder of the address, so their providers go and none links itself again.
+    const first = !user.from_mail
     const unlinked = first ? await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).returning("provider").execute() : []
-    if (first) await tx.updateTable("auth_user").set({ email_confirmed_at: now(), email_confirmed_by: "mail", ...(unlinked.length && { auto_link: 0 }) }).where("id", "=", user.id).execute()
+    if (first) await tx.updateTable("auth_user").set({ email_confirmed_at: now(), from_mail: 1, ...(unlinked.length && { auto_link: 0 }) }).where("id", "=", user.id).execute()
     await endEverything(tx, user.id)
     return { unlinked, linked: await tx.selectFrom("auth_identity").select("provider").where("user_id", "=", user.id).orderBy("provider").execute() }
   })

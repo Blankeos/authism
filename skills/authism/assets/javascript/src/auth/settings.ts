@@ -111,6 +111,10 @@ function readClients() {
     const values = Object.fromEntries(parts.map(([part, { default: usual }]) => [part, readPart(variable(part), env(variable(part)) ?? usual!)]))
     const filled = JSON.parse(JSON.stringify(provider), (_, value) =>
       typeof value === "string" ? value.replace(/\{([a-z_]+)\}/g, (whole, part) => values[part] ?? whole) : value)
+    // It is compared with what the ID token says, so a name for the same thing would shut everyone out.
+    for (const [part, { claim, any = [] }] of parts)
+      if (claim && !any.includes(values[part]!) && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(values[part]!))
+        refuse(variable(part), `must be ${any.join(", ")}, or the id: 32 lower-case letters and digits with dashes`)
     clients.set(name, { ...filled, values, id: needed(variable("client_id")), secret: env(variable("client_secret")) ?? "" })
   }
 }

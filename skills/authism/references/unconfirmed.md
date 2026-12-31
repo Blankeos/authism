@@ -11,7 +11,7 @@ By default nobody gets an account before an inbox or an account at a provider is
 
 ## What it never becomes
 
-`auth_user.email_confirmed_at` and `email_confirmed_by` are `NULL` until the address is proven, and the user object says `"email_confirmed": false`. Such an address is only what someone typed:
+`auth_user.email_confirmed_at` is `NULL` until the address is proven, and the user object says `"email_confirmed": false`. Such an address is only what someone typed:
 
 - It never links or opens anything. A provider with the same address gets `account_exists`, in both modes, however sure it is. *Why not let it in: it would share the account with whoever made it.*
 - It gets no notices: they may reach a stranger.
@@ -21,9 +21,9 @@ By default nobody gets an account before an inbox or an account at a provider is
 
 Finishing a sign-up or reset link, finishing an email change (for the new address), or a new account from a provider that proves the address.
 
-**When a reset proves an address for the first time**, the account may have been someone else's until then. Besides the password, every session and every token, also delete its linked identities, in the same transaction. What the account holds stays, and may be a stranger's: its `name`, and everything in your own tables. When `email_confirmed` becomes true, end whatever your app gave out that still opens something, such as API keys, invitations, webhooks and shares.
+**When a reset proves an address for the first time**, the account may have been someone else's until then. Besides the password, every session and every token, also delete its linked identities, in the same transaction. What the account holds stays, and may be a stranger's: its `name`, and everything in your own tables. An account that a provider started can hold the same surprise. So when `auth_user.from_mail` becomes 1, end whatever your app gave out that still opens something, such as API keys, invitations, webhooks and shares.
 
-**Until then its `reset_password` tokens stay** when something else ends the user's tokens, such as a new password or an unlink. *Why: whoever took the address could otherwise kill each link before its real owner opens it.*
+**While `from_mail` is 0 its `reset_password` tokens stay** when something else ends the user's tokens, such as a new password or an unlink. *Why: whoever took the address could otherwise kill each link before its real owner opens it.*
 
 ## Turning it on later
 

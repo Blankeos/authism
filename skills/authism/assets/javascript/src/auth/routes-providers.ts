@@ -133,7 +133,7 @@ async function comeInOnce(c: Ctx, name: string, person: Person) {
     // An address that nobody proved is not kept: it would take the place of whoever it belongs to.
     if (person.claimed && (await hasAccount(tx, person.claimed))) throw new Failed("account_exists")
     const user = joined ?? (await addUser(tx, {
-      email: person.email, email_confirmed_at: person.email ? now() : null, email_confirmed_by: person.email ? name : null, auto_link: 1,
+      email: person.email, email_confirmed_at: person.email ? now() : null, from_mail: 0, auto_link: 1,
       name: person.name, picture: person.picture, password_hash: null,
     }))
     // Taken, by an account that this may not open, or that has another one of this provider.

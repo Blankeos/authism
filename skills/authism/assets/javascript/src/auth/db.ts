@@ -6,7 +6,7 @@ import { settings } from "./settings"
 
 export type Tables = {
   auth_user: {
-    id: string; email: string | null; email_confirmed_at: number | null; email_confirmed_by: string | null; auto_link: 0 | 1
+    id: string; email: string | null; email_confirmed_at: number | null; from_mail: 0 | 1; auto_link: 0 | 1
     name: string | null; picture: string | null; password_hash: string | null; created_at: number; updated_at: number
   }
   auth_identity: { provider: string; provider_user_id: string; user_id: string; created_at: number }
