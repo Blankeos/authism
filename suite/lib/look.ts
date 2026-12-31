@@ -1,6 +1,6 @@
 // The first look at an app, before any test. Prints one line of JSON.
 import { member } from "./anyone"
-import { AUTHISM, Stop, config } from "./config"
+import { AUTHISM, Stop, config, has, translate } from "./config"
 import { newEmail, newId, now, open } from "./harness"
 import { ALL, providerSettings } from "./providers"
 
@@ -24,6 +24,15 @@ try {
         const known = await browser.user()
         await app.db`DELETE FROM auth_user WHERE id = ${user}`
         if (known?.id !== user) throw new Stop("The app uses another database than the one in DATABASE_URL, so nothing was tested. It must read that setting, and what is set must win over its .env.")
+      }
+      // Better one clear word now than a hundred failures that look like holes.
+      for (const route of ["/sign-up", "/sign-in", "/sign-out", "/reset-password", "/password", "/email"]) {
+        if (!has(route)) continue
+        const { status, body } = await app.browser().post(`/auth${route}`, {})
+        if (status === 404 && body?.error?.code !== "method_off") {
+          const { method, path } = translate("POST", `/auth${route}`)
+          throw new Stop(`This is Authism, but ${method} ${path} answers 404. Is "${route}" somewhere else? Say where in authism.json: "routes": { "${route}": "/…" }. Doesn't the app have it? Then: false`)
+        }
       }
       await say({ providers: (await app.browser().get("/auth/methods")).body.providers.map((one: { id: string }) => one.id) })
     } else {

@@ -1,7 +1,7 @@
 // The `authism` command. `authism test` checks an app, `authism init` writes its first authism.json.
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { type Config, FILE, ROUTES, Stop, check, nearest, read } from "./lib/config"
+import { type Config, FILE, ROUTES, Stop, check, nearest, read, wants } from "./lib/config"
 import type { Result } from "./lib/check"
 import { type Ran, count, files, run } from "./run"
 
@@ -196,14 +196,15 @@ async function test(argv: string[]) {
   const [others, unchecked] = [true, false].map((yes) => all.filter((one) => one.result === "not checked" && /^needs (a |.*which this app doesn't have)|^the app has no providers/.test(one.why ?? "") === yes)) as [Result[], Result[]]
   const skipped = [...Map.groupBy(unchecked, (one) => steady(one.why ?? ""))].map(([why, some]) => ({ what: some.map((one) => one.name), why }))
   const parts = [
-    ...(more.length ? [{ what: more.map((id) => `signing in with ${id}`), why: `the app offers it, but "providers" in ${FILE} doesn't name it` }] : []),
+    ...(more.length ? [{ what: more.map((id) => `signing in with ${id}`), why: `its code is there, but it isn't among the "providers" in ${FILE}. Fine if nobody uses it` }] : []),
     ...(ours && !config.organizations ? [{ what: ["organizations"], why: `off. Set "organizations": true if the app has them` }] : []),
     ...(ours && !config.app_url ? [{ what: ["phone apps"], why: `no "app_url" in ${FILE}` }] : []),
     ...(ours ? [] : [{ what: ["Authism's exact answers and tables"], why: `this app says it isn't Authism` }, { what: ["organizations", "phone apps", "other ways in, such as magic links or passkeys"], why: "the tests don't know how this app does them" }]),
+    ...(!ours && mine.length && !wants("redirect_url", "/sign-in/:provider", config) ? [{ what: ["being sent to another site after signing in"], why: `if the app takes an address to go to, name its field: "fields": { "redirect_url": "…" }` }] : []),
     { what: ["https"], why: "everything ran over http, so nobody looked at whether the real site marks its cookie Secure" },
   ]
   const { passed, failed } = count(all)
-  const totals = { passed, failed, not_checked: unchecked.length }
+  const totals = { passed, failed, not_checked: skipped.length + parts.length }
   const version = config.version ?? null
   const differs = ours && version && version !== VERSION
     ? older(version, VERSION)

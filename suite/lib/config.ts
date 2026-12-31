@@ -33,6 +33,8 @@ export const ROUTES = [
   "/sessions", "/sessions/:id", "/password", "/email", "/email/finish", "/user", "/providers/:provider", "/providers/:provider/finish",
   "/token", "/keys", "/organizations", "/organizations/:id", "/invitation", "/invitation/finish",
 ]
+/** Every field that a test sends. */
+export const FIELDS = ["email", "password", "current_password", "name", "redirect_url", "token", "code", "code_verifier", "code_challenge", "code_challenge_method", "role"]
 /** Any sign-in has these. */
 const ALWAYS = ["/", "/sign-up", "/sign-in", "/sign-out"]
 
@@ -74,10 +76,13 @@ export function check(json: any, file = FILE): Config {
     const missing = typeof to === "string" && /:[a-z]+/.exec(route)?.[0]
     if (missing && !(to as string).includes(missing)) no(`routes "${route}" must have ${missing} in its new path too`)
   }
+  // Text gives a field another name. Anything else is a value of the app's own.
+  const names = (list: Fields) => { for (const [name, to] of Object.entries(list)) if (typeof to === "string" || Array.isArray(to)) known(name, FIELDS, "a field") }
   for (const [name, to] of Object.entries(config.fields ?? {})) {
-    if (!name.startsWith("/")) continue
+    if (!name.startsWith("/")) { names({ [name]: to }); continue }
     known(name, ROUTES, "a route")
     if (typeof to !== "object" || to === null || Array.isArray(to)) no(`fields "${name}" must be an object`)
+    names(to as Fields)
   }
   const providers = Object.keys(JSON.parse(readFileSync(LIST, "utf8")))
   for (const id of config.providers ?? []) known(id, providers, "a provider")
@@ -165,4 +170,4 @@ function rename(query: string, route: string, from: Config) {
 }
 
 /** Whether the app asked for a field that Authism would leave out. */
-export const wants = (name: string, route: string) => name in namesFor(route, config)
+export const wants = (name: string, route: string, from = config) => name in namesFor(route, from)

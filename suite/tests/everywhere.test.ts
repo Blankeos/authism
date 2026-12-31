@@ -347,6 +347,26 @@ check("a mailed code works once", "use a code that was used before", "the end of
   must(!(await who(app, again)), "The same code signed in twice")
 })
 
+/** Signs up with someone else's address, so without ever seeing its mail. Whether that opens an account already. */
+async function squat() {
+  const [email, since, squatter] = [newEmail(), app.mail.mails.length, app.browser()]
+  await squatter.post("/auth/sign-up", AUTHISM ? { email } : { email, password: PASSWORD, ...(wants("name", "/sign-up") && { name: "Jo Park" }) })
+  const early = (await who(app, squatter)) ?? (await signIn(app, email, PASSWORD, squatter)).is
+  return { email, squatter, inside: Boolean(early) || app.mail.mails.length === since }
+}
+
+check("a mailed code: whoever took an address first is out once its owner comes", "sign up with someone's address before them, and share the account later", "the end of a sign-in with a code: before it opens an account whose email nobody confirmed, take out its password and sessions", async () => {
+  needs("/sign-in/code")
+  needs("/sign-in/code/finish")
+  const { email, squatter, inside } = await squat()
+  if (!inside) return
+  const owner = app.browser()
+  await finish(owner, email, await codeFor(owner, email))
+  if (!(await who(app, owner))) return
+  must(!(await who(app, squatter)), "The one who signed up with the address first is still in the account")
+  must(!(await signIn(app, email)).is, "The password of the one who signed up first still opens the account")
+})
+
 check("guesses at a code come to an end", "try codes until one opens the account", "the end of a sign-in with a code: a few wrong tries end the code", async () => {
   needs("/sign-in/code")
   needs("/sign-in/code/finish")
@@ -426,13 +446,8 @@ for (const name of Object.keys(PROVIDERS).slice(0, AUTHISM ? 1 : Infinity)) {
 
   check(`${provider}: whoever took an address first is out once its owner comes`, "sign up with someone's address before them, and share the account later", `${back}: before you join it to an account whose email nobody confirmed, take out its password and sessions, or refuse`, async () => {
     await works()
-    const email = newEmail()
-    const since = app.mail.mails.length
-    // Someone else's address, so they never see its mail.
-    const squatter = app.browser()
-    await squatter.post("/auth/sign-up", AUTHISM ? { email } : { email, password: PASSWORD, ...(wants("name", "/sign-up") && { name: "Jo Park" }) })
-    const early = (await who(app, squatter)) ?? (await signIn(app, email, PASSWORD, squatter)).is
-    if (!early && app.mail.mails.length > since) return
+    const { email, squatter, inside } = await squat()
+    if (!inside) return
     const owner = await comeIn(person({ email }))
     if (!(await who(app, owner))) return
     must(!(await same(app, squatter, owner)), "The one who signed up with the address first is still in the account")

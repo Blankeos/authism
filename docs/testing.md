@@ -36,7 +36,7 @@ A route takes everything under it along: here `/sign-in/google` is at `/api/auth
 ## Read the result
 
 ```text
-118 passed, 1 failed, 2 not checked. 21 seconds, tests of 0.1.0.
+99 passed, 1 failed, 2 not checked. 21 seconds, tests of 0.1.0.
 Providers checked: google.
 
 FAILED
@@ -48,13 +48,14 @@ FAILED
 
 NOT CHECKED
 - phone apps: no "app_url" in authism.json
+- https: everything ran over http, so nobody looked at whether the real site marks its cookie Secure
 ```
 
 - **Failed:** what a stranger could do, and where to look. In an app made from Authism the [spec](/spec) is right and the code is wrong. Never loosen a test to get past it.
 - **Not checked:** what it couldn't look at, and why. That is not a pass. It is no advice either: you don't need more providers, or phone apps, to be done.
 - **Passed:** these checks pass, and no more than that. [What no test can see](/not-covered).
 
-A last line tells you when a newer recipe is out, and [what changed](/changes). It is only a warning.
+A last line tells you when a newer recipe is out, and [what changed](/changes). It is only a warning, and so is not being able to look, as when you are offline.
 
 ## What it does to your app
 
@@ -75,7 +76,7 @@ Everything may be left out. A wrong name stops the test and tells you the neares
 | `database` | Where databases may be made and dropped, such as `postgres://postgres:pretend@127.0.0.1:5432/postgres`. Default: SQLite. |
 | `path` | Where the auth is. Default: `/auth`. |
 | `routes` | What is somewhere else, named as in [the endpoints](/spec/endpoints). Add the method if it differs: `"/reset-password/finish": "PUT /new-password"`. `false` when the app doesn't have it. |
-| `fields` | Fields with another name: `"email": "mail"`. For one route only: `"/sign-up": { "password": "secret" }`. A list sends the same value twice, for a "repeat your password". Anything that isn't text is sent as it is: `"terms": true`. |
+| `fields` | [Fields](/testing#fields) with another name: `"email": "mail"`. For one route only: `"/sign-up": { "password": "secret" }`. A list sends the same value twice, for a "repeat your password". Anything that isn't text is sent as it is: `"terms": true`. |
 | `providers` | The [ids](/provider-list#the-list) of the ones your app has. Only those are checked. Default: none. |
 | `organizations` | `true` when the app has [them](/spec/organizations). |
 | `app_url` | Your phone app's address, one of its [`AUTH_APP_URLS`](/spec/settings). |
@@ -85,6 +86,20 @@ Everything may be left out. A wrong name stops the test and tells you the neares
 | `url`, `throwaway` | For [an app that already runs](/testing#an-app-that-already-runs). |
 
 `--start` and `--database` on the command line win over the file.
+
+### Fields
+
+What each route is sent. Only a name that differs goes in the config.
+
+| | |
+|---|---|
+| `/sign-up`, `/sign-in` | `email`, `password`. Add `"name": "name"` when signing up needs a name |
+| `/reset-password` | `email` |
+| `/reset-password/finish` | `token`, `password` (the new one) |
+| `/password` | `current_password`, `password` (the new one) |
+| `/sign-in/code` | `email` |
+| `/sign-in/code/finish` | `code`. Add `"email": "email"` when it needs that too |
+| `/sign-in/:provider` | `redirect_url`: where to go after signing in |
 
 ## What your app must do
 
@@ -101,7 +116,7 @@ With `"authism": false`, about 25 checks run that make sense for any sign-in wit
 ```json title="authism.json"
 {
   "authism": false,
-  "start": "DB_FILE=$THROWAWAY/app.db SITE_URL=$AUTH_URL GOOGLE_ID=$GOOGLE_CLIENT_ID GOOGLE_SECRET=$GOOGLE_CLIENT_SECRET node server.js",
+  "start": "NODE_ENV=production DB_FILE=$THROWAWAY/app.db SITE_URL=$AUTH_URL GOOGLE_ID=$GOOGLE_CLIENT_ID GOOGLE_SECRET=$GOOGLE_CLIENT_SECRET node server.js",
   "path": "/api",
   "routes": {
     "/": "/me",
@@ -126,7 +141,9 @@ The app is started anew for each check, so `start` must also make its tables. It
 
 **Four routes are needed:** `/` (who is signed in, as JSON), `/sign-up`, `/sign-in` and `/sign-out`. Name the others that the app has: `/password`, `/reset-password` and its `/finish`, `/sign-in/code` and its `/finish`, `/sign-in/:provider` and its `/callback`. What you leave out is not checked.
 
-**Where to send someone after signing in:** if the app takes such an address, name its field, as in `"redirect_url": "next"`. Then the test tries to send people to another site with it.
+**No database file?** If the app keeps everything in memory, add `"throwaway": true`. That says its data may be lost.
+
+**Where to send someone after signing in:** if the app takes such an address, name its field, as in `"redirect_url": "next"`. Then the test tries to send people to another site with it. Otherwise that is "not checked".
 
 **Mail and providers.** An app on Node or Bun needs nothing: its calls to well-known providers, and to mail services such as Resend, Postmark, SendGrid and Amazon SES, go to the pretend ones. In other languages the app must be able to take their addresses from its settings. Mail over SMTP works in any language.
 
@@ -155,4 +172,4 @@ A few checks measure time. They try again when the machine is busy, but if one o
 
 ## Do the tests notice?
 
-We break Authism on purpose, [hundreds of ways](https://github.com/Blankeos/authism/blob/main/javascript/breaks.ts), one at a time, and check that a test fails each time. The checks for other sign-ins are tried on [a small app](https://github.com/Blankeos/authism/tree/main/suite/sample) with 29 holes that we can switch on. [How the suite is made](https://github.com/Blankeos/authism/blob/main/suite/README.md).
+We break Authism on purpose, [hundreds of ways](https://github.com/Blankeos/authism/blob/main/javascript/breaks.ts), one at a time, and check that a test fails each time. The checks for other sign-ins are tried on [a small app](https://github.com/Blankeos/authism/tree/main/suite/sample) with 30 holes that we can switch on. [How the suite is made](https://github.com/Blankeos/authism/blob/main/suite/README.md).

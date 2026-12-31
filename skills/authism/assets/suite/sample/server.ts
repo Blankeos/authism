@@ -58,6 +58,12 @@ const note = (kind: string, mail: string, text: string) => db.query("INSERT OR R
 const noteFor = (kind: string, text: string) => db.query<{ mail: string }, [string, string]>("SELECT mail FROM notes WHERE note = ? AND kind = ?").get(sha(text), kind)
 const tooShort = (pass: unknown) => typeof pass !== "string" || (!hole("short") && pass.length < 8)
 
+/** Whoever typed this address first never proved it. */
+function turnOut({ nr }: Person) {
+  db.query("DELETE FROM tickets WHERE nr = ?").run(nr)
+  db.query("UPDATE people SET pass_hash = NULL WHERE nr = ?").run(nr)
+}
+
 type Body = Record<string, any>
 const routes: Record<string, (req: Request, body: Body, url: URL) => Promise<Response> | Response> = {
   "GET /api/me": (req) => {
@@ -135,7 +141,10 @@ const routes: Record<string, (req: Request, body: Body, url: URL) => Promise<Res
     count(`digits ${mail}`)
     if (!noteFor("digits", `${mail} ${code}`)) return no(400, "that is not right")
     if (!hole("digits twice")) db.query("DELETE FROM notes WHERE kind = 'digits' AND mail = ?").run(mail)
-    return answer(200, {}, [enter(req, byMail(mail)!.nr)])
+    const one = byMail(mail)!
+    if (!one.proven && !hole("digits squatter")) turnOut(one)
+    db.query("UPDATE people SET proven = 1 WHERE nr = ?").run(one.nr)
+    return answer(200, {}, [enter(req, one.nr)])
   },
   "GET /api/with/google": (_, __, url) => {
     const next = url.searchParams.get("next") ?? "/"
@@ -157,11 +166,7 @@ const routes: Record<string, (req: Request, body: Body, url: URL) => Promise<Res
     if (!one) {
       if (!email_verified && !hole("doubt")) return page("/login?problem=address")
       one = byMail(email)
-      // Whoever typed this address first never proved it.
-      if (one && !one.proven && !hole("squatter")) {
-        db.query("DELETE FROM tickets WHERE nr = ?").run(one.nr)
-        db.query("UPDATE people SET pass_hash = NULL WHERE nr = ?").run(one.nr)
-      }
+      if (one && !one.proven && !hole("squatter")) turnOut(one)
       if (one) db.query("UPDATE people SET google = ?, proven = 1 WHERE nr = ?").run(sub, one.nr)
       else db.query("INSERT INTO people (mail, google, proven) VALUES (?, ?, 1)").run(email, sub)
       one = byMail(email)!

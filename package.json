@@ -1,5 +1,8 @@
 {
   "name": "authism",
+  "description": "Test your app's sign-in with one command.",
   "private": true,
-  "bin": "suite/authism.js"
+  "repository": "github:Blankeos/authism",
+  "bin": "suite/authism.js",
+  "files": ["suite", "data", "schema", "releases.json", "!suite/holes.ts", "!suite/sample", "!suite/node_modules", "!suite/bun.lock"]
 }

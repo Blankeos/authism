@@ -5,8 +5,8 @@ import { ALL, providerSettings } from "./providers"
 
 const LIKELY: Record<string, string[]> = {
   "/sign-in": ["/sign-in", "/signin", "/login", "/log-in", "/sessions", "/session"],
-  "/sign-up": ["/sign-up", "/signup", "/register", "/users"],
-  "/sign-out": ["/sign-out", "/signout", "/logout", "/log-out"],
+  "/sign-up": ["/sign-up", "/signup", "/register", "/join", "/users"],
+  "/sign-out": ["/sign-out", "/signout", "/logout", "/log-out", "/leave"],
   "/reset-password": ["/reset-password", "/forgot-password", "/forgot", "/password/forgot", "/password-reset"],
   "/reset-password/finish": ["/reset-password/finish", "/reset-password/confirm", "/reset", "/forgot-password/verify", "/password/reset", "/password-reset/confirm"],
   "/sign-in/code": ["/sign-in/code", "/login/code", "/login/otp", "/otp", "/otp/send"],
@@ -46,6 +46,16 @@ try {
       const ids = providers.map((one: { id: string }) => one.id)
       found = { ...(ours.parent !== "/auth" && { path: ours.parent }), ...(ids.length && { providers: ids }), ...(organizations && { organizations }) }
       notes.push(`This is Authism, at ${ours.parent}.`, ids.length ? `Its providers: ${ids.join(", ")}. Take out those the app doesn't really use.` : "It has no providers.")
+      const gone = ({ status, text }: { status: number; text: string }) => status === 404 && !text.includes("method_off")
+      const routes: NonNullable<Config["routes"]> = {}
+      for (const route of Object.keys(LIKELY).filter((one) => !one.endsWith("/finish") && one !== "/sign-in/code")) {
+        if (!gone(await ask("POST", ours.parent + route))) continue
+        const [place, ...more] = (await inTurn(LIKELY[route]!, async (path) => (gone(await ask("POST", ours.parent + path)) ? "" : path))).filter(Boolean)
+        if (place && !more.length) routes[route] = place
+        notes.push(place ? `  ${route}: ${more.length ? `could be ${[place, ...more].join(" or ")}. Choose one, and add it to "routes"` : place}` : `  ${route}: not found. Add it to "routes", or false if the app doesn't have it`)
+      }
+      if (Object.keys(routes).length) found.routes = routes
+      notes.push(organizations ? "It has organizations." : "Organizations are off.")
     } else {
       // What it says to a path that can't be there, so that we know one that is.
       const nothing = { POST: await ask("POST", "/no-such-path-7f3a"), GET: await ask("GET", "/no-such-path-7f3a") }
@@ -87,7 +97,7 @@ try {
         found.providers = [...new Set(ways.map(({ id }) => id))]
         // A moved sign-in takes them along.
         if (ways[0]!.before !== `${signIn}/` || signIn === "/sign-in") routes["/sign-in/:provider"] = `${ways[0]!.before}:provider`
-        notes.push(`  providers: ${found.providers.join(", ")}`)
+        notes.push(`  providers: ${found.providers.join(", ")}, at ${ways[0]!.before}…`, `  /sign-in/:provider/callback: taken to be ${ways[0]!.before}…/callback. If it isn't, add it to "routes"`)
       }
       found = { ...found, path: best.parent || "/", routes }
       notes.push(`Not looked at: the names of its fields (taken to be "email" and "password"), and where a mail server and a database are set.`)

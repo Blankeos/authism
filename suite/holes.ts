@@ -11,7 +11,7 @@ const HOLES: Record<string, string> = {
   twice: "a reset link works once", "lost stays": "a reset link works once", "lost hands": "a reset link works once", six: "a reset link can't be guessed",
   "lost tells": "asking for a reset", "lost waits": "asking for a reset", host: "never comes from the request", "change stays": "puts the other browsers out",
   "digits twice": "a mailed code works once", "digits endless": "guesses at a code", state: "only the browser that set off", anywhere: "never leaves the app",
-  doubt: "doesn't vouch for", squatter: "whoever took an address first",
+  doubt: "doesn't vouch for", squatter: "Google: whoever took an address first", "digits squatter": "a mailed code: whoever took",
   // Alone, one is harmless: the cookie travels, and nothing stops the request.
   "everywhere,form": "no script or other site",
 }
@@ -27,7 +27,7 @@ async function ask(holes: string): Promise<Said> {
 const safe = await ask("")
 if (!safe.counts) throw new Error(JSON.stringify(safe))
 const { passed, failed } = safe.counts
-let bad = failed || passed < 26 ? 1 : 0
+let bad = failed || passed < 27 ? 1 : 0
 console.log(`${bad ? "WRONG " : "fine  "}  the safe app: ${passed} passed, ${failed} failed${safe.failures.map((one) => `\n        ${one.test}: ${one.seen}`).join("")}`)
 const queue = [...chosen]
 await Promise.all(Array.from({ length: Math.max(2, Math.floor(availableParallelism() / 2)) }, async () => {
