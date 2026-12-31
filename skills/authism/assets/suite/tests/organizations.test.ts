@@ -219,6 +219,13 @@ describe.skipIf(!withOrganizations || onlyRunning)("organizations", async () => 
     expect(codeOf(await accept(admin, token))).toBe("invalid_token")
   })
 
+  test("an invitation outlives the account that has its address", async () => {
+    const [owner, guest] = [await app.member(), await app.member()]
+    const { token } = await invite(owner, await found(owner), guest.email)
+    expect((await guest.browser.delete("/auth/user")).status).toBe(200)
+    expect(codeOf(await accept(await app.member({ email: guest.email }), token))).toBe(200)
+  })
+
   test("a reset ends the invitations that were sent from the account", async () => {
     const [owner, guest] = [await app.member(), await app.member()]
     const { token } = await invite(owner, await found(owner), guest.email, "owner")
@@ -300,6 +307,11 @@ describe.skipIf(!withOrganizations || onlyRunning)("organizations with other set
     expect(codeOf(await squatter.post("/auth/invitation/finish", { token }))).toBe("confirm_email")
     await owner.post("/auth/sign-in/code/finish", { code: await app.code(owner, taken) })
     expect(codeOf(await owner.post("/auth/invitation/finish", { token }))).toBe(200)
+  })
+
+  test("without mail nobody is invited, whatever was typed", async () => {
+    const app = await startApp({ AUTH_ORGANIZATIONS: "on", AUTH_CONFIRM_EMAIL: "off", SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_TLS: undefined, SMTP_FROM: undefined, AUTH_CODE_KEY: undefined })
+    for (const json of [{}, { email: newEmail(), role: "boss" }]) expect(codeOf(await app.browser().post("/auth/organizations/x/invitations", json))).toBe("method_off")
   })
 
   test("switched off there is nothing, and only on or off will do", async () => {

@@ -3,6 +3,10 @@ import * as bun from "bun:test"
 import { appendFileSync } from "node:fs"
 import { basename } from "node:path"
 import { AUTHISM, NotChecked, Stop } from "./config"
+import { stopAll } from "./harness"
+
+// Bun's test runner ends without an "exit". A test that failed halfway may have left a server.
+bun.afterAll(stopAll)
 
 export { expect } from "bun:test"
 export { NotChecked } from "./config"

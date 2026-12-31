@@ -30,7 +30,7 @@ Give up on a body that takes longer than 10 seconds to arrive. ◦
 
 For an [organization](/spec/organizations), being in it comes right after `signed_out` (`not_found`), then the role (`not_allowed`), then `sign_in_again`, then the rest. Accepting an invitation: `signed_out`, `invalid_token`, `other_email`, `confirm_email`. A code's try is counted before `invalid_code`.
 
-GET changes nothing for the person, except on the way to a provider and back: it only notes when a session was last used. An id in a path that doesn't look like yours is `not_found`. Never send CORS headers.
+GET changes nothing for the person, except on the way to a provider and back: it only notes when a session was last used. An id in a path that doesn't look like yours is `not_found`, also for someone who isn't signed in. Never send CORS headers.
 
 **Success** is `200` with the object shown, or `{"ok": true}` where none is shown. **Failure** is:
 

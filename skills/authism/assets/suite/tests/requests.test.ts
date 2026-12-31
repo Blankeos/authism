@@ -155,6 +155,8 @@ test("odd cookies and paths are refused, never a crash", async () => {
   const { browser } = await app.member()
   for (const id of ["%00", "%ff", "'", "..%2f..", "a".repeat(3000)])
     expect([404, 400]).toContain((await browser.delete(`/auth/sessions/${id}`)).status)
+  // It can't be anyone's, so nobody has to sign in to hear that.
+  expect((await app.browser().delete("/auth/sessions/no.such.id")).body.error.code).toBe("not_found")
 })
 
 test("what needs a session says signed_out without one", async () => {
