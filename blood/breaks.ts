@@ -39,7 +39,7 @@ const BREAKS: Break[] = [
     ["accounts", `let _ = sql"DELETE FROM auth_token WHERE purpose = 'sign_up' AND email = \${link.email}".exec()?`, ""], ["sessions", `let _ = sql"DELETE FROM auth_token WHERE user_id = \${user.id}".exec()?`, ""]),
   b("sign-up", "sign-up says when an address is known", ["accounts", "Later.put(.SignUp { email })", "if user_by_email(email)? is .Some(_) { fail No { why: .EmailTaken } }\n        Later.put(.SignUp { email })"]),
   b("sign-up", "a known address gets no word", ["links", "if user.email_confirmed_at is .Some(_) { send(s, email, already_mail(s))? }", "if user.email_confirmed_at is .Some(_) { }"]),
-  b("sign-up", "the answer waits for the mail", ["links", "        if jobs.try_send(move job) is", "        std.sys.Clock.sleep(std.time.Duration { ns: 1_200_000_000 })\n        if jobs.try_send(move job) is"], ["links", "pub layer Later.Queue: Later needs { std.sys.Stdio }", "pub layer Later.Queue: Later needs { std.sys.Stdio, std.sys.Clock }"]),
+  b("sign-up", "the answer waits for the mail", ["links", "        if jobs.try_send(move job) is", "        std.sys.Clock.sleep(std.time.Duration { ns: 1_200_000_000 })\n        if jobs.try_send(move job) is"]),
 
   b("sign-in", "a planted session is adopted", ["sessions", "let token = new_secret()", "let token = v.session.clone() ?? new_secret()"]),
   b("sign-in", "the old session stays", ["sessions", "    end_this(v)?\n    cookies.set_session", "    cookies.set_session"]),
@@ -89,8 +89,8 @@ const BREAKS: Break[] = [
   pg("providers reset", "changes don't wait for each other", ["sessions", "UPDATE auth_user SET updated_at = $time WHERE id = ${who.user.id} RETURNING *", "SELECT * FROM auth_user WHERE id = ${who.user.id} AND $time > 0"]),
   pg("sign-up", "two sign-up links wait for each other forever", ["accounts", "            let user = create_user(link.email, name, hash, true)?\n            use_link(token, .SignUp)?", "            use_link(token, .SignUp)?\n            let user = create_user(link.email, name, hash, true)?"]),
 
-  b("limits", "guesses are not counted", ["limits", "if row.count > most", "if false"]),
-  b("limits", "limits never end", ["limits", "WHEN auth_limit.resets_at <= $time", "WHEN 1 = 0 AND auth_limit.resets_at <= $time"]),
+  b("limits", "guesses are not counted", ["limits", "if row.count > most", "if false"], ["limits", "AND count >= $most AND", "AND count >= 1000 * $most AND"]),
+  b("limits", "limits never end", ["limits", "WHEN auth_limit.resets_at <= $time", "WHEN 1 = 0 AND auth_limit.resets_at <= $time"], ["limits", "AND count >= $most AND resets_at > $time", "AND count >= $most AND $time > 0"]),
   b("limits", "no limit per account from everywhere", ["limits", `    if email is .Some(who) { count("sign_in_email:$who", 100, DAY)? }\n`, ""]),
   b("limits", "the owner signing in hands out new guesses", ["accounts", "forgive_sign_in(v.network(), who)?\n            start", "forgive_reset(v.network(), who)?\n            start"]),
   b("limits", "a reset leaves the account paused", ["accounts", "forgive_reset(v.network(), user.email)?", ""]),
