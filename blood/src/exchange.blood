@@ -216,8 +216,9 @@ pub fn look_up(s: Settings, p: Provider) -> Provider needs { Web } fails { Broke
 /// Trades the code, asks what the entry says to ask, and reads who it is out of the answers.
 /// `query` is what the provider added to the callback.
 pub fn ask_provider(s: Settings, off: Provider, code: str, flow: Flow, query: std.json.Value) -> Person needs { Web, Later, Native, std.sys.Clock } fails { Broken } {
-    let p = ready(s, off)?
+    // Looking its addresses up counts too: after a restart, this may be the visit that has to.
     let until = ticks() + TOGETHER_MS
+    let p = ready(s, off)?
     let token = trade_code(s, p, code, flow, query, until)?
     let told: Vec<(str, std.json.Value)> = [("settings", texts_object(p.values)), ("callback", query.clone()), ("token", token.clone())]
     let checks_token = p.entry.get_view("issuer") is .Some(_)
