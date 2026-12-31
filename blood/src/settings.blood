@@ -166,7 +166,8 @@ priv fn read_from(value: str) -> (str, str) fails { BadSetting } {
 priv fn read_smtp(confirm: Confirm) -> Option<Smtp> needs { std.sys.Env } fails { BadSetting } {
     if setting("SMTP_HOST") is .None {
         for one in ["SMTP_FROM", "SMTP_PORT", "SMTP_TLS", "SMTP_USER", "SMTP_PASSWORD"] {
-            if setting(one) is .Some(_) { fail bad("SMTP_HOST", "is missing, and $one is set. Without any of them no mail is sent, which needs AUTH_CONFIRM_EMAIL=off") }
+            let instead = if confirm == .On { ". To let people in without mail, set neither, and AUTH_CONFIRM_EMAIL=off" } else { "" }
+            if setting(one) is .Some(_) { fail bad("SMTP_HOST", "is missing, and $one is set$instead") }
         }
     }
     let sign_in = pair("SMTP_USER", "SMTP_PASSWORD")?
@@ -229,6 +230,7 @@ pub fn read_settings() -> Settings needs { std.sys.Env, Native } fails { BadSett
         "terminal" => .Terminal,
         _ => fail bad("AUTH_CONFIRM_EMAIL", "must be on, off or terminal"),
     }
+    if confirm == .Terminal && (setting("AUTH_URL") ?? "").starts_with("https:") { fail bad("AUTH_CONFIRM_EMAIL", "may only be terminal on your own machine, and AUTH_URL is https") }
     let smtp = read_smtp(confirm)?
 
     let providers: Vec<Provider> = []
@@ -261,7 +263,6 @@ pub fn read_settings() -> Settings needs { std.sys.Env, Native } fails { BadSett
     if url != "${read.scheme}://$host" { fail bad("AUTH_URL", "must be an origin as browsers write it: no path, no slash at the end, no usual port, small letters") }
     let https = read.scheme == "https"
     if !https && !is_this_machine(read.host) { fail bad("AUTH_URL", "must be https:// anywhere but on this machine") }
-    if https && confirm == .Terminal { fail bad("AUTH_CONFIRM_EMAIL", "may only be terminal on your own machine, and AUTH_URL is https") }
 
     let .Some(trusted_proxies) = whole_number(setting("AUTH_TRUSTED_PROXIES") ?? "0") else {
         fail bad("AUTH_TRUSTED_PROXIES", "must be a whole number, 0 or more")
