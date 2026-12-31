@@ -7,7 +7,7 @@ description: Adds self-owned authentication to an app by copying Authism's code 
 
 A small auth backend you copy into an app. It comes with its rules (`references/`), and its code, tables and tests (`assets/`). Links here lead to files in this folder. Nothing needs downloading except the packages the code uses.
 
-- **The app is in JavaScript or TypeScript:** add it.
+- **The app is in JavaScript, TypeScript or Go:** add it.
 - **Any other language:** port it.
 - **It is there already and something is wrong:** run the tests, then read the reference for what failed.
 
@@ -16,8 +16,8 @@ It is only a backend. Pages are the app's own, in whatever it already uses.
 ## Add it
 
 <!-- from the docs: add -->
-1. **Pick the version** in the app's language: [JavaScript](references/javascript.md). If there is none, [port it](references/porting.md).
-2. **Copy the auth folder**: [`javascript/src/auth`](assets/javascript/src/auth), whole, to `src/auth`. Don't rewrite it. Install the packages it uses; the [language page](references/javascript.md) lists them.
+1. **Pick the version** in the app's language: [JavaScript](references/javascript.md) or [Go](references/go.md). If there is none, [port it](references/porting.md).
+2. **Copy the auth folder**, whole: [`javascript/src/auth`](assets/javascript/src/auth) to `src/auth`, or [`go/auth`](assets/go/auth) to `auth`. Don't rewrite it. Install the packages it uses; the language page lists them.
 3. **Make the tables** from [`schema`](assets/schema), with the app's own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
 4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
 5. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Say so to the app's owner, with [what that costs](references/unconfirmed.md). The next section turns confirmation on.
@@ -101,6 +101,7 @@ Load only what the step needs.
 <!-- from the docs: references -->
 - [The beliefs](references/beliefs.md): The thirteen rules every version holds to, and never breaks.
 - [Your frontend](references/frontend.md): The pages you bring, what they send, and what to do with each answer.
+- [Go](references/go.md): The standard library with pgx or a pure Go SQLite, for PostgreSQL and SQLite.
 - [JavaScript](references/javascript.md): TypeScript on Bun, with Hono and Kysely, for PostgreSQL and SQLite.
 - [What it does not cover](references/not-covered.md): What is left out, and what no test here can see.
 - [Port it to a new language](references/porting.md): How to write Authism in another language from the spec and the tests.
