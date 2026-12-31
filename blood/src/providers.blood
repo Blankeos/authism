@@ -99,11 +99,17 @@ priv fn ask_provider(s: Settings, p: Provider, code: str, flow: Flow) -> Person 
     }
 }
 
-/// A permanent id: a number, or a string that is not empty.
+/// A permanent id: a number, or a string.
 priv fn id_in(profile: std.json.Value, name: str) -> Option<str> {
     let .Some(field) = profile.get_view(name) else { return .None }
     if field.as_u64() is .Some(n) { return .Some("$n") }
-    text_in(profile, name)
+    short_text_in(profile, name)
+}
+
+/// OpenID Connect allows an id 255 characters, and an index has to hold it.
+priv fn short_text_in(value: std.json.Value, name: str) -> Option<str> {
+    let .Some(text) = text_in(value, name) else { return .None }
+    if text.len() > 255 { .None } else { .Some(text) }
 }
 
 /// The entry that is both primary and verified.
@@ -139,7 +145,7 @@ priv fn read_id_token(p: Provider, issuers: Vec<str>, token: str, nonce: str, ti
     let .Some(made) = number_in(claims, "iat") else { fail Lost { why: .Failed } }
     if ends <= time - 60 || made > time + 5 * MINUTE { fail Lost { why: .Failed } }
     if text_in(claims, "nonce") != .Some(nonce.clone()) { fail Lost { why: .Failed } }
-    let .Some(id) = text_in(claims, "sub") else { fail Lost { why: .Failed } }
+    let .Some(id) = short_text_in(claims, "sub") else { fail Lost { why: .Failed } }
     Person {
         id, name: as_name(text_in(claims, "name") ?? ""),
         email: if is_true(claims, "email_verified") { as_email(text_in(claims, "email") ?? "") } else { .None },
@@ -175,8 +181,14 @@ pub fn start_provider(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> h
     let browser = new_secret()
     let verifier = new_secret()
     let nonce = new_secret()
-    let _ = sql"INSERT INTO auth_flow (state_hash, browser_hash, provider, verifier, nonce, return_to, user_id, expires_at)
-        VALUES (${hash_secret(state)}, ${hash_secret(browser)}, ${to.id}, $verifier, $nonce, $return_to, $user_id, ${now() + 10 * MINUTE})".exec()?
+    try {
+        let _ = sql"INSERT INTO auth_flow (state_hash, browser_hash, provider, verifier, nonce, return_to, user_id, expires_at)
+            VALUES (${hash_secret(state)}, ${hash_secret(browser)}, ${to.id}, $verifier, $nonce, $return_to, $user_id, ${now() + 10 * MINUTE})".exec()?
+    } catch {
+        // The account was deleted a moment ago.
+        sql.Error.ForeignKeyViolation => fail No { why: .SignedOut },
+        _ => ?
+    }
     cookies.set_flow(s, browser)
 
     let query = ""
