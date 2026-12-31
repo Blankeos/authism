@@ -195,7 +195,7 @@ pub fn look_up(s: Settings, p: Provider) -> Provider needs { Web } fails { Broke
     let addresses: Vec<str> = []
     for name in ["authorization_endpoint", "token_endpoint", "userinfo_endpoint"] {
         // Without the last, the ID token says it all.
-        if name == "userinfo_endpoint" && look(found, name) is .None { continue }
+        if name == "userinfo_endpoint" && (look(found, name) ?? std.json.Value.Null).is_null() { continue }
         let address = look_text(found, name) ?? ""
         if !is_safe_address(address, !s.https) { fail Broken { what: "the discovery document has no usable $name" } }
         addresses.push(address)
@@ -375,7 +375,7 @@ priv fn trade_code(s: Settings, p: Provider, code: str, flow: Flow, query: std.j
         },
         _ => ask_json(Call { post: true, url, headers, body: form }, until)?,
     }
-    if !answer.is_object() { fail Broken { what: "it sent no tokens" } }
+    if look_text(answer, "access_token") is .None { fail Broken { what: "it sent no access token" } }
     answer
 }
 
