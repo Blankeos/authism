@@ -16,6 +16,8 @@ Spaces around a value are not part of it. An empty value counts as not set.
 | `SMTP_PORT` | Default 587, or 465 with `SMTP_TLS=tls`. |
 | `SMTP_TLS` | `starttls` (default, and the server must offer it), `tls`, or `none`. |
 | `SMTP_USER`, `SMTP_PASSWORD` | *Both or neither.* If the mail server asks for them. |
+| `AUTH_CODE_KEY` | Turns [signing in with a code](/spec/codes) on. 32 random bytes in base64: `openssl rand -base64 32`. Changing it ends the codes that are out. |
+| `AUTH_ORGANIZATIONS` | `off` (default) or `on`. See [Organizations](/spec/organizations). Its tables must be there. |
 | `AUTH_TRUSTED_PROXIES` | How many of your own proxies stand in front. Default 0. See [Limits](/spec/limits). |
 | `AUTH_TOKEN_KEY`, `AUTH_TOKEN_AUDIENCE` | *Both or neither.* Turns the [token add-on](/tokens) on. |
 | `PORT`, `HOST` | Where a standalone server listens. The suite sets `PORT`. `HOST` is `127.0.0.1` unless you say otherwise. |
@@ -31,8 +33,9 @@ The server **must not start**, and must exit with an error that names the variab
 - `AUTH_CONFIRM_EMAIL` is anything but `on`, `off` or `terminal`, or is `terminal` with an `https:` `AUTH_URL` or with `SMTP_HOST` set;
 - `AUTH_URL` is not an origin, or is `http:` for anything but `localhost`, `127.0.0.1` or `[::1]`;
 - `SMTP_TLS=none` or `AUTH_TEST_PROVIDERS` points anywhere but this machine, or is set while `AUTH_URL` is `https:`. *Why: a pretend Google lets anyone be anyone, so it must not be possible to leave one on in production;*
-- `AUTH_TRUSTED_PROXIES` is not a whole number from 0 up, or `AUTH_TOKEN_KEY` is not 32 bytes in base64.
+- `AUTH_TRUSTED_PROXIES` is not a whole number from 0 up, or `AUTH_TOKEN_KEY` or `AUTH_CODE_KEY` is not 32 bytes in base64;
+- `AUTH_CODE_KEY` is set and there is no mail, or `AUTH_ORGANIZATIONS` is anything but `on` or `off`.
 
 **`terminal`** is `on` for your own machine: each mail is printed instead of sent.
 
-**Without mail**, which only happens with `off`, reset and changing an email answer `404 method_off`; everything else works. With `off`, say so in one line when starting, and nowhere else.
+**Without mail**, which only happens with `off`, reset, changing an email and inviting answer `404 method_off`; everything else works. With `off`, say so in one line when starting, and nowhere else.
