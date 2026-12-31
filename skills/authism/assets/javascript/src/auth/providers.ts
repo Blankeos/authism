@@ -52,9 +52,10 @@ export async function authorizeUrl(name: string, { state, verifier, nonce }: Goi
 
 /** Who came back. Throws on any trouble. */
 export async function whoIs(name: string, { code, verifier, nonce, query }: Back): Promise<Person> {
-  const client = await ready(name)
-  // Each request may take 10 seconds, and all of them together 25: a person is waiting.
+  // Each request may take 10 seconds, and all of them together 25: a person is waiting. That includes the
+  // discovery document, which a server that was just started asks for only now.
   const late = AbortSignal.timeout(25_000)
+  const client = await ready(name)
   const told: Told = { settings: client.values, callback: query, token: await tradeCode(name, client, code, verifier, query, late) }
   if (client.issuer) told.claims = readIdToken(client, told.token.id_token, nonce)
   for (const [part, request] of Object.entries(client.requests ?? {})) told[part] = await ask(client, request, told, late)

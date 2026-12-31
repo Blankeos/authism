@@ -20,10 +20,12 @@ Give up on a body that takes longer than 10 seconds to arrive. ◦
 3. `invalid_request` for a field
 4. `signed_out`, then `sign_in_again`
 5. what the account can't do yet: `no_email`, then `confirm_email`
-6. `invalid_token`
+6. `invalid_token`, `invalid_code`
 7. `invalid_email`, `weak_password`, then `invalid_request` for a name
 8. `too_many_requests`
 9. everything that comes after a look at the database, such as `email_taken`
+
+For an [organization](../references/organizations.md), being in it comes right after `signed_out` (`not_found`), then the role (`not_allowed`), then `sign_in_again`. A code's try is counted before `invalid_code`.
 
 GET changes nothing for the person, except on the way to a provider and back: it only notes when a session was last used. An id in a path that doesn't look like yours is `not_found`. Never send CORS headers.
 
@@ -37,11 +39,11 @@ Codes are fixed; messages are for people and may be reworded or translated.
 
 | Status | Codes |
 |---|---|
-| 400 | `invalid_request` `invalid_email` `weak_password` `invalid_token` |
+| 400 | `invalid_request` `invalid_email` `weak_password` `invalid_token` `invalid_code` |
 | 401 | `signed_out` `invalid_credentials` |
-| 403 | `cross_site` `sign_in_again` `confirm_email` |
+| 403 | `cross_site` `sign_in_again` `confirm_email` `not_allowed` `other_email` |
 | 404 | `not_found` `method_off` |
-| 409 | `email_taken` `last_way_in` `no_email` |
+| 409 | `email_taken` `last_way_in` `no_email` `last_owner` `already_member` |
 | 413, 415 | `too_large`, `not_json` |
 | 429 | `too_many_requests`, with `Retry-After` in seconds |
 | 500 | `internal`, and nothing about what went wrong. A server with too much to do may answer 503 anywhere |

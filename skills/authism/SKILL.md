@@ -1,6 +1,6 @@
 ---
 name: authism
-description: Adds self-owned authentication to an app by copying Authism's code (sign-up with confirmed email, passwords, sign-in with Google, GitHub, Apple and 31 other providers, password reset, sessions, rate limits) instead of installing an auth library, then checks it with a shared test suite. Use when someone asks for auth, login, sign-up, sessions or OAuth in their app, wants to replace an auth library or service, mentions Authism, or wants to port Authism to another language.
+description: Adds self-owned authentication to an app by copying Authism's code (sign-up with confirmed email, passwords, sign-in with Google, GitHub, Apple and 31 other providers, mailed sign-in codes, password reset, sessions, organizations with roles and invitations, rate limits) instead of installing an auth library, then checks it with a shared test suite. Use when someone asks for auth, login, sign-up, sessions, OAuth or organizations in their app, wants to replace an auth library or service, mentions Authism, or wants to port Authism to another language.
 ---
 
 # Authism
@@ -18,7 +18,7 @@ It is only a backend. Pages are the app's own, in whatever it already uses.
 <!-- from the docs: add -->
 1. **Pick the version** in the app's language: [JavaScript](references/javascript.md), [Rust](references/rust.md), [Go](references/go.md) or [Blood](references/blood.md). If there is none, [port it](references/porting.md).
 2. **Copy the auth folder**, whole: [`javascript/src/auth`](assets/javascript/src/auth) or [`rust/src/auth`](assets/rust/src/auth) to `src/auth`, [`go/auth`](assets/go/auth) to `auth`, or [`blood/src`](assets/blood/src) and [`blood/native`](assets/blood/native). Don't rewrite it. Install what it uses; the language page lists it.
-3. **Make the tables** from [`schema`](assets/schema), with the app's own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
+3. **Make the tables** from [`schema`](assets/schema): `1-sign-in.sql` for your database, with the app's own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
 4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
 5. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Say so to the app's owner, with [what that costs](references/unconfirmed.md). The next section turns confirmation on.
 6. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
@@ -35,6 +35,15 @@ While it is off, anyone can register an address that isn't theirs, and without a
 2. Remove `AUTH_CONFIRM_EMAIL`.
 
 Accounts made before then confirm their address the next time they sign in. To try it without a mail server, set `AUTH_CONFIRM_EMAIL=terminal`: on your own machine only, each mail is printed where the server runs.
+<!-- end -->
+
+### Codes and organizations
+
+<!-- from the docs: codes -->
+Both are off until you switch them on:
+
+- **Signing in with a mailed code:** set `AUTH_CODE_KEY` to what `openssl rand -base64 32` prints. It needs mail. [How it works](references/codes.md).
+- **Organizations:** run `2-organizations.sql`, then set `AUTH_ORGANIZATIONS=on`. It only adds tables. [Who may do what](references/organizations.md).
 <!-- end -->
 
 ### Providers
@@ -68,7 +77,7 @@ Read the docs named here from `references/`, and copy the tables and the tests f
 <!-- from the docs: port -->
 1. **Read** [the beliefs](references/beliefs.md) and every page of [the spec](references/spec.md).
 2. **Choose the parts.** No auth libraries. Fine to use: a web framework, a database driver, an Argon2 library, an SMTP client, the language's own crypto.
-3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `linking`, `limits`, `settings`, `token`, `unconfirmed`, `trouble`.
+3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `linking`, `limits`, `settings`, `token`, `unconfirmed`, `trouble`, `codes`, and `organizations` once you have level 2.
 4. **Run them on every database you support.** PostgreSQL finds races and deadlocks that SQLite can't.
 5. **Check by hand** every line marked ◦.
 6. **Add one line** to `LANGUAGES` in [`demo/start.ts`](https://github.com/Blankeos/authism/blob/main/demo/start.ts), and go through the demo with it.
@@ -108,18 +117,21 @@ Load only what the step needs.
 - [Port it to a new language](references/porting.md): How to write Authism in another language from the spec and the tests.
 - [Providers](references/provider-list.md): 34 providers that need only settings, which ones prove an email and link by themselves, and how each was checked.
 - [Rust](references/rust.md): Rust with axum and sqlx, for PostgreSQL and SQLite.
+- [Signing in with a code](references/codes.md): Eight digits by mail, what guards them, and which account they open.
 - [Endpoints](references/endpoints.md): Every path under /auth, and what each one does, step by step.
 - [The spec](references/spec.md): How to read the spec, and which page holds what.
 - [Limits](references/limits.md): What is counted, how much is allowed, and how to find the caller's address.
 - [Mail](references/mail.md): Which mails go out, to whom, and what they may hold.
+- [Organizations](references/organizations.md): Roles, invitations, and why there is always an owner. Level 2, off unless you switch it on.
 - [Emails and passwords](references/passwords.md): What counts as an email, what makes a good password, and how it is hashed.
 - [The provider file](references/provider-data.md): What each field of data/providers.json means, and how to add a provider.
 - [Signing in with a provider](references/providers.md): Start, callback, who comes in, linking and unlinking.
 - [Races](references/races.md): What to do when two requests come at the same moment.
 - [Requests and answers](references/requests.md): Checks on every request, the shape of every answer, and the error codes.
+- [Database Schema](references/schema.md): The tables of each level, ready to run on PostgreSQL and SQLite, and the rules they keep.
+- [Secrets](references/secrets.md): How tokens and codes are made, and what the database keeps of them.
 - [Sessions and cookies](references/sessions.md): Cookie names and attributes, how long a session lives, and what fresh means.
 - [Settings](references/settings.md): Environment variables, and when the server must refuse to start.
-- [Tables and secrets](references/tables.md): The six tables, and how tokens are made and stored.
 - [Unconfirmed emails](references/unconfirmed.md): Letting people in before they prove their email, what that costs, and how to turn it back on.
 - [Test your app](references/testing.md): Run the shared tests against your own app, and read the result.
 - [JWT add-on](references/tokens.md): Trade a session for a five-minute token that another service can check.

@@ -18,6 +18,7 @@ Add part of a file name to run less: `bun run.ts reset`.
 | `AUTHISM_DIR` | Where to run that. Default: here. |
 | `AUTHISM_DATABASE` | `sqlite` (default), or a PostgreSQL address where databases may be made and dropped, such as `postgres://postgres:pretend@127.0.0.1:5432/postgres`. |
 | `AUTHISM_AT_ONCE` | How many files run side by side. Default 4. |
+| `AUTHISM_ORGANIZATIONS` | `on` when your server has [organizations](../references/organizations.md). Otherwise those tests are skipped. |
 | `AUTHISM_LIST` | Set it to see every test, not only failures. |
 
 ## What your app must do
@@ -44,4 +45,4 @@ A pass means these checks pass, no more: see [what it does not cover](../referen
 
 ## Do the tests notice?
 
-`bun breaks.ts` in [`javascript`](../assets/javascript), [`rust`](../assets/rust) or [`blood`](../assets/blood) breaks the code between 130 and 220 ways, one at a time, and checks that a test fails each time. `go run ./breaks` in [`go`](../assets/go) does the same.
+`bun breaks.ts` in [`javascript`](../assets/javascript), [`rust`](../assets/rust) or [`blood`](../assets/blood) breaks the code between 130 and 270 ways, one at a time, and checks that a test fails each time. `go run ./breaks` in [`go`](../assets/go) does the same.

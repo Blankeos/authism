@@ -89,6 +89,7 @@ function section(route: string, heading: string) {
 const BLOCKS: Record<string, () => string> = {
   add: () => section("/add", "Steps"),
   confirm: () => section("/add", "Turn on email confirmation"),
+  codes: () => section("/add", "Codes and organizations"),
   providers: () => section("/add", "Providers"),
   proxy: () => section("/add", "Behind a proxy"),
   rows: () => section("/add", "Rows from before"),

@@ -7,7 +7,7 @@
     "start": "bun src/server.ts",
     "setup": "bun src/setup.ts ../schema",
     "check": "tsc -p .",
-    "test": "cd ../suite && AUTHISM_CMD='bun src/server.ts' AUTHISM_DIR=../javascript bun run.ts"
+    "test": "cd ../suite && AUTHISM_CMD='bun src/server.ts' AUTHISM_DIR=../javascript AUTHISM_ORGANIZATIONS=on bun run.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",

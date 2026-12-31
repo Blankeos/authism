@@ -34,7 +34,7 @@ describe("every provider", () => {
     expect([errorOf(back), app.providers.refused]).toEqual([null, ""])
     const user = await browser.user()
     expect(user).toMatchObject({ email: wanted.email, email_confirmed: wanted.email !== null, name: wanted.name, picture: wanted.picture, has_password: false, providers: [name] })
-    const [identity] = await app.db`SELECT provider_user_id FROM auth_identity WHERE provider = ${name}`
+    const [identity] = await app.db`SELECT provider_user_id FROM auth_account WHERE provider = ${name}`
     expect(identity.provider_user_id).toBe(wanted.id)
 
     // Known by that id from now on, whatever the email is.
@@ -147,7 +147,7 @@ test("a provider that is off has no callback, and only a real visit uses one up"
 })
 
 test("trouble of our own while someone comes back still ends on a page", async () => {
-  await app.failing("INSERT", "auth_identity", async () => {
+  await app.failing("INSERT", "auth_account", async () => {
     expect(errorOf(await app.through(app.browser(), "github", { id: newId(), email: newEmail() }))).toBe("sign_in_failed")
   })
 })
@@ -369,16 +369,17 @@ test("the same id at two providers is two people", async () => {
 
 test("the last way in stays, even when both are removed at once", async () => {
   const { browser, id } = await app.member()
-  await app.db`UPDATE auth_user SET password_hash = NULL WHERE id = ${id}`
+  // As if a provider had made it: with an inbox of their own, a code would be a way in too.
+  await app.db`UPDATE auth_user SET from_mail = 0 WHERE id = ${id}`
   for (let round = 0; round < 10; round++) {
-    await app.db`DELETE FROM auth_identity WHERE user_id = ${id}`
+    await app.db`DELETE FROM auth_account WHERE user_id = ${id}`
     for (const provider of ["google", "github"])
-      await app.db`INSERT INTO auth_identity (provider, provider_user_id, user_id, created_at) VALUES (${provider}, ${newId()}, ${id}, ${now()})`
+      await app.db`INSERT INTO auth_account (provider, provider_user_id, user_id, created_at) VALUES (${provider}, ${newId()}, ${id}, ${now()})`
     const answers = await Promise.all(["google", "github"].map((p) => browser.delete(`/auth/providers/${p}`)))
     // The second may also find that its cookie was replaced by the first.
     const refused = answers.filter((a) => a.status !== 200).map((a) => a.body.error.code)
     expect(refused).toEqual([expect.stringMatching(/^(last_way_in|signed_out)$/)])
-    const left = await app.db`SELECT provider FROM auth_identity WHERE user_id = ${id}`
+    const left = await app.db`SELECT provider FROM auth_account WHERE user_id = ${id}`
     expect(left).toHaveLength(1)
     expect((await browser.delete(`/auth/providers/${left[0].provider}`)).body.error.code).toBe("last_way_in")
   }

@@ -1,0 +1,45 @@
+# Database Schema
+
+Two levels, as files you run. A level only adds tables, so moving up is one more file and changes nothing that is there.
+
+| Level | What it is for | PostgreSQL | SQLite |
+|---|---|---|---|
+| **1. Sign-in** | Enough for most apps: users, passwords, providers, codes, sessions | [`1-sign-in.sql`](../assets/schema/postgres/1-sign-in.sql) | [`1-sign-in.sql`](../assets/schema/sqlite/1-sign-in.sql) |
+| **2. Organizations** | People who share something: members, roles, invitations | [`2-organizations.sql`](../assets/schema/postgres/2-organizations.sql) | [`2-organizations.sql`](../assets/schema/sqlite/2-organizations.sql) |
+
+Same names, columns and meaning in every language. Your own columns go in your own tables, keyed by `auth_user.id` or `auth_organization.id`. A new level is made only for a feature that needs tables of its own. Passkeys and two-step sign-in would be such additions later. Neither is there now.
+
+## Level 1: sign-in
+
+| Table | One row is |
+|---|---|
+| `auth_user` | A person: their email, name and picture. Nothing here signs anyone in. |
+| `auth_account` | One way in: a password, or an account at a provider. |
+| `auth_session` | A browser that is signed in. |
+| `auth_token` | A link or a code that was mailed. |
+| `auth_flow` | A browser that is at a provider right now. |
+| `auth_limit` | A count of attempts. |
+
+**A password is an account like any other.** Its `provider` is `password`, its `provider_user_id` is the user's own id, so another email doesn't touch it, and it alone has a `password_hash`. The database refuses a password without a hash, a provider with one, and a second password for the same user. No provider may ever be called `password` or `code`.
+
+- `auth_user.email` is unique, and `NULL` for someone whose provider proved none. An account always has an email or an `auth_account` row. One that only ever used codes has just the email.
+- `auth_token.user_id` becomes `NULL` when the user is deleted. *Why the link stays: [someone may delete the account to kill it](../references/unconfirmed.md#what-proves-it).*
+
+## Level 2: organizations
+
+On with `AUTH_ORGANIZATIONS=on`, once the file has run. What the roles may do is in [Organizations](../references/organizations.md).
+
+| Table | One row is |
+|---|---|
+| `auth_organization` | An organization and its name. |
+| `auth_member` | A user in it, with a role: `owner`, `admin` or `member`. |
+| `auth_invitation` | An invitation that waits. Accepting it deletes the row. |
+
+No table says which organization is open: [the request does](../references/organizations.md#which-one).
+
+## In every table
+
+- Times are whole unix seconds. *Why: a timestamp without a time zone reads back hours off on a server outside UTC, and sessions end early or late.*
+- Ids are 128 random bits or more, in lower-case letters and digits. They are names, not secrets.
+- Expired rows are deleted at the start and at least once an hour. ◦ Expiry is always checked when reading, never left to the cleanup.
+- Secrets are kept as [hashes](../references/secrets.md) only.

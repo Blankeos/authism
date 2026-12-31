@@ -1,7 +1,9 @@
 // Attempts are counted before the work, in one statement, so asking many times at once doesn't help.
 import { sql } from "kysely"
 import { type Tx, db, now } from "./db"
+import { CODE_LIVES } from "./codes"
 import { Refusal, quietly } from "./http"
+import { hashSecret } from "./secrets"
 
 const MINUTE = 60
 const HOUR = 60 * MINUTE
@@ -17,10 +19,29 @@ export async function countSignIn(network: string, email: string | null) {
   if (email) await count({ key: `sign_in_email:${email}`, most: 100, seconds: 24 * HOUR })
 }
 
+/**
+ * One more code for this inbox. Counted before the work and said openly: every address gets a code, so this
+ * tells nothing. The first is by who asks, so that one stranger can't use up the owner's codes.
+ */
+export async function countCode(network: string, email: string) {
+  await count({ key: `mail:sign_in:${email}:${network}`, most: 5, seconds: HOUR })
+  await count({ key: `mail:sign_in:${email}`, most: 10, seconds: HOUR })
+}
+
+/** Five tries for each code. False when they are used up: the code is as good as gone. */
+export async function countTry(network: string, browser: string) {
+  await look({ key: `sign_in_address:${network}`, most: 100 })
+  const inTime = await fits({ key: `code:${hashSecret(browser)}`, most: 5, seconds: CODE_LIVES })
+  await count({ key: `sign_in_address:${network}`, most: 100, seconds: 15 * MINUTE })
+  return inTime
+}
+
 const forgive = (...keys: string[]) => quietly("a limit was not cleared", db.deleteFrom("auth_limit").where("key", "in", keys).execute())
 
 /** A correct password clears this address only: otherwise the owner's sign-ins would hand a guesser a new hundred each time. */
 export const forgiveSignIn = (network: string, email: string) => forgive(`sign_in:${email}:${network}`)
+
+export const forgiveCode = (network: string, email: string) => forgive(`mail:sign_in:${email}:${network}`)
 
 /** Its other links are gone too, so they no longer count. */
 export const forgiveReset = (network: string, email: string) =>
@@ -35,9 +56,13 @@ export const countChange = (userId: string, email: string) => count({ key: `mail
  * Whether one more mail of this kind may go to this inbox. Ask only when it would really go out: counted
  * earlier, a stranger could use up mails that nobody gets, and the owner would get no link.
  */
-export async function hasRoom(kind: "sign_up" | "reset_password" | "account_exists", email: string, on: Tx | typeof db = db) {
+export const hasRoom = (kind: "sign_up" | "reset_password" | "account_exists", email: string, on: Tx | typeof db = db) =>
+  fits({ key: `mail:${kind}:${email}`, most: 5, seconds: HOUR }, on)
+
+/** Counts, and says whether it was still within the limit. */
+async function fits(limit: Limit, on: Tx | typeof db = db) {
   try {
-    await count({ key: `mail:${kind}:${email}`, most: 5, seconds: HOUR }, on)
+    await count(limit, on)
     return true
   } catch (error) {
     if (error instanceof Refusal) return false
@@ -50,6 +75,14 @@ export const countSignUp = (network: string) => count({ key: `sign_up_address:${
 
 /** Hashing is slow on purpose. `who` is a user's id, or the hash of the link: nobody else can fill it up. */
 export const countPassword = (who: string) => count({ key: `set_password:${who}`, most: 10, seconds: HOUR })
+
+export const countOrganization = (userId: string) => count({ key: `organization:${userId}`, most: 20, seconds: 24 * HOUR })
+
+/** By who invites: otherwise an account is all it takes to send strangers mail from here. */
+export async function countInvitation(userId: string, organizationId: string, email: string) {
+  await count({ key: `mail:invitation:${organizationId}:${email}`, most: 5, seconds: HOUR })
+  await count({ key: `invite:${userId}`, most: 50, seconds: 24 * HOUR })
+}
 
 export const countStart = (network: string) => count({ key: `start_address:${network}`, most: 60, seconds: 15 * MINUTE })
 

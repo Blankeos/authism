@@ -9,10 +9,12 @@ Spaces around a value are not part of it. An empty value counts as not set.
 | `AUTH_CONFIRM_EMAIL` | `on` (default), `off`, or `terminal`. See [Unconfirmed emails](../references/unconfirmed.md). |
 | `<ID>_CLIENT_ID`, `<ID>_CLIENT_SECRET` | *Both or neither.* Turns a provider on: `GOOGLE_CLIENT_ID`, `GITHUB_CLIENT_ID` and so on. A few need [more](../references/provider-list.md). Callback to register: `AUTH_URL/auth/sign-in/<id>/callback` |
 | `AUTH_LINK_BY_EMAIL` | `on` (default) or `off`. Whether a provider that is sure of an email may [open the account that has it](../references/providers.md#who-comes-in). |
-| `SMTP_HOST`, `SMTP_FROM` | **Needed**, unless `AUTH_CONFIRM_EMAIL` is `off` or `terminal`. Turns mail on. `SMTP_FROM` is `Name <address>` or an address. |
+| `SMTP_HOST`, `SMTP_FROM` | **Needed**, unless `AUTH_CONFIRM_EMAIL` is `off` or `terminal`. Turns mail on. `SMTP_HOST` is a name or an IP address; IPv6 may have brackets, which are not part of it. `SMTP_FROM` is `Name <address>` or an address. |
 | `SMTP_PORT` | Default 587, or 465 with `SMTP_TLS=tls`. |
 | `SMTP_TLS` | `starttls` (default, and the server must offer it), `tls`, or `none`. |
 | `SMTP_USER`, `SMTP_PASSWORD` | *Both or neither.* If the mail server asks for them. |
+| `AUTH_CODE_KEY` | Turns [signing in with a code](../references/codes.md) on. 32 random bytes in base64: `openssl rand -base64 32`. Changing it ends the codes that are out. |
+| `AUTH_ORGANIZATIONS` | `off` (default) or `on`. See [Organizations](../references/organizations.md). Its tables must be there. |
 | `AUTH_TRUSTED_PROXIES` | How many of your own proxies stand in front. Default 0. See [Limits](../references/limits.md). |
 | `AUTH_TOKEN_KEY`, `AUTH_TOKEN_AUDIENCE` | *Both or neither.* Turns the [token add-on](../references/tokens.md) on. |
 | `PORT`, `HOST` | Where a standalone server listens. The suite sets `PORT`. `HOST` is `127.0.0.1` unless you say otherwise. |
@@ -28,8 +30,9 @@ The server **must not start**, and must exit with an error that names the variab
 - `AUTH_CONFIRM_EMAIL` is anything but `on`, `off` or `terminal`, or is `terminal` with an `https:` `AUTH_URL` or with `SMTP_HOST` set;
 - `AUTH_URL` is not an origin, or is `http:` for anything but `localhost`, `127.0.0.1` or `[::1]`;
 - `SMTP_TLS=none` or `AUTH_TEST_PROVIDERS` points anywhere but this machine, or is set while `AUTH_URL` is `https:`. *Why: a pretend Google lets anyone be anyone, so it must not be possible to leave one on in production;*
-- `AUTH_TRUSTED_PROXIES` is not a whole number from 0 up, or `AUTH_TOKEN_KEY` is not 32 bytes in base64.
+- `AUTH_TRUSTED_PROXIES` is not a whole number from 0 up, or `AUTH_TOKEN_KEY` or `AUTH_CODE_KEY` is not 32 bytes in base64;
+- `AUTH_CODE_KEY` is set and there is no mail, or `AUTH_ORGANIZATIONS` is anything but `on` or `off`.
 
 **`terminal`** is `on` for your own machine: each mail is printed instead of sent.
 
-**Without mail**, which only happens with `off`, reset and changing an email answer `404 method_off`; everything else works. With `off`, say so in one line when starting, and nowhere else.
+**Without mail**, which only happens with `off`, reset, changing an email and inviting answer `404 method_off`; everything else works. With `off`, say so in one line when starting, and nowhere else.

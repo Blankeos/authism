@@ -4,7 +4,7 @@ import { PROVIDERS, moved } from "../lib/providers"
 
 const app = await startApp()
 const errorOf = (answer: Pick<Answer, "headers">) => new URL(answer.headers.get("location")!, app.origin).searchParams.get("error")
-const identities = (id: string) => app.db`SELECT provider FROM auth_identity WHERE user_id = ${id}`
+const identities = (id: string) => app.db`SELECT provider FROM auth_account WHERE provider <> 'password' AND user_id = ${id}`
 
 /** Whose word for an email is enough. Adding one here needs a source in the data file. */
 const SURE = ["apple", "discord", "github", "gitlab", "google", "linkedin", "microsoft", "twitch"]
@@ -133,23 +133,17 @@ describe("an email that has an account already", () => {
     expect([after.created_at, after.expires_at]).toEqual([before.created_at, before.expires_at])
   })
 
-  test("a provider taken out while a password is being hashed stays out of the new session", async () => {
-    let met = 0
-    for (let round = 0; round < 5; round++) {
-      const { browser, id } = await app.member()
-      const person = { id: newId() }
-      await app.through(browser, "github", person, { link: true })
-      await app.through(browser, "github", person)
-      const thief = app.browser()
-      for (const [name, value] of browser.jar) thief.jar.set(name, value)
-      const changing = browser.post("/auth/password", { password: OTHER_PASSWORD })
-      await Bun.sleep(round)
-      const unlinked = await thief.delete("/auth/providers/github")
-      if ((await changing).status !== 200 || unlinked.status !== 200) continue
-      met++
-      expect((await app.sessions(id)).map((one) => one.provider)).toEqual([null])
+  test("a copied cookie that was put out changes nothing, not even with a request that is under way", async () => {
+    for (let wait = 0; wait < 24; wait += 2) {
+      const { browser } = await app.member()
+      await app.through(browser, "github", { id: newId(), email: null }, { link: true })
+      const copy = app.browser()
+      copy.jar = new Map(browser.jar)
+      const changing = copy.post("/auth/password", { password: OTHER_PASSWORD })
+      await Bun.sleep(wait)
+      const unlinked = await browser.delete("/auth/providers/github")
+      expect([unlinked.status, (await changing).status].sort()).toEqual([200, 401])
     }
-    expect(met).toBeGreaterThan(0)
   })
 
   test("deleting the account and coming back does not end the owner's link", async () => {
@@ -374,8 +368,8 @@ describe("a provider that proves no email", () => {
     const person = { id: newId(), email: null }
     const errors = await Promise.all(Array.from({ length: 4 }, async () => errorOf(await app.through(app.browser(), "github", person))))
     expect(errors).toEqual([null, null, null, null])
-    expect(await app.db`SELECT u.id FROM auth_user u JOIN auth_identity i ON i.user_id = u.id WHERE i.provider_user_id = ${person.id}`).toHaveLength(1)
-    expect(await app.db`SELECT id FROM auth_user WHERE email IS NULL AND id NOT IN (SELECT user_id FROM auth_identity)`).toHaveLength(0)
+    expect(await app.db`SELECT u.id FROM auth_user u JOIN auth_account i ON i.user_id = u.id WHERE i.provider_user_id = ${person.id}`).toHaveLength(1)
+    expect(await app.db`SELECT id FROM auth_user WHERE email IS NULL AND id NOT IN (SELECT user_id FROM auth_account)`).toHaveLength(0)
   })
 })
 
@@ -435,7 +429,7 @@ test.skipIf(app.db.options.adapter === "sqlite")("a link removed while its Googl
       if (i === 300) throw new Error("The callback does not update the user's row first")
       await Bun.sleep(10)
     }
-    await tx`DELETE FROM auth_identity WHERE user_id = ${id}`
+    await tx`DELETE FROM auth_account WHERE provider <> 'password' AND user_id = ${id}`
   })
   expect(new URL((await coming).headers.get("location")!).searchParams.get("error")).toBe("sign_in_failed")
   expect(await other.user()).toBeNull()

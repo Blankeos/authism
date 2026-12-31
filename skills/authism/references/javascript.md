@@ -22,11 +22,13 @@ DATABASE_URL=file:app.db
 AUTH_CONFIRM_EMAIL=off
 ```
 
-If the app has migrations, add the [`schema`](../assets/schema) file for its database as one. If not, copy that file to `schema/` and [`setup.ts`](../assets/javascript/src/setup.ts) to `src/setup.ts`, then:
+If the app has migrations, add `1-sign-in.sql` from [`schema`](../assets/schema) for its database as one, and `2-organizations.sql` when you want [organizations](../references/organizations.md). If not, copy the `schema` folder and [`setup.ts`](../assets/javascript/src/setup.ts) to `src/setup.ts`, then:
 
 ```sh
 bun src/setup.ts schema
 ```
+
+It makes what isn't there yet, and the second file only with `AUTH_ORGANIZATIONS=on`.
 
 ## Mount it
 
@@ -82,7 +84,7 @@ export const notesOf = (userId: string) =>
 
 Take the user's id from `needUser`, never from the request. An app with its own connection can keep it, to the same database. On SQLite, run `PRAGMA foreign_keys = ON` and `PRAGMA busy_timeout = 5000` on that one too: without the first, deleting an account leaves its rows behind.
 
-`user` is the row of `auth_user`. Never send it to the browser whole, because it holds `password_hash`. Its email is proven when `email_confirmed_at` is not `null`.
+`user` is the row of `auth_user`. Pick what you send to the browser from it. Its email is proven when `email_confirmed_at` is not `null`.
 
 `sameSiteOnly` doesn't look at the body. Check what your own endpoints get.
 
@@ -94,6 +96,7 @@ Take the user's id from `needUser`, never from the request. An app with its own 
 | `needUser(c)` | `{ user, session }`, or answers `401 signed_out` |
 | `needFreshUser(c)` | The same, only if they signed in within the last 10 minutes |
 | `currentUser(c)` | The same, or `null` |
+| `needMember(c, id, "admin")` | `{ user, session, organization, role }`, or answers `404 not_found` to whoever isn't in it and `403 not_allowed` below that role. Leave the role out for any member |
 | `sameSiteOnly` | Refuses changes that another site asks for |
 | `db`, from `./auth/db` | The connection, as a Kysely instance |
 | `finish()` | Waits for the mails on their way, 10 seconds at most |
@@ -104,7 +107,9 @@ Take the user's id from `needUser`, never from the request. An app with its own 
 | File | |
 |---|---|
 | `routes-*.ts` | The endpoints |
-| `sessions.ts` `links.ts` `limits.ts` | Sessions and cookies, mailed links, counting |
+| `sessions.ts` `links.ts` `codes.ts` `limits.ts` | Sessions and cookies, mailed links and codes, counting |
+| `accounts.ts` | What signs a user in: their password and providers |
+| `organizations.ts` | Members, roles, invitations |
 | `providers.ts` | Following `providers.json` |
 | `words.ts` `password.ts` | What a good email and password are, and hashing |
 | `http.ts` `settings.ts` `db.ts` | Checks on every request, the environment, the tables |

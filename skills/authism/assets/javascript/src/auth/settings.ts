@@ -155,7 +155,8 @@ function smtp() {
   }
   const [host, from] = server
   if (tls === "none" && !isThisMachine(host)) refuse("SMTP_TLS", "may only be none for a mail server on this machine")
-  return { host, from, port, tls, user: user && { user: user[0], pass: user[1] } }
+  // The brackets around an IPv6 address belong to web addresses. A certificate has none.
+  return { host: host.replace(/^\[(.*)\]$/, "$1"), from, port, tls, user: user && { user: user[0], pass: user[1] } }
 }
 
 /** Whether an email must be proven before it counts. Never decided by what else is missing. */
@@ -176,12 +177,29 @@ function linkByEmail() {
   return value === "on"
 }
 
+function readKey(name: string, value: string) {
+  const key = Buffer.from(value, "base64")
+  return key.length === 32 && key.toString("base64") === value ? key : refuse(name, "must be 32 bytes in base64: openssl rand -base64 32")
+}
+
 function tokenKey() {
   const both = pair("AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE")
-  if (!both) return null
-  const seed = Buffer.from(both[0], "base64")
-  if (seed.length !== 32 || seed.toString("base64") !== both[0]) refuse("AUTH_TOKEN_KEY", "must be 32 bytes in base64: openssl rand -base64 32")
-  return { seed, audience: both[1] }
+  return both && { seed: readKey("AUTH_TOKEN_KEY", both[0]), audience: both[1] }
+}
+
+/** Turns signing in with a mailed code on. */
+function codeKey() {
+  const value = env("AUTH_CODE_KEY")
+  if (!value) return null
+  if (!env("SMTP_HOST") && env("AUTH_CONFIRM_EMAIL") !== "terminal") refuse("SMTP_HOST", "is not set, but AUTH_CODE_KEY is: codes go out by mail")
+  return readKey("AUTH_CODE_KEY", value)
+}
+
+/** The tables of level 2 must be there then. */
+function organizations() {
+  const value = env("AUTH_ORGANIZATIONS") ?? "off"
+  if (value !== "on" && value !== "off") refuse("AUTH_ORGANIZATIONS", "must be on or off")
+  return value === "on"
 }
 
 /** A half-read address would otherwise turn up in a driver's error, password and all. */
@@ -212,6 +230,8 @@ export const settings = {
   confirmEmail: confirmEmail(), // Before the mail server: it names the way to do without one.
   smtp: smtp(),
   token: tokenKey(),
+  codeKey: codeKey(),
+  organizations: organizations(),
 }
 
 export const mailIsOn = settings.smtp !== null || settings.confirmEmail === "terminal"

@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { MailServer, linkIn } from "./mail"
+import { MailServer, codeIn, linkIn } from "./mail"
 import { type Person, Providers, providerSettings } from "./providers"
 
 export { linkIn } from "./mail"
@@ -20,7 +20,7 @@ const HAS_ENV_FILE = existsSync(join(FOLDER, ".env"))
 const SETTINGS = [
   "DATABASE_URL", "AUTH_URL", "AUTH_CONFIRM_EMAIL", "AUTH_LINK_BY_EMAIL", ...Object.keys(providerSettings("")),
   "SMTP_HOST", "SMTP_FROM", "SMTP_PORT", "SMTP_TLS", "SMTP_USER", "SMTP_PASSWORD", "AUTH_TRUSTED_PROXIES",
-  "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE", "HOST",
+  "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE", "AUTH_CODE_KEY", "AUTH_ORGANIZATIONS", "HOST",
 ]
 /** Every provider off. */
 export const NO_PROVIDERS = Object.fromEntries(Object.keys(providerSettings("")).map((name) => [name, undefined]))
@@ -56,6 +56,7 @@ function settings(port: number, database: string, mail: MailServer, providers: P
     SMTP_FROM: "Pretend App <app@example.com>",
     AUTH_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64"),
     AUTH_TOKEN_AUDIENCE: "pretend-service",
+    AUTH_CODE_KEY: Buffer.alloc(32, 9).toString("base64"),
   }
 }
 
@@ -151,7 +152,7 @@ export class App {
 
   /** Every value in every table, to look for things that should not be there. */
   async everything() {
-    const tables = ["auth_user", "auth_identity", "auth_session", "auth_token", "auth_flow", "auth_limit"]
+    const tables = ["auth_user", "auth_account", "auth_session", "auth_token", "auth_flow", "auth_limit"]
     const rows = await Promise.all(tables.map((t) => this.db.unsafe(`SELECT * FROM ${t}`)))
     return JSON.stringify(rows)
   }
@@ -176,6 +177,15 @@ export class App {
     const link = linkIn(await this.mail.wait(email.trim().toLowerCase(), since, (mail) => linkIn(mail) !== null))!
     this.secret(link.token)
     return link
+  }
+
+  /** Asks for a code and reads it in the mail. */
+  async code(browser: Browser, email: string) {
+    const since = this.mail.mails.length
+    const asked = await browser.post("/auth/sign-in/code", { email })
+    if (asked.status !== 200) throw new Error(`The code was refused: ${asked.status} ${asked.text}`)
+    const mail = await this.mail.wait(email.trim().toLowerCase(), since, (mail) => codeIn(mail) !== null)
+    return codeIn(mail)!
   }
 
   /** Goes through a provider as `person`, and returns the callback's answer. */
@@ -300,9 +310,9 @@ const freePort = () =>
     })
   })
 
-async function newDatabase() {
+async function newDatabase(levels: string[]) {
   const kind = DATABASE === "sqlite" ? "sqlite" : "postgres"
-  const schema = readFileSync(join(import.meta.dir, `../../schema/${kind}.sql`), "utf8")
+  const schema = levels.map((level) => readFileSync(join(import.meta.dir, `../../schema/${kind}/${level}.sql`), "utf8")).join("\n")
   let url: string
   let db: SQL
   let drop: () => Promise<void>
@@ -341,7 +351,7 @@ async function newDatabase() {
 /** A server for this test file, stopped at the end. Its output is searched for secrets then. */
 export async function startApp(changes: Env = {}): Promise<App> {
   if (RUNNING) return attach()
-  const { app, env } = await prepare()
+  const { app, env } = await prepare(changes)
   app.run({ ...env, ...changes })
   try {
     await app.ready()
@@ -358,13 +368,17 @@ export async function startApp(changes: Env = {}): Promise<App> {
   return app
 }
 
+/** Level 2 is tested only when you say that your server has it. */
+export const withOrganizations = process.env.AUTHISM_ORGANIZATIONS === "on"
+
 /** True when a test needs to start its own server, and there is only a running one. */
 export const onlyRunning = Boolean(RUNNING)
 
-async function prepare() {
+/** The tables of level 2 are there only when it is on: whatever needs them without it breaks. */
+async function prepare(changes: Env) {
   if (!COMMAND) throw new Error("Say how to start the server: AUTHISM_CMD=… (see references/testing.md)")
   const [mail, providers, port, { url, db, drop }] = await Promise.all([
-    new MailServer().start(), new Providers().start(), freePort(), newDatabase(),
+    new MailServer().start(), new Providers().start(), freePort(), newDatabase(["1-sign-in", ...(changes.AUTH_ORGANIZATIONS === "on" ? ["2-organizations"] : [])]),
   ])
   const app = new App(db, mail, providers, drop)
   return { app, env: settings(port, url, mail, providers) }
@@ -372,7 +386,7 @@ async function prepare() {
 
 /** Runs the server with these settings and says how it ended, or that it kept running. */
 export async function tryToStart(changes: Env) {
-  const { app, env } = await prepare()
+  const { app, env } = await prepare(changes)
   const process = app.run({ ...env, ...changes })
   const code = await Promise.race([process.exited, app.ready().then(() => null, () => process.exited)])
   const output = app.output
