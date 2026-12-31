@@ -23,9 +23,9 @@ export interface Layer {
 export const LAYERS: Layer[] = [
   { id: 'page', name: 'Page', line: 'What people see: a form and a button.', sponge: '#f7e3b9', pore: '#dcb77a', crumb: '#fff3d6', ink: '#43241a' },
   { id: 'routes', name: 'Routes', line: 'Check the request. Set the cookie.', sponge: '#f1d29b', pore: '#d0a05c', crumb: '#fde8bf', ink: '#43241a' },
-  { id: 'ways', name: 'Ways in', line: 'Password, Google, GitHub or an email link.', sponge: '#e9c083', pore: '#c18b48', crumb: '#f8d9a6', ink: '#3d2017' },
+  { id: 'ways', name: 'Ways in', line: 'Password, Google or GitHub.', sponge: '#e9c083', pore: '#c18b48', crumb: '#f8d9a6', ink: '#3d2017' },
   { id: 'sessions', name: 'Sessions', line: 'One for each device. Delete it to sign out.', sponge: '#dba968', pore: '#b07736', crumb: '#efc78e', ink: '#371b12' },
-  { id: 'database', name: 'Database', line: 'Users, accounts and sessions, in your tables.', sponge: '#5f3828', pore: '#43241a', crumb: '#7d4e39', ink: '#fdeed3' },
+  { id: 'database', name: 'Database', line: 'auth_user, auth_identity and auth_session: your tables.', sponge: '#5f3828', pore: '#43241a', crumb: '#7d4e39', ink: '#fdeed3' },
 ];
 
 export const JAM = { base: '#b4213f', deep: '#8a1230', shine: '#e2607a' };
@@ -120,17 +120,16 @@ function filling(layer: Layer, y: number, write: Write) {
     case 'page':
       return plaque(478, 126, 44) + write('Sign in', 541, m + 8, 24, ink, 'middle');
     case 'routes':
-      return plaque(467, 148, 44, 9) + write('/sign-in', 541, m + 8, 24, ink, 'middle');
+      return plaque(441, 200, 44, 9) + write('/auth/sign-in', 541, m + 8, 24, ink, 'middle');
     case 'ways': {
-      const at = [450, 509, 568, 627];
+      const at = [470, 541, 612];
       const mark = (d: string, x: number) => `<path d="${d}" fill="${ink}" transform="translate(${x - 13.2} ${n(m - 13.2)}) scale(1.1)"/>`;
       return (
         at.map((x) => plaque(x - 23, 46, 46)).join('') +
         `<rect x="${at[0] - 15}" y="${m - 9}" width="30" height="18" rx="4" fill="none" stroke="${ink}" stroke-width="2.6"/>` +
         [-7.5, 0, 7.5].map((dx) => `<circle cx="${at[0] + dx}" cy="${m}" r="2.4" fill="${ink}"/>`).join('') +
         mark(GOOGLE, at[1]) +
-        mark(GITHUB, at[2]) +
-        `<path d="M${at[3] - 13} ${m - 9}h26v18h-26zl13 10.5l13-10.5" fill="none" stroke="${ink}" stroke-width="2.6" stroke-linejoin="round"/>`
+        mark(GITHUB, at[2])
       );
     }
     case 'sessions':
