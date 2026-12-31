@@ -269,11 +269,17 @@ priv fn is_app_address(text: str) -> bool {
 priv fn is_small(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') }
 
 priv fn is_same_origin(address: str, url: str) -> bool {
-    let place = std.text.split(address, "/")[2].clone()
-    if place.ends_with(":443") { place = place[0..place.len() - 4].clone() }
-    // A dot at the end names the same host.
-    if place.ends_with(".") { place = place[0..place.len() - 1].clone() }
-    "https://$place" == url
+    url.starts_with("https://") && host_and_port(address) == host_and_port(url)
+}
+
+/// The host and port of an `https://` address. A dot at the end names the same host, and `:0443` the same port.
+priv fn host_and_port(address: str) -> (str, str) {
+    let parts = std.text.splitn(std.text.split(address, "/")[2], ":", 2)
+    let host = parts[0].clone()
+    if host.ends_with(".") { host = host[0..host.len() - 1].clone() }
+    let port = if parts.len() > 1 { parts[1].clone() } else { "443" }
+    while port.starts_with("0") { port = port[1..port.len()].clone() }
+    (move host, move port)
 }
 
 priv fn read_switch(name: str, usual: str) -> bool needs { std.sys.Env } fails { BadSetting } {
