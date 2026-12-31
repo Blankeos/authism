@@ -1,0 +1,264 @@
+/// Signing in with a provider: off to it, back from it, and who that lets in. The talking itself is in
+/// `exchange.blood`.
+namespace authism
+
+/// Why someone came back without being signed in. The page gets the code and nothing else.
+@derive(Copy, Eq, Show)
+pub struct Lost { why: Why }
+@derive(Copy, Eq, Show)
+pub enum Why { Cancelled, Expired, Failed, AccountExists, AlreadyLinked, ConfirmEmail }
+
+priv fn Why.code(why: Why) -> str {
+    match why {
+        .Cancelled => "sign_in_cancelled",
+        .Expired => "sign_in_expired",
+        .Failed => "sign_in_failed",
+        .AccountExists => "account_exists",
+        .AlreadyLinked => "already_linked",
+        .ConfirmEmail => "confirm_email",
+    }
+}
+
+/// What was kept of a visit while the browser was away.
+@derive(sql.Row)
+pub struct Flow { verifier: str, nonce: str, return_to: str, user_id: Option<str> }
+@derive(std.Json)
+priv struct Go { url: str }
+
+/// `POST /auth/:provider/start`
+pub fn start_provider(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Web, std.sys.Clock } fails { No, sql.Error, Broken } {
+    let return_to = v.maybe_text("return_to")? ?? "/"
+    let link = v.flag("link")?
+    let to = s.provider(id)?
+    if !is_path_here(return_to) { fail No { why: .InvalidRequest } }
+    let user_id: Option<str> = if link { .Some(need_fresh_user(s, v, mut cookies)?.user.id) } else { .None }
+    count_start(v.network())?
+
+    let known = ready(s, to)?
+    let state = new_secret()
+    let browser = new_secret()
+    let verifier = new_secret()
+    let nonce = new_secret()
+    try {
+        let _ = sql"INSERT INTO auth_flow (state_hash, browser_hash, provider, verifier, nonce, return_to, user_id, expires_at)
+            VALUES (${hash_secret(state)}, ${hash_secret(browser)}, ${to.id}, $verifier, $nonce, $return_to, $user_id, ${now() + 10 * MINUTE})".exec()?
+    } catch {
+        // The account was deleted a moment ago.
+        sql.Error.ForeignKeyViolation => fail No { why: .SignedOut },
+        _ => ?
+    }
+    cookies.set_flow(s, browser)
+
+    let query = ""
+    add(mut query, "response_type", "code")
+    add(mut query, client_param(known, 0, "client_id"), known.client_id)
+    add(mut query, "redirect_uri", callback_url(s, known))
+    add(mut query, "state", state)
+    if known.text("scope") != "" { add(mut query, "scope", known.text("scope")) }
+    if known.flag("pkce") {
+        add(mut query, "code_challenge", std.enc.base64_str(sha256(verifier), .UrlNoPad))
+        add(mut query, "code_challenge_method", "S256")
+    }
+    if known.flag("nonce") { add(mut query, "nonce", nonce) }
+    if known.flag("form_post") { add(mut query, "response_mode", "form_post") }
+    for (name, value) in known.pairs("params") { add(mut query, name, value) }
+    let after = known.text("fragment")
+    http.Response.json(200, Go { url: "${s.at(known.text("authorize"))}?$query${if after == "" { "" } else { "#$after" }}" })
+}
+
+/// `POST /auth/:provider/callback`, only for a provider that comes back with a form. Another site's
+/// POST brings no cookies, so this only turns it into the usual visit, which does all the checking.
+pub fn come_back(s: Settings, p: Provider, req: http.Request) -> http.Response {
+    let raw = req.body_bytes()
+    let form = if raw.len() > 16 * 1024 { "" } else { std.text.from_utf8_lossy(raw) }
+    let query = ""
+    let fields: Vec<str> = ["state", "code", "error"]
+    for name in p.texts("callback") { fields.push(name.clone()) }
+    for name in fields {
+        let value = (try std.url.query_param(form, name)).ok() ?? ""
+        if value.is_empty() && name == "name" { value = name_in((try std.url.query_param(form, "user")).ok() ?? "") }
+        if !value.is_empty() { add(mut query, name, value) }
+    }
+    http.Response.empty(303).with_header("Location", "${callback_url(s, p)}?$query")
+}
+
+/// Apple tells the name only here, only the first time, as JSON. The email beside it stays out: nothing signed it.
+priv fn name_in(user: str) -> str {
+    let .Ok(told) = (try std.json.Value.parse(user)) else { return "" }
+    let parts: Vec<str> = []
+    for path in ["name.firstName", "name.lastName"] { if look_text(told, path) is .Some(part) { parts.push(part) } }
+    cut(std.text.join(parts, " "), 200)
+}
+
+/// `GET /auth/:provider/callback`. Wherever it ends, the browser goes back to the app.
+pub fn finish_provider(s: Settings, v: Visit, p: Provider, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Web, Later, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    cookies.clear_flow(s)
+    let flow = take_flow(v, p)?
+    let .Some(mine) = flow else { return go_to("${s.url}/sign-in?error=sign_in_expired") }
+    try {
+        if v.param("error") is .Some(error) { if error == "access_denied" { fail Lost { why: .Cancelled } } else { fail Lost { why: .Failed } } }
+        let .Some(code) = v.param("code") else { fail Lost { why: .Failed } }
+        let person = ask_provider(s, p, code, mine, texts_object([(name.clone(), v.param(name) ?? "") for name in p.texts("callback")]))?
+        if mine.user_id is .Some(user_id) {
+            link_person(s, v, p, person, user_id, mut cookies)?
+        } else {
+            let made = let_in(s, v, p, person)?
+            start_session(s, v, made, mut cookies)?
+        }
+        go_to("${s.url}${mine.return_to}")
+    } catch {
+        Lost { why } => go_to(back_with(s, mine, why)),
+        Broken { what } => {
+            // Our words, never the provider's: its answer may hold a token.
+            std.sys.Stdio.eprintln("Signing in with ${p.name} failed: $what")
+            go_to(back_with(s, mine, .Failed))
+        },
+        _ => ?,
+    }
+}
+
+priv fn go_to(url: str) -> http.Response { http.Response.empty(302).with_header("Location", url) }
+
+/// Uses the flow up, but only for the browser that started it.
+priv fn take_flow(v: Visit, p: Provider) -> Option<Flow> needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
+    let .Some(state) = v.param("state") else { return .None }
+    let .Some(browser) = v.flow else { return .None }
+    sql"DELETE FROM auth_flow WHERE state_hash = ${hash_secret(state)} AND browser_hash = ${hash_secret(browser)}
+        AND provider = ${p.id} AND expires_at > ${now()} RETURNING verifier, nonce, return_to, user_id".returning_opt<Flow>()?
+}
+
+/// Where a failure goes: signing in ends at the sign-in page, linking where it began.
+priv fn back_with(s: Settings, flow: Flow, why: Why) -> str {
+    if flow.user_id is .None { return "${s.url}/sign-in?error=${why.code()}" }
+    let place = std.text.splitn(flow.return_to, "#", 2)
+    let joint = if place[0].contains("?") { "&" } else { "?" }
+    let rest = if place.len() > 1 { "#${place[1]}" } else { "" }
+    "${s.url}${place[0]}${joint}error=${why.code()}$rest"
+}
+
+priv fn owner_of(p: Provider, person: Person) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT user_id FROM auth_identity WHERE provider = ${p.id} AND provider_user_id = ${person.id}".scalar_opt<str>()?
+}
+
+/// False when the identity, or another of this provider for that user, was there already.
+priv fn add_identity(p: Provider, person: Person, user_id: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"INSERT INTO auth_identity (provider, provider_user_id, user_id, created_at)
+        VALUES (${p.id}, ${person.id}, $user_id, ${now()}) ON CONFLICT DO NOTHING".exec()? > 0
+}
+
+/// What the transaction in `let_in` came to.
+priv enum Entry {
+    In { made: NewSession },
+    /// Into the account that has the same email. `others` can open it too.
+    Joined { user: User, made: NewSession, others: Vec<str> },
+    MustConfirm { email: str },
+}
+
+priv fn let_in(s: Settings, v: Visit, p: Provider, person: Person) -> NewSession needs { sql.Db, Native, Later, std.sys.Clock } fails { Lost, sql.Error } {
+    let entry = try { enter(s, v, p, person)? } catch {
+        Lost { why } => {
+            // Two first visits of one person at once: the other was quicker, and they are known by now.
+            if why != .AccountExists || owner_of(p, person)? is .None { fail Lost { why } }
+            enter(s, v, p, person)?
+        },
+        _ => ?,
+    }
+    match move entry {
+        .In { made } => made,
+        .Joined { user, made, others } => {
+            notify(user, .Joined { provider: p.id.clone(), others })
+            made
+        },
+        .MustConfirm { email } => {
+            confirm_later(v.network(), email)?
+            fail Lost { why: .ConfirmEmail }
+        },
+    }
+}
+
+priv fn enter(s: Settings, v: Visit, p: Provider, person: Person) -> Entry needs { sql.Db, Native, std.sys.Clock } fails { Lost, sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> Entry {
+        provide { sql.InTx(tx.id()) } {
+            match owner_of(p, person)? {
+                .Some(owner) => enter_known(s, v, p, person, owner)?,
+                .None => enter_new(s, v, p, person)?,
+            }
+        }
+    })?
+}
+
+priv fn enter_known(s: Settings, v: Visit, p: Provider, person: Person, owner: str) -> Entry needs { sql.Db, Native, std.sys.Clock } fails { Lost, sql.Error } {
+    let held = sql"UPDATE auth_user SET updated_at = ${now()} WHERE id = $owner RETURNING *".returning_opt<User>()?
+    let .Some(user) = held else { fail Lost { why: .Failed } }
+    // Waiting for that row may have taken until after an unlink or a reset.
+    if owner_of(p, person)? != .Some(owner.clone()) { fail Lost { why: .Failed } }
+    if user.must_prove(s) is .Some(email) { return .MustConfirm { email } }
+    .In { made: make_session(v, user.id)? }
+}
+
+/// Someone new. They come into an account that has their email only when both sides are proven: the
+/// account's address, and the provider's word for it.
+priv fn enter_new(s: Settings, v: Visit, p: Provider, person: Person) -> Entry needs { sql.Db, Native, std.sys.Clock } fails { Lost, sql.Error } {
+    let time = now()
+    if person.email is .Some(email) {
+        if s.link_by_email {
+            // One write, so that it is still true while we hold the row.
+            let opened = sql"UPDATE auth_user SET updated_at = $time WHERE email = $email AND email_confirmed_at IS NOT NULL AND auto_link = 1 RETURNING *".returning_opt<User>()?
+            if opened is .Some(user) {
+                if !add_identity(p, person, user.id)? { fail Lost { why: .AccountExists } }
+                let others = [one.clone() for one in linked_to(user.id)? if one != p.id]
+                return .Joined { user: user.clone(), others, made: make_session(v, user.id)? }
+            }
+        }
+    }
+    // An address nobody proved is not kept: it would take the place of whoever it belongs to.
+    if person.claimed is .Some(email) { if user_by_email(email)? is .Some(_) { fail Lost { why: .AccountExists } } }
+    let proven: Option<i64> = if person.email is .Some(_) { .Some(time) } else { .None }
+    let id = new_id()
+    let created = sql"INSERT INTO auth_user (id, email, email_confirmed_at, name, picture, created_at, updated_at)
+        VALUES ($id, ${person.email}, $proven, ${person.name}, ${person.picture}, $time, $time) ON CONFLICT (email) DO NOTHING".exec()?
+    if created == 0 || !add_identity(p, person, id)? { fail Lost { why: .AccountExists } }
+    .In { made: make_session(v, id)? }
+}
+
+/// Adds a way in to the account of whoever started. The emails need not match.
+priv fn link_person(s: Settings, v: Visit, p: Provider, person: Person, user_id: str, mut cookies: Cookies) needs { sql.Db, Native, Later, std.sys.Clock } fails { Lost, sql.Error } {
+    let .Some(who) = current(s, v, mut cookies)? else { fail Lost { why: .Expired } }
+    if who.user.id != user_id { fail Lost { why: .Expired } }
+    let added = sql.tx_write(|mut tx: sql.Tx| -> bool {
+        provide { sql.InTx(tx.id()) } {
+            if hold(who)? is .None { fail Lost { why: .Expired } }
+            match owner_of(p, person)? {
+                .Some(owner) => {
+                    if owner != user_id { fail Lost { why: .AlreadyLinked } }
+                    false
+                },
+                .None => {
+                    if !add_identity(p, person, user_id)? { fail Lost { why: .AlreadyLinked } }
+                    true
+                },
+            }
+        }
+    })?
+    if added { notify(who.user, .Linked { provider: p.id.clone() }) }
+}
+
+/// `DELETE /auth/identities/:provider`
+pub fn unlink(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Later, std.sys.Clock } fails { No, sql.Error } {
+    let who = need_fresh_user(s, v, mut cookies)?
+    let user = sql.tx_write(|mut tx: sql.Tx| -> User {
+        provide { sql.InTx(tx.id()) } {
+            let user = need_held(who)?
+            if sql"DELETE FROM auth_identity WHERE user_id = ${user.id} AND provider = $id".exec()? == 0 { fail No { why: .NotFound } }
+            let ways: u64 = if user.password_hash is .Some(_) { 1 } else { 0 }
+            for other in linked_to(user.id)? { if s.is_on(other) { ways += 1 } }
+            if ways == 0 { fail No { why: .LastWayIn } }
+            // Whoever linked it may still be signed in, and would link it again. Or it would link itself.
+            let _ = sql"UPDATE auth_user SET auto_link = 0 WHERE id = ${user.id}".exec()?
+            end_everything(user, who.session.id)?
+            user
+        }
+    })?
+    notify(user, .Unlinked { provider: id.clone() })
+    fine()
+}
