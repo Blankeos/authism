@@ -12,7 +12,7 @@ Spaces around a value are not part of it. An empty value counts as not set.
 | `AUTH_CONFIRM_EMAIL` | `on` (default), `off`, or `terminal`. See [Unconfirmed emails](/spec/unconfirmed). |
 | `<ID>_CLIENT_ID`, `<ID>_CLIENT_SECRET` | *Both or neither.* Turns a provider on: `GOOGLE_CLIENT_ID`, `GITHUB_CLIENT_ID` and so on. A few need [more](/provider-list). Callback to register: `AUTH_URL/auth/sign-in/<id>/callback` |
 | `AUTH_LINK_BY_EMAIL` | `on` (default) or `off`. Whether a provider that is sure of an email may [open the account that has it](/spec/providers#who-comes-in). |
-| `SMTP_HOST`, `SMTP_FROM` | **Needed**, unless `AUTH_CONFIRM_EMAIL` is `off` or `terminal`. Turns mail on. `SMTP_FROM` is `Name <address>` or an address. |
+| `SMTP_HOST`, `SMTP_FROM` | **Needed**, unless `AUTH_CONFIRM_EMAIL` is `off` or `terminal`. Turns mail on. `SMTP_HOST` is a name or an IP address; IPv6 may have brackets, which are not part of it. `SMTP_FROM` is `Name <address>` or an address. |
 | `SMTP_PORT` | Default 587, or 465 with `SMTP_TLS=tls`. |
 | `SMTP_TLS` | `starttls` (default, and the server must offer it), `tls`, or `none`. |
 | `SMTP_USER`, `SMTP_PASSWORD` | *Both or neither.* If the mail server asks for them. |

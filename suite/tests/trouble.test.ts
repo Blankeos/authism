@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { OTHER_PASSWORD, newEmail, onlyRunning, startApp } from "../lib/harness"
+import { MailServer } from "../lib/mail"
 
 const app = await startApp()
 
@@ -30,6 +31,23 @@ test("many mails at once wait their turn: the mail server takes only a few conne
   await Promise.all(emails.map((email) => app.browser().post("/auth/sign-up", { email })))
   for (const email of emails) await app.mail.wait(email)
   Object.assign(app.mail, { most: Infinity, delay: 0 })
+})
+
+test("a mail server that takes only a few mails per connection gets the others on a new one", async () => {
+  for (const full of ["421 too many mails on this connection", "452 too many mails on this connection"]) {
+    Object.assign(app.mail, { each: 2, full })
+    // One after another, so that a connection is used again.
+    for (let i = 0; i < 7; i++) await app.link(app.browser(), "/auth/sign-up", newEmail("few"))
+  }
+  app.mail.each = Infinity
+})
+
+test.skipIf(onlyRunning)("a mail server may be an IPv6 address, written as in a web address", async () => {
+  const mail = await new MailServer().start(0, "::1")
+  const fresh = await startApp({ SMTP_HOST: "[::1]", SMTP_PORT: String(mail.port) })
+  const email = newEmail("six")
+  await fresh.browser().post("/auth/sign-up", { email })
+  await mail.wait(email).finally(() => mail.stop())
 })
 
 test("whoever hangs up leaves nothing half done", async () => {
