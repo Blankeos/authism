@@ -20,7 +20,7 @@ export async function makeCode(email: string) {
   const time = now()
   await db
     .insertInto("auth_token")
-    .values({ token_hash: hashCode(browser, code), purpose: "sign_in", email, user_id: null, created_at: time, expires_at: time + CODE_LIVES })
+    .values({ token_hash: hashCode(browser, code), purpose: "sign_in", email, user_id: null, code_challenge: null, provider: null, provider_user_id: null, created_at: time, expires_at: time + CODE_LIVES })
     .execute()
   return { browser, code }
 }
@@ -33,8 +33,8 @@ export async function readCode(browser: string | null, typed: string) {
     .selectFrom("auth_token").select(["token_hash", "email"])
     .where("token_hash", "=", token_hash).where("purpose", "=", "sign_in").where("expires_at", ">", now())
     .executeTakeFirst()
-  if (!row) throw invalidCode()
-  return row
+  if (!row?.email) throw invalidCode()
+  return { ...row, email: row.email }
 }
 
 export async function useCode(tx: Tx, token_hash: string) {

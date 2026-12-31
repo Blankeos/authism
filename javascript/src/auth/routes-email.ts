@@ -3,14 +3,14 @@ import { Hono } from "hono"
 import { PASSWORD, findPassword, setPassword, wayName, waysOf } from "./accounts"
 import { CODE_LIVES, invalidCode, makeCode, readCode, useCode } from "./codes"
 import { type UserRow, db, now } from "./db"
-import { type Ctx, type Env, Refusal, addressOf, networkOf, readFields } from "./http"
+import { type Ctx, type Env, Refusal, addressOf, isApp, networkOf, readFields } from "./http"
 import { countAsker, countCode, countPassword, countSignIn, countSignUp, countTry, forgiveCode, forgiveReset, forgiveSignIn } from "./limits"
 import { invalidToken, readLink, useLink } from "./links"
 import { mailCode, mailConfirm, mailNotice, mailReset, mailSignUp } from "./mail"
 import { checkPassword, hashPassword, isOutdated } from "./password"
 import { nameOf } from "./providers"
 import {
-  addUser, clearCoder, endEverything, isUnproven, makeSession, mustProve, readCoder, sendCoder, showSession, showUser, signIn, takeBack,
+  addUser, answerSignedIn, asSecret, clearCoder, endEverything, isUnproven, makeSession, mustProve, readCoder, sendCoder, takeBack,
 } from "./sessions"
 import { mailIsOn, mustConfirm, settings } from "./settings"
 import { needEmail, needGoodPassword, needName, readEmail } from "./words"
@@ -45,8 +45,7 @@ async function signUpAtOnce(c: Ctx) {
     await setPassword(tx, user.id, password_hash)
     return { user, made: await makeSession(tx, c, user.id) }
   })
-  await signIn(c, made)
-  return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
+  return answerSignedIn(c, user, made)
 }
 
 emailRoutes.post("/sign-up/finish", async (c) => {
@@ -66,8 +65,7 @@ emailRoutes.post("/sign-up/finish", async (c) => {
     await setPassword(tx, user.id, password_hash)
     return { user, made: await makeSession(tx, c, user.id) }
   })
-  await signIn(c, made)
-  return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
+  return answerSignedIn(c, user, made)
 })
 
 const wrongPassword = () => new Refusal(401, "invalid_credentials", "That email and password don't match.")
@@ -118,8 +116,7 @@ emailRoutes.post("/sign-in", async (c) => {
     await askToConfirm(c, { ...user, email })
     throw confirmFirst()
   }
-  await signIn(c, made)
-  return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
+  return answerSignedIn(c, user, made)
 })
 
 export function needCodes() {
@@ -134,9 +131,9 @@ emailRoutes.post("/sign-in/code", async (c) => {
   await countCode(network, email)
   // Nobody looks up whether there is an account: everyone gets the same code and the same answer.
   const { browser, code } = await makeCode(email)
-  sendCoder(c, browser, CODE_LIVES)
+  if (!isApp(c)) sendCoder(c, browser, CODE_LIVES)
   mailCode(email, code)
-  return c.json({ ok: true })
+  return c.json({ ok: true, ...(isApp(c) && { request: browser }) })
 })
 
 /** Null when somebody else made the account at the same moment. */
@@ -162,7 +159,7 @@ async function comeInWithCode(c: Ctx, { token_hash, email }: { token_hash: strin
 emailRoutes.post("/sign-in/code/finish", async (c) => {
   needCodes()
   const { code } = readFields(c, "code")
-  const browser = readCoder(c)
+  const browser = isApp(c) ? asSecret(readFields(c, "request").request) : readCoder(c)
   const network = networkOf(addressOf(c))
   if (!browser || !(await countTry(network, browser))) throw invalidCode()
   const sent = await readCode(browser, code)
@@ -170,11 +167,10 @@ emailRoutes.post("/sign-in/code/finish", async (c) => {
   if (!done) throw invalidCode()
   const { user, gone, others, made } = done
   await forgiveCode(network, sent.email)
-  await signIn(c, made)
-  clearCoder(c)
+  if (!isApp(c)) clearCoder(c)
   if (gone.length) mailNotice(user, `Your email was confirmed, and ${gone.map((name) => (name === PASSWORD ? "the old password" : nameOf(name))).join(" and ")} taken out.`, "reset")
   if (others.length) mailNotice(user, "Someone signed in with a code sent to this address.", "reset", others.map(wayName))
-  return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
+  return answerSignedIn(c, user, made)
 })
 
 emailRoutes.post("/reset-password", async (c) => {

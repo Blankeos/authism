@@ -10,7 +10,7 @@ import { leaveAll } from "./organizations"
 import { hashPassword } from "./password"
 import { askToConfirm, confirmFirst, emailTaken, needMail } from "./routes-email"
 import {
-  changeToken, clearSession, currentUser, endEverything, holdUser, makeSession, mustProve, mustShowInbox, needFreshUser, needUser, showSession, showUser, signIn, signOut,
+  answerSignedIn, changeToken, clearSession, currentUser, endEverything, holdUser, makeSession, mustProve, mustShowInbox, needFreshUser, needUser, newToken, sendSession, showSession, showUser, signOut,
 } from "./sessions"
 import { nameOf, opens } from "./providers"
 import { settings } from "./settings"
@@ -46,6 +46,8 @@ accountRoutes.delete("/sessions", async (c) => {
   await db.transaction().execute(async (tx) => {
     const { id } = await holdUser(tx, current)
     await tx.deleteFrom("auth_session").where("user_id", "=", id).execute()
+    // A code on its way to an app is a session a moment from now.
+    await tx.deleteFrom("auth_token").where("user_id", "=", id).where("purpose", "=", "app_sign_in").execute()
   })
   clearSession(c)
   return c.json({ ok: true })
@@ -85,9 +87,8 @@ accountRoutes.post("/password", async (c) => {
     await endEverything(tx, user.id)
     return { user, made: await makeSession(tx, c, user.id, current.session.provider) }
   })
-  await signIn(c, made)
   mailNotice(user, "Your password was changed.", "reset")
-  return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
+  return answerSignedIn(c, user, made)
 })
 
 accountRoutes.post("/email", async (c) => {
@@ -129,9 +130,8 @@ accountRoutes.post("/email/finish", async (c) => {
     .catch((error) => {
       throw isTaken(error) ? emailTaken() : error
     })
-  await signIn(c, made)
   mailNotice(old, "The email address of your account was changed.", "contact")
-  return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
+  return answerSignedIn(c, user, made)
 })
 
 accountRoutes.delete("/user", async (c) => {
@@ -150,7 +150,7 @@ accountRoutes.delete("/user", async (c) => {
 accountRoutes.delete("/providers/:provider", async (c) => {
   const provider = c.req.param("provider")
   const current = await needFreshUser(c)
-  const { user, sendCookie } = await db.transaction().execute(async (tx) => {
+  const { user, changed } = await db.transaction().execute(async (tx) => {
     const user = await holdUser(tx, current)
     const linked = await tx.selectFrom("auth_account").select(["provider", "provider_user_id"]).where("user_id", "=", user.id).execute()
     if (provider === PASSWORD || !linked.some((one) => one.provider === provider)) throw notFound()
@@ -164,9 +164,9 @@ accountRoutes.delete("/providers/:provider", async (c) => {
     // it would link itself.
     await tx.updateTable("auth_user").set({ auto_link: 0 }).where("id", "=", user.id).execute()
     await endEverything(tx, user.id, current.session.id)
-    return { user, sendCookie: await changeToken(tx, c, current.session.id) }
+    return { user, changed: await changeToken(tx, current.session.id) }
   })
-  sendCookie()
+  sendSession(c, changed.token, changed.session)
   mailNotice(user, `${nameOf(provider)} was unlinked from your account.`, "reset")
-  return c.json({ ok: true })
+  return c.json({ ok: true, ...newToken(c, changed) })
 })
