@@ -149,7 +149,10 @@ function smtp() {
   if (tls !== "starttls" && tls !== "tls" && tls !== "none") refuse("SMTP_TLS", "must be starttls, tls or none")
   const port = Number(env("SMTP_PORT") ?? (tls === "tls" ? 465 : 587))
   if (!Number.isInteger(port) || port < 1 || port > 65535) refuse("SMTP_PORT", "must be a port number")
-  if (!server) return null
+  if (!server) {
+    const lonely = ["SMTP_PORT", "SMTP_TLS", "SMTP_USER"].find(env)
+    return lonely ? refuse("SMTP_HOST", `is not set, but ${lonely} is`) : null
+  }
   const [host, from] = server
   if (tls === "none" && !isThisMachine(host)) refuse("SMTP_TLS", "may only be none for a mail server on this machine")
   return { host, from, port, tls, user: user && { user: user[0], pass: user[1] } }
@@ -206,8 +209,8 @@ export const settings = {
   trustedProxies: proxies(),
   isSafeAddress,
   linkByEmail: linkByEmail(),
+  confirmEmail: confirmEmail(), // Before the mail server: it names the way to do without one.
   smtp: smtp(),
-  confirmEmail: confirmEmail(),
   token: tokenKey(),
 }
 

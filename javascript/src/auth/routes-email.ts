@@ -7,7 +7,7 @@ import { invalidToken, readLink, useLink } from "./links"
 import { mailConfirm, mailNotice, mailReset, mailSignUp } from "./mail"
 import { checkPassword, hashPassword, isOutdated } from "./password"
 import { nameOf } from "./providers"
-import { addUser, cameWith, clearSession, endEverything, makeSession, mustProve, showSession, showUser, signIn } from "./sessions"
+import { addUser, cameWith, endEverything, makeSession, mustProve, showSession, showUser, signIn } from "./sessions"
 import { mailIsOn, mustConfirm } from "./settings"
 import { needEmail, needGoodPassword, needName, readEmail } from "./words"
 
@@ -148,6 +148,7 @@ emailRoutes.post("/reset-password/finish", async (c) => {
     const unlinked = first ? await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).where("provider", "!=", own).returning("provider").execute() : []
     if (first) await tx.updateTable("auth_user").set({ email_confirmed_at: now(), from_mail: 1, ...(unlinked.length && { auto_link: 0 }) }).where("id", "=", user.id).execute()
     await endEverything(tx, user.id)
+    await tx.deleteFrom("auth_token").where("user_id", "=", user.id).execute()
     return { unlinked, linked: await tx.selectFrom("auth_identity").select("provider").where("user_id", "=", user.id).orderBy("provider").execute() }
   })
   await forgiveReset(networkOf(addressOf(c)), link.email)
@@ -158,7 +159,6 @@ emailRoutes.post("/reset-password/finish", async (c) => {
     "reset",
     linked.map((one) => nameOf(one.provider)),
   )
-  clearSession(c)
   return c.json({ ok: true })
 })
 

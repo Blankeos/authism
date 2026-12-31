@@ -154,15 +154,12 @@ export async function cameWith(tx: Tx, c: Ctx, userId: string) {
 }
 
 /**
- * Every session, except perhaps this one, and every link: whoever held one is out. Until a mailed link
- * made the account or took it back, its reset links stay: they are how the owner of the inbox gets in.
+ * Every session, except perhaps this one, and every link but the resets. Those end only with a finished
+ * reset: they are how the owner of the inbox gets in, whoever else is in the account now.
  */
 export async function endEverything(tx: Tx, userId: string, except = "") {
   await tx.deleteFrom("auth_session").where("user_id", "=", userId).where("id", "!=", except).execute()
-  const user = await tx.selectFrom("auth_user").selectAll().where("id", "=", userId).executeTakeFirstOrThrow()
-  let links = tx.deleteFrom("auth_token").where("user_id", "=", userId)
-  if (!user.from_mail) links = links.where("purpose", "!=", "reset_password")
-  await links.execute()
+  await tx.deleteFrom("auth_token").where("user_id", "=", userId).where("purpose", "!=", "reset_password").execute()
 }
 
 export const showSession = (session: SessionRow, currentId: string) => ({
