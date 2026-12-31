@@ -25,7 +25,7 @@ Give up on a body that takes longer than 10 seconds to arrive. ◦
 8. `too_many_requests`
 9. everything that comes after a look at the database, such as `email_taken`
 
-GET never changes anything, except the provider callbacks. Never send CORS headers.
+GET changes nothing for the person, except the provider callbacks: it only notes when a session was last used. An id in a path that doesn't look like yours is `not_found`. Never send CORS headers.
 
 **Success** is `200` with the object shown, or `{"ok": true}` where none is shown. **Failure** is:
 
@@ -44,7 +44,7 @@ Codes are fixed; messages are for people and may be reworded or translated.
 | 409 | `email_taken` `last_way_in` `no_email` |
 | 413, 415 | `too_large`, `not_json` |
 | 429 | `too_many_requests`, with `Retry-After` in seconds |
-| 500 | `internal`, and nothing about what went wrong |
+| 500 | `internal`, and nothing about what went wrong. A server with too much to do may answer 503 anywhere |
 
 Every answer under `/auth` has `Cache-Control: no-store`, except the public keys.
 
@@ -61,4 +61,4 @@ Every answer under `/auth` has `Cache-Control: no-store`, except the public keys
 
 `email`, `name` and `picture` may be `null`. Without an email, `email_confirmed` is `false`. `providers` is sorted. `ip` and `user_agent` may be `null`; in the user agent, bytes that are not UTF-8 are replaced with `U+FFFD` (one or more: your language decides), and it is cut at 400 characters (code points, not bytes).
 
-**A name** is optional: 1 to 100 characters after trimming, no control characters, otherwise `400 invalid_request`. A provider's name is cleaned and cut to fit instead. It is what someone typed: escape it wherever you show it.
+**A name** is optional: 1 to 100 characters after trimming, no control characters (Unicode `Cc`), otherwise `400 invalid_request`. A provider's name is cleaned and cut to fit instead. It is what someone typed: escape it wherever you show it.

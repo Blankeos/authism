@@ -18,11 +18,11 @@ test("big changes need a fresh sign-in", async () => {
   expect((await browser.post("/auth/password", { password: OTHER_PASSWORD })).status).toBe(200)
 })
 
-test("a new password ends every other session and every link", async () => {
+test("a new password ends every other session, and every link but a reset", async () => {
   const { browser, email } = await app.member()
   const phone = app.browser()
   await phone.signIn(email)
-  const reset = await app.link(app.browser(), "/auth/reset-password", email)
+  const change = await app.link(browser, "/auth/email", newEmail())
   const before = browser.token!
   const since = app.mail.mails.length
   expect((await browser.post("/auth/password", { password: "password12345678" })).body.error.code).toBe("weak_password")
@@ -34,7 +34,7 @@ test("a new password ends every other session and every link", async () => {
   const old = app.browser()
   old.jar.set("auth_session", before)
   expect(await old.user()).toBeNull()
-  expect((await old.post("/auth/reset-password/finish", { token: reset.token, password: PASSWORD })).body.error.code).toBe("invalid_token")
+  expect((await browser.post("/auth/email/finish", { token: change.token })).body.error.code).toBe("invalid_token")
   expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(200)
   await app.mail.wait(email, since)
 })

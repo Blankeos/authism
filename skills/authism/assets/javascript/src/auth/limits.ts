@@ -10,13 +10,8 @@ type Limit = { key: string; most: number; seconds: number }
 
 /** Counts in this order and stops at the first that is full, so one blocked guesser can't fill the wider ones. */
 export async function countSignIn(network: string, email: string | null) {
-  // Only a look: a blocked address must not write a row for every email it tries.
-  const address = await db
-    .selectFrom("auth_limit").selectAll()
-    .where("key", "=", `sign_in_address:${network}`).where("count", ">=", 100).where("resets_at", ">", now())
-    .executeTakeFirst()
-  if (address) throw tooMany(address.resets_at)
-
+  // A blocked address must not write a row for every email it tries.
+  await look({ key: `sign_in_address:${network}`, most: 100 })
   if (email) await count({ key: `sign_in:${email}:${network}`, most: 5, seconds: 15 * MINUTE })
   await count({ key: `sign_in_address:${network}`, most: 100, seconds: 15 * MINUTE })
   if (email) await count({ key: `sign_in_email:${email}`, most: 100, seconds: 24 * HOUR })
@@ -58,7 +53,17 @@ export const countPassword = (who: string) => count({ key: `set_password:${who}`
 
 export const countStart = (network: string) => count({ key: `start_address:${network}`, most: 60, seconds: 15 * MINUTE })
 
+/** Refuses without writing, so that a blocked address can't keep the database busy. */
+async function look({ key, most }: Omit<Limit, "seconds">, on: Tx | typeof db = db) {
+  const full = await on
+    .selectFrom("auth_limit").select("resets_at")
+    .where("key", "=", key).where("count", ">=", most).where("resets_at", ">", now())
+    .executeTakeFirst()
+  if (full) throw tooMany(full.resets_at)
+}
+
 async function count({ key, most, seconds }: Limit, on: Tx | typeof db = db) {
+  await look({ key, most }, on)
   const time = now()
   const over = sql<boolean>`auth_limit.resets_at <= ${time}`
   const row = await on

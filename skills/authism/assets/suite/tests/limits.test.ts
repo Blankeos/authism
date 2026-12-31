@@ -92,10 +92,14 @@ test("one address has its own limits", async () => {
   await count(`sign_in_address:${browser.address}`, 100)
   await count(`mail_address:${browser.address}`, 20)
   await count(`start_address:${browser.address}`, 60)
+  const rows = () => app.db`SELECT key, count FROM auth_limit WHERE key LIKE ${`%${browser.address}`} ORDER BY key`.then(JSON.stringify)
+  const before = await rows()
   expect((await browser.signIn(email)).status).toBe(429)
   expect((await browser.post("/auth/sign-up", { email: newEmail() })).status).toBe(429)
   expect((await browser.post("/auth/reset-password", { email })).status).toBe(429)
   expect((await browser.post("/auth/google/start")).status).toBe(429)
+  // Refusing writes nothing, so it can go on all day without keeping the database busy.
+  expect(await rows()).toBe(before)
   member.address = browser.address
   expect((await member.post("/auth/email", { email: newEmail() })).status).toBe(429)
 })

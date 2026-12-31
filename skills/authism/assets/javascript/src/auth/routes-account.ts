@@ -118,8 +118,6 @@ accountRoutes.post("/email/finish", async (c) => {
         .set({ email: link.email, email_confirmed_at: now(), from_mail: 1 })
         .where("id", "=", old.id).returningAll()
         .executeTakeFirstOrThrow()
-      // Links to the old inbox stay with that address while nobody had shown it: they are its owner's way in.
-      if (!old.from_mail) await tx.updateTable("auth_token").set({ user_id: null }).where("user_id", "=", user.id).where("purpose", "=", "reset_password").execute()
       await endEverything(tx, user.id)
       return { old, user, made: await makeSession(tx, c, user.id, current.session.provider) }
     })

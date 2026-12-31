@@ -22,6 +22,7 @@ describe.skipIf(onlyRunning)("settings", () => {
       ["SMTP_FROM", { SMTP_FROM: undefined }],
       ["SMTP_HOST", { SMTP_HOST: undefined }],
       ["AUTH_CONFIRM_EMAIL=off", { SMTP_HOST: undefined, SMTP_FROM: undefined }],
+      ["SMTP_HOST", { AUTH_CONFIRM_EMAIL: "off", SMTP_HOST: undefined, SMTP_FROM: undefined }],
       ["AUTH_CONFIRM_EMAIL", { AUTH_CONFIRM_EMAIL: "no" }],
       ["AUTH_CONFIRM_EMAIL", { AUTH_CONFIRM_EMAIL: "terminal", ...HTTPS, SMTP_HOST: undefined, SMTP_FROM: undefined }],
       ["SMTP_PASSWORD", { SMTP_USER: "someone" }],

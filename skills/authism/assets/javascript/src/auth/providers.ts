@@ -84,11 +84,11 @@ function look(told: unknown, path: string | null | undefined): unknown {
   return dot < 0 ? undefined : look((told as Told)[path.slice(0, dot)], path.slice(dot + 1))
 }
 
-/** Several parts when one alone is unique only inside a team, or at one server. Written so that no two lists look the same. */
+/** Broken text was read as U+FFFD, which would make one person of many. Several parts when one alone is unique only inside a team, or at one server. Written so that no two lists look the same. */
 function readId(told: Told, paths: string | string[]): string {
   const parts = [paths].flat().map((path) => {
     const value = look(told, path)
-    if (typeof value === "string" ? !value || value.length > 255 || value.includes("\0") || !value.isWellFormed() : !Number.isSafeInteger(value)) throw new Error("no permanent id")
+    if (typeof value === "string" ? !value || value.length > 255 || value.includes("\0") || !value.isWellFormed() || value.includes("\ufffd") : !Number.isSafeInteger(value)) throw new Error("no permanent id")
     return String(value)
   })
   return parts.length === 1 ? parts[0]! : parts.map(asPart).join(":")

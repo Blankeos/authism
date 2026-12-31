@@ -44,7 +44,11 @@ const link = (page: string, token: string) => `${url}${page}#token=${token}`
 
 const findUser = (email: string) => db.selectFrom("auth_user").selectAll().where("email", "=", email).executeTakeFirst()
 
-const sendExists = async (email: string) => (await hasRoom("account_exists", email)) && send(email, accountExists, { url: `${url}/sign-in` })
+/** To an address that has an account: it says so, or helps its owner to take it back when nobody has proven it. */
+async function sendTaken(user: UserRow, email: string) {
+  if (!user.email_confirmed_at) return sendConfirm({ id: user.id, email })
+  if (await hasRoom("account_exists", email)) await send(email, accountExists, { url: `${url}/sign-in` })
+}
 
 type Proving = { id: string; email: string }
 
@@ -53,7 +57,7 @@ type Proving = { id: string; email: string }
 export const mailSignUp = (email: string) =>
   afterAnswering("the sign-up mail was not sent", async () => {
     const user = await findUser(email)
-    if (user) return user.email_confirmed_at ? sendExists(email) : sendConfirm({ id: user.id, email })
+    if (user) return sendTaken(user, email)
     const token = await makeCountedLink("sign_up", email, null)
     if (token) await send(email, signUp, { url: link("/sign-up/finish", token) })
   })
@@ -67,7 +71,8 @@ export const mailReset = (email: string) =>
 
 export const mailChangeEmail = (email: string, userId: string) =>
   afterAnswering("the change-email mail was not sent", async () => {
-    if (await findUser(email)) return sendExists(email)
+    const user = await findUser(email)
+    if (user) return sendTaken(user, email)
     await send(email, changeEmail, { url: link("/change-email/finish", await makeLink("change_email", email, userId)) })
   })
 

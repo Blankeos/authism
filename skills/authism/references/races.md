@@ -1,7 +1,7 @@
 # Races
 
 - **Using a token or flow up** is one `DELETE … WHERE … AND expires_at > now RETURNING …`. No row back: it was used, or it expired.
-- **Every transaction that makes or ends a user's sessions, or changes their password, email or identities, starts by updating that user's row.** That makes them wait for each other.
+- **Every transaction that makes or ends a user's sessions, or changes their password, email or identities, starts by updating that user's row.** That makes them wait for each other. Ending the session that a sign-in replaces, which may be another user's, is one `DELETE` after it.
 - **A change made by someone signed in** checks, after that update, that their session is still there. No: `401 signed_out`. Otherwise a stolen session could still change things just after a reset ended it.
 - **Signing in with a provider** finds the identity, updates its user's row, and then looks whether the identity still belongs to that user. No: `sign_in_failed`. Otherwise someone whose link was just removed, by an unlink or a reset, could still come in behind it.
 - **Linking by email, and a reset,** put their conditions in the `UPDATE` that takes the user's row: the email, `email_confirmed_at` and `auto_link`, or the address and `from_mail`. No row: they don't apply. Found with a `SELECT` first, the account may have another email by then. Read `auth_session.provider` after that update too.

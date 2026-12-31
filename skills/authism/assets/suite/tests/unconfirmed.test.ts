@@ -152,6 +152,9 @@ describe.skipIf(onlyRunning)("turning confirmation on later", () => {
     const { email } = await signUp(app)
     await app.restart({ AUTH_CONFIRM_EMAIL: "on" })
     const owner = app.browser()
+    // The same when someone adds it to the account they have.
+    const { browser: elsewhere } = await app.member()
+    expect((await app.link(elsewhere, "/auth/email", email)).page).toContain("/reset-password/finish")
     const [taken, free] = [await app.link(owner, "/auth/sign-up", email), await owner.post("/auth/sign-up", { email: newEmail() })]
     expect(free.body).toEqual({ ok: true })
     expect((await owner.post("/auth/reset-password/finish", { token: taken.token, password: OTHER_PASSWORD })).status).toBe(200)
