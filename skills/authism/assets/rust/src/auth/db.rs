@@ -1,0 +1,173 @@
+//! The connection, and the rows of the shared tables (`schema/`).
+//!
+//! `sqlx`'s `Any` driver runs the same SQL on SQLite and PostgreSQL. If your app has only one of
+//! them, you can swap in `SqlitePool` or `PgPool` here.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use sqlx::{Any, AnyConnection, AnyPool, Executor, FromRow, Transaction, any::AnyPoolOptions};
+
+use super::{refusal::Refusal, secrets};
+
+pub struct Db {
+    pool: AnyPool,
+    is_sqlite: bool,
+}
+
+#[derive(FromRow)]
+pub struct User {
+    pub id: String,
+    /// `None` when they came with a provider that proves no email.
+    pub email: Option<String>,
+    pub email_confirmed_at: Option<i64>,
+    /// 1 once a mailed link made the account or took it back. Until then someone else may have been first.
+    pub from_mail: i64,
+    /// 0 once a provider was taken out: none may link itself any more.
+    pub auto_link: i64,
+    pub name: Option<String>,
+    pub picture: Option<String>,
+    pub password_hash: Option<String>,
+    pub created_at: i64,
+}
+
+impl User {
+    /// A new one, that only has an address or a way in at a provider so far.
+    pub fn new(email: Option<String>) -> Self {
+        User {
+            id: secrets::new_id(),
+            email,
+            email_confirmed_at: None,
+            from_mail: 0,
+            auto_link: 1,
+            name: None,
+            picture: None,
+            password_hash: None,
+            created_at: now(),
+        }
+    }
+
+    /// Whether the address is only what somebody typed. Without one there is nothing to prove.
+    pub fn is_unproven(&self) -> bool {
+        self.email.is_some() && self.email_confirmed_at.is_none()
+    }
+}
+
+impl Db {
+    pub async fn connect(url: &str) -> Result<Self, sqlx::Error> {
+        Db::open(url, false).await
+    }
+
+    /// `create`: a SQLite file that isn't there yet is made. Otherwise it is an error, so that a typo
+    /// in the path doesn't look like an empty database.
+    async fn open(url: &str, create: bool) -> Result<Self, sqlx::Error> {
+        sqlx::any::install_default_drivers();
+        let path = url.strip_prefix("file:");
+        let is_sqlite = path.is_some();
+        let url = path.map_or(url.to_owned(), |path| sqlite_url(path, create));
+        let pool = AnyPoolOptions::new()
+            .acquire_timeout(Duration::from_secs(10))
+            .after_connect(move |connection, _| {
+                Box::pin(async move {
+                    if is_sqlite {
+                        let wanted = "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL";
+                        connection.execute(wanted).await?;
+                    }
+                    Ok(())
+                })
+            })
+            .connect(&url)
+            .await?;
+        Ok(Db { pool, is_sqlite })
+    }
+
+    pub fn pool(&self) -> &AnyPool {
+        &self.pool
+    }
+
+    /// A transaction. Dropping it without `commit` undoes it.
+    ///
+    /// SQLite takes the write lock at once: one that reads first and writes later could not wait
+    /// for another writer, only fail.
+    pub async fn begin(&self) -> Result<Transaction<'static, Any>, sqlx::Error> {
+        self.pool.begin_with(if self.is_sqlite { "BEGIN IMMEDIATE" } else { "BEGIN" }).await
+    }
+
+    pub async fn delete_expired(&self) -> Result<(), sqlx::Error> {
+        for statement in [
+            "DELETE FROM auth_session WHERE expires_at <= $1",
+            "DELETE FROM auth_token WHERE expires_at <= $1",
+            "DELETE FROM auth_flow WHERE expires_at <= $1",
+            "DELETE FROM auth_limit WHERE resets_at <= $1",
+        ] {
+            sqlx::query(statement).bind(now()).execute(&self.pool).await?;
+        }
+        Ok(())
+    }
+}
+
+/// `false` when they were there already.
+pub async fn make_tables(url: &str, sqlite: &'static str, postgres: &'static str) -> Result<bool, sqlx::Error> {
+    let db = Db::open(url, true).await?;
+    if sqlx::query("SELECT id FROM auth_user LIMIT 1").fetch_optional(&db.pool).await.is_ok() {
+        return Ok(false);
+    }
+    db.pool.execute(if db.is_sqlite { sqlite } else { postgres }).await?;
+    Ok(true)
+}
+
+/// Whole unix seconds, as everywhere in the tables.
+pub fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |past| past.as_secs() as i64)
+}
+
+/// Starts every transaction that makes or ends a user's sessions, or changes their account. Updating
+/// the row makes such transactions wait for each other.
+pub async fn lock_user(db: &mut AnyConnection, id: &str) -> Result<Option<User>, sqlx::Error> {
+    sqlx::query_as("UPDATE auth_user SET updated_at = $1 WHERE id = $2 RETURNING *")
+        .bind(now())
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
+pub async fn user_by_email(db: &AnyPool, email: &str) -> Result<Option<User>, sqlx::Error> {
+    sqlx::query_as("SELECT * FROM auth_user WHERE email = $1").bind(email).fetch_optional(db).await
+}
+
+/// The names of the providers this user has linked.
+pub async fn linked(db: &mut AnyConnection, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT provider FROM auth_identity WHERE user_id = $1 ORDER BY provider")
+        .bind(user_id)
+        .fetch_all(db)
+        .await
+}
+
+/// Takes every provider out of an account, and says which.
+pub async fn unlink_all(db: &mut AnyConnection, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    let linked = linked(db, user_id).await?;
+    sqlx::query("DELETE FROM auth_identity WHERE user_id = $1").bind(user_id).execute(db).await?;
+    Ok(linked)
+}
+
+/// Whether a unique key refused this: someone else came first with the same email or identity.
+pub fn is_taken(error: &sqlx::Error) -> bool {
+    error.as_database_error().is_some_and(|ours| ours.is_unique_violation())
+}
+
+/// The ordinary answer for whoever comes second.
+pub fn or_taken(answer: Refusal) -> impl FnOnce(sqlx::Error) -> Refusal {
+    move |error| if is_taken(&error) { answer } else { error.into() }
+}
+
+/// `file:` paths are taken as they are, so every character that means something in an address is escaped.
+fn sqlite_url(path: &str, create: bool) -> String {
+    let path = path.strip_prefix("//").unwrap_or(path);
+    let escaped: String = path
+        .bytes()
+        .map(|b| match b {
+            b'/' | b'.' | b'-' | b'_' | b'~' | b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' => char::from(b).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("sqlite:{escaped}?mode={}", if create { "rwc" } else { "rw" })
+}

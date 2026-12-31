@@ -2,7 +2,7 @@
 
 ```sh
 bun demo/start.ts               # JavaScript answers
-bun demo/start.ts rust          # another language, once it is here
+bun demo/start.ts rust          # or Rust, and so on
 ```
 
 Open http://localhost:4420/sign-up. Ctrl+C stops it and deletes everything.

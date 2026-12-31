@@ -1,0 +1,169 @@
+//! Sign-up, sign-in and everything around them. Merge [`routes`] into your app, on the same origin as
+//! your pages, and put [`guard`] around your own endpoints.
+//!
+//! What it does and why is in the spec (docs/spec); each file says which part it holds.
+
+mod db;
+mod jwt;
+mod limits;
+mod links;
+mod mail;
+mod password;
+mod provider_data;
+mod providers;
+mod refusal;
+mod routes_account;
+mod routes_email;
+mod routes_providers;
+mod secrets;
+mod sessions;
+mod settings;
+mod visit;
+mod words;
+
+use std::{
+    ops::Deref,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{
+    Json, Router,
+    http::{HeaderValue, header::CACHE_CONTROL},
+    middleware::{from_fn, from_fn_with_state, map_response},
+    response::Response,
+    routing::{any, delete, get, post},
+};
+use serde_json::{Value, json};
+use tokio::task::JoinSet;
+
+pub use refusal::Refusal;
+#[allow(unused_imports)] // for your own endpoints
+pub use sessions::{Fresh, SignedIn};
+pub use settings::port;
+pub use visit::guard;
+
+/// Everything the auth needs. Cloning it is cheap: all clones are the same one.
+#[derive(Clone)]
+pub struct Auth(Arc<Inside>);
+
+pub struct Inside {
+    settings: settings::Settings,
+    db: db::Db,
+    passwords: password::Passwords,
+    mailer: Option<mail::Mailer>,
+    http: reqwest::Client,
+    signer: Option<jwt::Signer>,
+    /// Mails on their way.
+    jobs: Mutex<JoinSet<()>>,
+}
+
+impl Deref for Auth {
+    type Target = Inside;
+
+    fn deref(&self) -> &Inside {
+        &self.0
+    }
+}
+
+impl Auth {
+    /// Reads the environment, connects, and starts the hourly cleanup. The error is one line that
+    /// names what to fix.
+    pub async fn from_env() -> Result<Self, String> {
+        let settings = settings::Settings::from_env()?;
+        let mailer = settings.mail.as_ref().map(mail::Mailer::new).transpose()?;
+        let signer = settings.token.as_ref().map(|token| jwt::Signer::new(token, &settings.url)).transpose()?;
+        let passwords = password::Passwords::new()?;
+        let http = providers::http_client()?;
+        let db = db::Db::connect(&settings.database_url)
+            .await
+            .map_err(|error| format!("The database in DATABASE_URL doesn't answer: {error}"))?;
+        db.delete_expired().await.map_err(|error| format!("The tables in DATABASE_URL aren't there yet: {error}"))?;
+        if !settings.confirm_email {
+            println!("AUTH_CONFIRM_EMAIL is off: people get in without proving their email.");
+        }
+        let auth = Auth(Arc::new(Inside { settings, db, passwords, mailer, http, signer, jobs: Mutex::default() }));
+        tokio::spawn(auth.clone().clean_up());
+        Ok(auth)
+    }
+
+    /// The connection, for your own tables.
+    #[allow(dead_code)]
+    pub fn pool(&self) -> &sqlx::AnyPool {
+        self.db.pool()
+    }
+
+    async fn clean_up(self) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+            if let Err(error) = self.db.delete_expired().await {
+                refusal::log(format_args!("cleanup: {error}"));
+            }
+        }
+    }
+}
+
+/// Makes the tables in an empty database, from the two files in `schema`. For an app that has no
+/// migrations. `false` when they were there already.
+pub async fn make_tables(sqlite: &'static str, postgres: &'static str) -> Result<bool, String> {
+    let made = db::make_tables(&settings::database_url()?, sqlite, postgres).await;
+    made.map_err(|error| format!("The tables in DATABASE_URL: {error}"))
+}
+
+impl Auth {
+    /// Whether they have to confirm their email before they get a session.
+    fn must_prove(&self, user: &db::User) -> bool {
+        self.settings.confirm_email && user.is_unproven()
+    }
+}
+
+type Answer = Result<Json<Value>, Refusal>;
+
+fn ok() -> Json<Value> {
+    Json(json!({ "ok": true }))
+}
+
+/// Everything under `/auth`: `Router::new().merge(auth::routes(auth))`.
+pub fn routes<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
+    use {routes_account as account, routes_email as email, routes_providers as providers};
+
+    let inside = Router::new()
+        .route("/methods", get(account::methods))
+        .route("/session", get(account::session))
+        .route("/sign-up", post(email::sign_up))
+        .route("/sign-up/finish", post(email::finish_sign_up))
+        .route("/sign-in", post(email::sign_in))
+        .route("/sign-out", post(account::sign_out))
+        .route("/reset-password", post(email::reset))
+        .route("/reset-password/finish", post(email::finish_reset))
+        .route("/link", post(email::look_at_link))
+        .route("/sessions", get(account::sessions).delete(account::end_all_sessions))
+        .route("/sessions/{id}", delete(account::end_session))
+        .route("/password", post(account::change_password))
+        .route("/email", post(account::change_email))
+        .route("/email/finish", post(account::finish_change_email))
+        .route("/user", delete(account::delete_user))
+        .route("/identities/{provider}", delete(account::unlink))
+        .route("/{provider}/start", post(providers::start))
+        .route("/{provider}/callback", get(providers::callback))
+        .route("/token", post(account::token))
+        .route("/keys", get(account::keys))
+        .fallback(not_found)
+        .method_not_allowed_fallback(not_found);
+    Router::new()
+        .nest("/auth", inside)
+        .route("/auth/", any(not_found)) // `nest` leaves this one out
+        .layer(from_fn(visit::read_body))
+        .layer(from_fn_with_state(auth.clone(), guard))
+        .layer(from_fn_with_state(auth, providers::form_back)) // outside the guard: it comes from another site
+        .layer(map_response(never_stored))
+}
+
+async fn not_found() -> Refusal {
+    Refusal::NotFound
+}
+
+async fn never_stored(mut response: Response) -> Response {
+    response.headers_mut().entry(CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
+    response
+}
