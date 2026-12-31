@@ -1,4 +1,4 @@
--- Authism, PostgreSQL. All times are whole unix seconds (UTC): no time zones to get wrong.
+-- Authism, level 1: sign-in. PostgreSQL. All times are whole unix seconds (UTC): no time zones to get wrong.
 
 CREATE TABLE auth_user (
   id            TEXT   PRIMARY KEY,
@@ -8,19 +8,21 @@ CREATE TABLE auth_user (
   auto_link     BIGINT NOT NULL DEFAULT 1, -- 0 once a provider was taken out: none may link itself any more
   name          TEXT,                        -- typed by the person or a provider: escape it
   picture       TEXT,                        -- an https address, from a provider
-  password_hash TEXT,                        -- Argon2id, or NULL when there is no password
   created_at    BIGINT NOT NULL,
   updated_at    BIGINT NOT NULL
 );
 
--- An account at a provider that may sign in as this user.
-CREATE TABLE auth_identity (
-  provider         TEXT   NOT NULL,          -- its name in data/providers.json
-  provider_user_id TEXT   NOT NULL,          -- permanent there, such as Google's sub
+-- What signs a user in: a password, or an account at a provider. One of each at most.
+CREATE TABLE auth_account (
+  provider         TEXT   NOT NULL,          -- 'password', or its name in data/providers.json
+  provider_user_id TEXT   NOT NULL,          -- permanent there, such as Google's sub. For a password: the user's own id
   user_id          TEXT   NOT NULL REFERENCES auth_user (id) ON DELETE CASCADE,
+  password_hash    TEXT,                     -- Argon2id, only for a password
   created_at       BIGINT NOT NULL,
   PRIMARY KEY (provider, provider_user_id),
-  UNIQUE (user_id, provider)
+  UNIQUE (user_id, provider),
+  CHECK ((provider = 'password') = (password_hash IS NOT NULL)),
+  CHECK (provider <> 'password' OR provider_user_id = user_id)
 );
 
 CREATE TABLE auth_session (
@@ -32,17 +34,17 @@ CREATE TABLE auth_session (
   expires_at       BIGINT NOT NULL,
   ip               TEXT,
   user_agent       TEXT,
-  provider         TEXT                      -- the provider that opened it, or NULL when a password or a link did
+  provider         TEXT                      -- the provider that opened it, or NULL when a password, a link or a code did
 );
 CREATE INDEX auth_session_user ON auth_session (user_id);
 CREATE INDEX auth_session_expires ON auth_session (expires_at);
 
--- Links sent by email.
+-- Links and codes sent by email.
 CREATE TABLE auth_token (
   token_hash TEXT   PRIMARY KEY,
-  purpose    TEXT   NOT NULL,                -- 'sign_up', 'reset_password' or 'change_email'
-  email      TEXT   NOT NULL,                -- where the link was sent
-  user_id    TEXT   REFERENCES auth_user (id) ON DELETE SET NULL, -- NULL for 'sign_up'. A link outlives a deleted account: docs/spec/unconfirmed.md
+  purpose    TEXT   NOT NULL,                -- 'sign_up', 'reset_password', 'change_email' or 'sign_in' (a code)
+  email      TEXT   NOT NULL,                -- where it was sent
+  user_id    TEXT   REFERENCES auth_user (id) ON DELETE SET NULL, -- NULL for 'sign_up' and 'sign_in'. A link outlives a deleted account: docs/spec/unconfirmed.md
   created_at BIGINT NOT NULL,
   expires_at BIGINT NOT NULL
 );
