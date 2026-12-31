@@ -1,0 +1,26 @@
+/// Authism in Blood. Copy `src/` and `native/` into your app, and what this file asks for.
+Package {
+    name: "authism"
+    version: "0.1.0"
+    toolchain: "0.0.26"
+    src: "src"
+    entry: "authism.main"
+    ffi: Ffi {
+        symbols: ["authism_*", "sodium_*", "randombytes_buf", "crypto_*"]
+        common: Link { c_sources: ["native/authism.c", "native/files.c"], include_dirs: ["native"], c_flags: ["-O2", "-Wall", "-Wextra"], libs: ["sodium", "curl"] }
+        macos: Link { ld_flags: ["-L/opt/homebrew/lib", "-L/usr/local/lib"] }
+    }
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+    ]
+}
