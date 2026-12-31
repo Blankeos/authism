@@ -59,7 +59,8 @@ async function dialect(url: string) {
     database: {
       close: () => file.close(),
       prepare(sql) {
-        const statement = file.query<unknown, any[]>(sql)
+        // A transaction that reads first and then writes is refused at once when someone else wrote in between.
+        const statement = file.query<unknown, any[]>(sql === "begin" ? "begin immediate" : sql)
         return {
           reader: statement.columnNames.length > 0,
           all: (values) => statement.all(...values),
