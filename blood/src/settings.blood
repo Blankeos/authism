@@ -45,6 +45,11 @@ pub struct Settings {
     smtp: Option<Smtp>,
     trusted_proxies: u64,
     token: Option<TokenKey>,
+    /// 32 bytes. Turns signing in with a code on.
+    code_key: Option<Vec<u8>>,
+    /// Where a phone app may be sent back to, letter by letter.
+    app_urls: Vec<str>,
+    organizations: bool,
     listen: std.sys.SocketAddr,
 }
 
@@ -216,9 +221,67 @@ priv fn read_listen(port: u16) -> std.sys.SocketAddr needs { std.sys.Env } fails
 
 priv fn read_token() -> Option<TokenKey> needs { std.sys.Env } fails { BadSetting } {
     let .Some((key, audience)) = pair("AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE")? else { return .None }
-    let seed = (try std.enc.base64_decode_vec(key, .Standard)).ok() ?? []
-    if seed.len() != 32 { fail bad("AUTH_TOKEN_KEY", "must be 32 bytes in base64: openssl rand -base64 32") }
-    .Some(TokenKey { seed, audience })
+    .Some(TokenKey { seed: read_key("AUTH_TOKEN_KEY", key)?, audience })
+}
+
+priv fn read_key(name: str, typed: str) -> Vec<u8> fails { BadSetting } {
+    let key = (try std.enc.base64_decode_vec(typed, .Standard)).ok() ?? []
+    if key.len() != 32 { fail bad(name, "must be 32 bytes in base64: openssl rand -base64 32") }
+    key
+}
+
+priv fn read_code_key(mails: bool) -> Option<Vec<u8>> needs { std.sys.Env } fails { BadSetting } {
+    let .Some(typed) = setting("AUTH_CODE_KEY") else { return .None }
+    if !mails { fail bad("SMTP_HOST", "is missing, and AUTH_CODE_KEY is set: codes go out by mail") }
+    .Some(read_key("AUTH_CODE_KEY", typed)?)
+}
+
+/// Where phone apps wait. Compared letter by letter later, so nothing here is a pattern.
+priv fn read_app_urls(url: str) -> Vec<str> needs { std.sys.Env } fails { BadSetting } {
+    let name = "AUTH_APP_URLS"
+    let all: Vec<str> = []
+    for typed in std.text.split(setting(name) ?? "", ",") {
+        let one = std.text.trim(typed)
+        if one.is_empty() { continue }
+        if !is_app_address(one) { fail bad(name, "must be whole addresses with commas between them, such as https://phone.example.com/signed-in or com.example.app:/signed-in, without ? # * @") }
+        // A script on one of its pages could read what comes back.
+        if one.starts_with("https://") && is_same_origin(one, url) { fail bad(name, "may not be on the address of AUTH_URL: give the app a host of its own") }
+        all.push(one)
+    }
+    all
+}
+
+/// `https://`, a host and a path, or a scheme with a dot in it, which only the owner of that domain should take.
+priv fn is_app_address(text: str) -> bool {
+    for b in bytes_of(text) { if b <= 32 || b >= 127 || b == '?' || b == '#' || b == '*' || b == '@' || b == '\\' { return false } }
+    if text.starts_with("https://") {
+        let rest = std.text.splitn(text[8..text.len()].clone(), "/", 2)
+        let place = std.text.splitn(rest[0], ":", 2)
+        for b in bytes_of(place[0]) { if !(is_small(b) || b == '.' || b == '-') { return false } }
+        let has_port = place.len() == 1 || (try read_port("", place[1])) is .Ok(_)
+        return rest.len() == 2 && !place[0].is_empty() && has_port && (try std.url.parse(text)) is .Ok(_)
+    }
+    let parts = std.text.splitn(text, ":/", 2)
+    for b in bytes_of(parts[0]) { if !(is_small(b) || b == '.' || b == '-' || b == '+') { return false } }
+    parts.len() == 2 && parts[0].contains(".") && parts[0].byte(0) >= 'a' && parts[0].byte(0) <= 'z'
+}
+
+priv fn is_small(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') }
+
+priv fn is_same_origin(address: str, url: str) -> bool {
+    let place = std.text.split(address, "/")[2].clone()
+    if place.ends_with(":443") { place = place[0..place.len() - 4].clone() }
+    // A dot at the end names the same host.
+    if place.ends_with(".") { place = place[0..place.len() - 1].clone() }
+    "https://$place" == url
+}
+
+priv fn read_switch(name: str, usual: str) -> bool needs { std.sys.Env } fails { BadSetting } {
+    match setting(name) ?? usual {
+        "on" => true,
+        "off" => false,
+        _ => fail bad(name, "must be on or off"),
+    }
 }
 
 pub fn read_settings() -> Settings needs { std.sys.Env, Native } fails { BadSetting, Broken } {
@@ -244,11 +307,8 @@ pub fn read_settings() -> Settings needs { std.sys.Env, Native } fails { BadSett
         }
         known.push((id.clone(), name))
     }
-    let link_by_email = match setting("AUTH_LINK_BY_EMAIL") ?? "on" {
-        "on" => true,
-        "off" => false,
-        _ => fail bad("AUTH_LINK_BY_EMAIL", "must be on or off"),
-    }
+    let link_by_email = read_switch("AUTH_LINK_BY_EMAIL", "on")?
+    let code_key = read_code_key(smtp is .Some(_) || confirm == .Terminal)?
     let url: str = ""
     match setting("AUTH_URL") {
         .Some(typed) => url = typed,
@@ -267,7 +327,11 @@ pub fn read_settings() -> Settings needs { std.sys.Env, Native } fails { BadSett
     let .Some(trusted_proxies) = whole_number(setting("AUTH_TRUSTED_PROXIES") ?? "0") else {
         fail bad("AUTH_TRUSTED_PROXIES", "must be a whole number, 0 or more")
     }
-    Settings { database, url, host, https, confirm, providers, known, link_by_email, pretend: read_pretend(https)?, smtp, trusted_proxies, token: read_token()?, listen: read_listen(port)? }
+    let app_urls = read_app_urls(url)?
+    Settings {
+        database, url, host, https, confirm, providers, known, link_by_email, smtp, trusted_proxies, code_key, app_urls,
+        pretend: read_pretend(https)?, token: read_token()?, organizations: read_switch("AUTH_ORGANIZATIONS", "off")?, listen: read_listen(port)?,
+    }
 }
 
 priv fn is_host(text: str) -> bool {
