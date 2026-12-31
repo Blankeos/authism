@@ -1,0 +1,45 @@
+/// The C libraries, and nothing else: libsodium for everything secret, libcurl for Google, GitHub
+/// and mail. `native/authism.c` holds the little C there is.
+namespace authism
+
+/// `[u8]` arrives in C as a pointer and a size, `@ptr` as the pointer alone.
+pub shareable extern service Native {
+    fn sodium_start() -> i32 = "sodium_init"
+    fn random(mut out: [u8]) = "randombytes_buf"
+    fn sha256(@ptr mut out: [u8], text: [u8]) -> i32 = "crypto_hash_sha256"
+    fn hash_password(@ptr mut out: [u8], password: [u8], passes: u64, memory: std.ffi.CSize, kind: i32) -> i32 = "crypto_pwhash_str_alg"
+    fn check_password(@ptr stored: [u8], password: [u8]) -> i32 = "crypto_pwhash_str_verify"
+    fn is_outdated(@ptr stored: [u8], passes: u64, memory: std.ffi.CSize) -> i32 = "crypto_pwhash_str_needs_rehash"
+    fn key_pair(@ptr mut open: [u8], @ptr mut secret: [u8], @ptr seed: [u8]) -> i32 = "crypto_sign_seed_keypair"
+    fn sign(@ptr mut signature: [u8], mut len: u64, message: [u8], @ptr secret: [u8]) -> i32 = "crypto_sign_detached"
+
+    fn net_start() -> i32 = "authism_net_start"
+    fn peer(fd: i32, mut out: [u8]) -> std.ffi.CSize = "authism_peer"
+    fn fetch(@ptr url: [u8], form: [u8], @ptr bearer: [u8], mut out: [u8], @ptr mut len: [u64]) -> i32 = "authism_fetch"
+    fn mail(@ptr url: [u8], starttls: i32, @ptr user: [u8], @ptr password: [u8], @ptr from: [u8], @ptr to: [u8], message: [u8]) -> i32 = "authism_mail"
+    fn mail_error(code: i32, mut out: [u8]) -> std.ffi.CSize = "authism_mail_error"
+
+    fn common_passwords(mut out: [u8]) -> std.ffi.CSize = "authism_common_passwords"
+    fn page(mut out: [u8]) -> std.ffi.CSize = "authism_page"
+}
+
+/// A C library said no, which should never happen: out of memory, or text C cannot take.
+@derive(Eq, Show)
+pub struct Broken { what: str }
+
+/// `text` the way C wants it, ending in a zero. Refuses anything a header or a command could break on.
+pub fn c_text(text: str) -> Vec<u8> fails { Broken } {
+    let out: Vec<u8> = []
+    for b in bytes_of(text) {
+        if b < 32 || b == 127 { fail Broken { what: "a control character in text for C" } }
+        out.push(b)
+    }
+    out.push(0)
+    out
+}
+
+/// Both C libraries, before any thread starts.
+pub fn start_native() needs { Native } fails { Broken } {
+    if Native.sodium_start() < 0 { fail Broken { what: "libsodium" } }
+    if Native.net_start() != 0 { fail Broken { what: "libcurl" } }
+}
