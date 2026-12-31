@@ -4,6 +4,9 @@
 
 const app = document.querySelector("#app")
 
+/** Where the account page lives, and where signing in ends up. Move it here. */
+const ACCOUNT = "/"
+
 /** el("button.main", { onclick }, "Save") */
 function el(kind, props = {}, ...children) {
   const [tag, ...names] = kind.split(".")
@@ -140,7 +143,7 @@ async function leaveFor(provider, body) {
   location.assign(url)
 }
 
-function providerButtons(methods, returnTo = "/") {
+function providerButtons(methods, returnTo = ACCOUNT) {
   const on = Object.keys(NAMES).filter((name) => methods[name])
   if (!on.length) return null
   const line = saidLine()
@@ -153,7 +156,7 @@ function providerButtons(methods, returnTo = "/") {
 // ---- Pages ---------------------------------------------------------------------------------
 
 /** Signs in, then does `then`: the page itself, and whenever something needs a fresh sign-in. */
-async function askToSignIn({ title, why, then, returnTo = "/", links = null, email = "" }) {
+async function askToSignIn({ title, why, then, returnTo = ACCOUNT, links = null, email = "" }) {
   const error = takeError()
   const methods = await call("GET", "/methods")
   show(title,
@@ -182,7 +185,7 @@ async function signUp() {
   if (methods.confirm_email) askForEmail("Sign up", "We send a link first. You choose a password after you open it.", "/sign-up", (email) => `We sent a mail to ${email}.`)
   else show("Sign up", form("Create account", [emailField(), nameField(), passwordField("Password", "new-password")], async ({ email, password, name }) => {
     await call("POST", "/sign-up", { email, password, name: name.trim() || null })
-    go("/")
+    go(ACCOUNT)
   }))
   const buttons = providerButtons(methods)
   if (buttons) app.append(buttons)
@@ -213,24 +216,24 @@ const finishSignUp = () => openLink("sign_up", "/sign-up", (token, email) =>
     passwordField("Password", "new-password"),
   ], async ({ name, password }) => {
     await call("POST", "/sign-up/finish", { token, password, name: name.trim() || null })
-    go("/")
+    go(ACCOUNT)
   })))
 
 const finishReset = () => openLink("reset_password", "/reset-password", (token, email) =>
   show("Choose a new password", form("Save password", [emailShown(email), passwordField("New password", "new-password")], async ({ password }) => {
     await call("POST", "/reset-password/finish", { token, password })
-    await askToSignIn({ title: "Password saved", why: "You're signed out everywhere. Sign in with the new one.", then: () => go("/") })
+    await askToSignIn({ title: "Password saved", why: "You're signed out everywhere. Sign in with the new one.", then: () => go(ACCOUNT) })
   })))
 
-const finishChangeEmail = () => openLink("change_email", "/", async (token, email) => {
+const finishChangeEmail = () => openLink("change_email", ACCOUNT, async (token, email) => {
   const confirm = () => show("Use this email?", el("p.lead", {}, email), form("Use this email", [], async () => {
     await call("POST", "/email/finish", { token })
     await account("Email changed. Other devices are signed out.")
-    history.replaceState(null, "", "/")
+    history.replaceState(null, "", ACCOUNT)
   }))
   const { user } = await call("GET", "/session")
   if (user) confirm()
-  else await askToSignIn({ title: "Sign in to finish", why: "Then confirm your new email.", then: confirm, returnTo: "/?open-link" })
+  else await askToSignIn({ title: "Sign in to finish", why: "Then confirm your new email.", then: confirm, returnTo: `${ACCOUNT}?open-link` })
 })
 
 /** "Chrome on macOS", or as much of it as the browser says. */
@@ -259,7 +262,7 @@ async function account(message = "") {
   // Going to a provider and back forgets what they were doing, so say what is left to do.
   const back = { "?again": "Signed in again. Now make your change.", "?open-link": "Signed in. Now open the link in your mail again." }[location.search]
   if (back) {
-    history.replaceState(null, "", "/")
+    history.replaceState(null, "", ACCOUNT)
     message ||= back
   }
   say(line, message)
@@ -270,7 +273,7 @@ async function account(message = "") {
       await work()
     } catch (error) {
       if (error.code !== "sign_in_again") throw error
-      await askToSignIn({ title: "Sign in again", why: "It's been a while, and this is a big change.", returnTo: "/?again", links: el("a", { href: "/" }, "Cancel"), email: user.email, then: async () => {
+      await askToSignIn({ title: "Sign in again", why: "It's been a while, and this is a big change.", returnTo: `${ACCOUNT}?again`, links: el("a", { href: ACCOUNT }, "Cancel"), email: user.email, then: async () => {
         // Signed in as someone else? Then it must not happen to their account.
         const now = await call("GET", "/session")
         if (now.user?.id !== user.id) return account("That's another account, so nothing was changed.")
@@ -317,7 +320,7 @@ async function account(message = "") {
         type: "button",
         ariaLabel: `${linked ? "Unlink" : "Link"} ${NAMES[name]}`,
         onclick: act(() => fresh(async () => {
-          if (!linked) return leaveFor(name, { link: true })
+          if (!linked) return leaveFor(name, { link: true, return_to: ACCOUNT })
           await call("DELETE", `/identities/${name}`)
           await account(`${NAMES[name]} unlinked. Other devices are signed out.`)
         })),
@@ -370,14 +373,14 @@ async function account(message = "") {
 
 async function signIn() {
   const { user } = await call("GET", "/session")
-  if (user && !location.search) return go("/")
-  await askToSignIn({ title: "Sign in", links: el("a", { href: "/sign-up" }, "Sign up"), then: () => go("/") })
+  if (user && !location.search) return go(ACCOUNT)
+  await askToSignIn({ title: "Sign in", links: el("a", { href: "/sign-up" }, "Sign up"), then: () => go(ACCOUNT) })
 }
 
 // ---- Going from page to page ---------------------------------------------------------------
 
 const PAGES = {
-  "/": () => account(),
+  [ACCOUNT]: () => account(),
   "/sign-in": signIn,
   "/sign-up": signUp,
   "/sign-up/finish": finishSignUp,
@@ -388,7 +391,7 @@ const PAGES = {
 
 async function open() {
   const page = PAGES[location.pathname]
-  if (!page) return show("There's nothing here", el("p.links", {}, el("a", { href: "/" }, "Your account")))
+  if (!page) return show("There's nothing here", el("p.links", {}, el("a", { href: ACCOUNT }, "Your account")))
   try {
     await page()
   } catch (error) {
