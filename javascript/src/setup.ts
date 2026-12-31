@@ -4,7 +4,7 @@ import { db } from "./auth/db"
 import { settings } from "./auth/settings"
 
 const kind = settings.databaseUrl.startsWith("file:") ? "sqlite" : "postgres"
-const levels = [["auth_user", "1-sign-in"], ...(settings.organizations ? [["auth_organization", "2-organizations"]] : [])]
+const levels = [["auth_account", "1-sign-in"], ...(settings.organizations ? [["auth_organization", "2-organizations"]] : [])]
 const there = new Set((await db.introspection.getTables()).map((table) => table.name))
 for (const [table = "", level] of levels) {
   if (there.has(table)) {
