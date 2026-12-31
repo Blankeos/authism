@@ -2,7 +2,7 @@
 
 Everything an implementation needs, in any language, with no need to read another implementation. **Must** is checked by the [suite](suite) wherever a request can show it; lines marked ◦ can't be seen from outside, so review them by hand. "Why" lines give the reason for a choice that isn't obvious.
 
-Contents: [Settings](#settings) · [Tables](#tables) · [Secrets](#secrets) · [Emails and passwords](#emails-and-passwords) · [Requests and answers](#requests-and-answers) · [Sessions](#sessions) · [Endpoints](#endpoints) · [Google and GitHub](#google-and-github) · [Mail](#mail) · [Limits](#limits) · [Races](#races) · [Token add-on](#token-add-on) · [Your frontend](#your-frontend) · [Later](#later)
+Contents: [Settings](#settings) · [Tables](#tables) · [Secrets](#secrets) · [Emails and passwords](#emails-and-passwords) · [Unconfirmed emails](#unconfirmed-emails) · [Requests and answers](#requests-and-answers) · [Sessions](#sessions) · [Endpoints](#endpoints) · [Google and GitHub](#google-and-github) · [Mail](#mail) · [Limits](#limits) · [Races](#races) · [Token add-on](#token-add-on) · [Your frontend](#your-frontend) · [Later](#later)
 
 ## Settings
 
@@ -11,10 +11,11 @@ Environment variables. An empty value counts as not set.
 | Name | Needed | What it is |
 |---|---|---|
 | `DATABASE_URL` | yes | `postgres://…` or `file:path/to/app.db` for SQLite. Support at least one. |
-| `AUTH_URL` | yes | Where people open the app: `https://app.example.com`. An origin only: no path, no trailing slash. |
+| `AUTH_CONFIRM_EMAIL` | no | `on` (default), `off`, or `terminal`. See [Unconfirmed emails](#unconfirmed-emails). |
+| `AUTH_URL` | mostly | Where people open the app: `https://app.example.com`. An origin only: no path, no trailing slash. Without it: `http://localhost:PORT` (3000), but only while mail, Google and GitHub are all unset. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | together | Turns Google on. Callback to register: `AUTH_URL/auth/google/callback` |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | together | Turns GitHub on (an OAuth App). Callback: `AUTH_URL/auth/github/callback` |
-| `SMTP_HOST`, `SMTP_FROM` | together | Turns mail on. `SMTP_FROM` is `Name <address>` or an address. |
+| `SMTP_HOST`, `SMTP_FROM` | together, unless `AUTH_CONFIRM_EMAIL` is `off` or `terminal` | Turns mail on. `SMTP_FROM` is `Name <address>` or an address. |
 | `SMTP_PORT` | no | Default 587, or 465 with `SMTP_TLS=tls`. |
 | `SMTP_TLS` | no | `starttls` (default, and the server must offer it), `tls`, or `none`. |
 | `SMTP_USER`, `SMTP_PASSWORD` | together | If the mail server asks for them. |
@@ -27,11 +28,15 @@ The server **must not start**, and must exit with an error that names the variab
 
 - a needed one is missing, or `DATABASE_URL` can't be read as an address (a `/`, `?`, `#` or `@` in its password must be percent-encoded);
 - one is set without its partner;
+- `AUTH_CONFIRM_EMAIL` is `on`, set or by default, and there is no `SMTP_HOST`. The error must name `AUTH_CONFIRM_EMAIL=off` as the way out: missing mail settings never turn confirmation off by themselves;
+- `AUTH_CONFIRM_EMAIL` is anything but `on`, `off` or `terminal`, or is `terminal` with an `https:` `AUTH_URL` or with `SMTP_HOST` set;
 - `AUTH_URL` is not an origin, or is `http:` for anything but `localhost`, `127.0.0.1` or `[::1]`;
 - `SMTP_TLS=none` or a test provider address points anywhere but this machine;
 - `AUTH_TRUSTED_PROXIES` is not a whole number from 0 up, or `AUTH_TOKEN_KEY` is not 32 bytes in base64.
 
-**Without mail**, sign-up, reset and changing an email answer `404 method_off`; everything else works. One exception for development: when `AUTH_URL` is `http:` and mail is off, print each mail to the terminal and treat mail as on.
+**`terminal`** is `on` for your own machine: each mail is printed instead of sent.
+
+**Without mail**, which only happens with `off`, reset and changing an email answer `404 method_off`; everything else works. With `off`, say so in one line when starting, and nowhere else.
 
 ## Tables
 
@@ -67,6 +72,33 @@ Never log a token, password, `code`, cookie or a mail's body. The suite reads yo
 
 The server hashes exactly the bytes it gets. Pages normalise to Unicode NFC before sending.
 
+## Unconfirmed emails
+
+By default nobody gets an account before their inbox, Google or GitHub has vouched for the address. `AUTH_CONFIRM_EMAIL=off` lets people in with an email and a password straight away, with no mail settings at all. It is fine for a first version, and allowed in production.
+
+**What you lose while it is off:**
+
+- Anyone can register an address that isn't theirs, and its real owner then finds it taken.
+- Sign-up tells whether an address has an account: `409 email_taken`.
+- Without mail settings there is no password reset, and no way to change an email.
+
+**What it never becomes.** `auth_user.email_confirmed_at` is `NULL` until the address is proven, and the user object says `"email_confirmed": false`. Such an address is only what someone typed:
+
+- It never links or opens anything. Google or GitHub with the same address gets `account_exists`, in both modes. *Why not let the verified one in: it would share the account with whoever made it.*
+- It gets no notices: they may reach a stranger.
+- Your app must not trust it either: no invitations, no access by domain, nothing that says "this is them".
+
+**What proves it:** finishing a sign-up or reset link, finishing an email change (for the new address), or a new account from Google or GitHub.
+
+**When a reset proves an address for the first time**, the account may have been someone else's until then. Besides the password, every session and every token, also delete its linked identities, in the same transaction. If your app hands out keys of its own, end those too when `email_confirmed` becomes true.
+
+**Turning it on later** needs only the setting, and nothing in the database changes:
+
+- Sessions that are open stay open until they end by themselves, 30 days at most.
+- An unconfirmed account that signs in with the right password, or with a linked Google or GitHub, gets no session. Answer `403 confirm_email`, or go to `/sign-in?error=confirm_email`, and send the confirm mail: a `reset_password` link, so that whoever holds the inbox chooses the password. *Why not a link that only confirms: the real owner would click it, and the password of whoever registered their address would start to work.*
+- That mail counts as a reset in the [limits](#limits). When they are full, send nothing and answer the same.
+- `POST /auth/sign-up` for such an address sends the confirm mail too, not "you already have an account".
+
 ## Requests and answers
 
 All paths start with `/auth`. Bodies and answers are JSON in UTF-8.
@@ -92,7 +124,7 @@ Codes are fixed; messages are for people and may be reworded or translated.
 |---|---|
 | 400 | `invalid_request` `invalid_email` `weak_password` `invalid_token` |
 | 401 | `signed_out` `invalid_credentials` |
-| 403 | `cross_site` `sign_in_again` |
+| 403 | `cross_site` `sign_in_again` `confirm_email` |
 | 404 | `not_found` `method_off` |
 | 409 | `email_taken` `last_way_in` |
 | 413, 415 | `too_large`, `not_json` |
@@ -104,7 +136,7 @@ Every answer under `/auth` has `Cache-Control: no-store`, except the public keys
 **The user** and **a session** always look like this:
 
 ```json
-{ "id": "…", "email": "ana@example.com", "name": "Ana", "created_at": 1798700000,
+{ "id": "…", "email": "ana@example.com", "email_confirmed": true, "name": "Ana", "created_at": 1798700000,
   "has_password": true, "providers": ["github", "google"] }
 ```
 ```json
@@ -131,9 +163,9 @@ A cookie that names no live session counts as signed out. Leave it alone: cleari
 
 | | | Who | What |
 |---|---|---|---|
-| GET | `/auth/methods` | anyone | `{"email": true, "google": true, "github": false}`: what is on. `email` means mail works. |
+| GET | `/auth/methods` | anyone | `{"confirm_email": true, "mail": true, "google": true, "github": false}`. `mail`: reset and changing an email work. `confirm_email`: which kind of sign-up to show. |
 | GET | `/auth/session` | anyone | `{"user": …, "session": …}`, or `{"user": null, "session": null}` when signed out. |
-| POST | `/auth/sign-up` | anyone | `{"email"}` → sends a link. |
+| POST | `/auth/sign-up` | anyone | `{"email"}` → sends a link. With confirmation off: `{"email", "password", "name"?}` → makes the account, signs in. |
 | POST | `/auth/sign-up/finish` | anyone | `{"token", "password", "name"?}` → makes the account, signs in. |
 | POST | `/auth/sign-in` | anyone | `{"email", "password"}` → signs in. |
 | POST | `/auth/sign-out` | anyone | Ends this session and clears the cookie. Always succeeds. |
@@ -162,11 +194,13 @@ A cookie that names no live session counts as signed out. Leave it alone: cleari
 
 `POST /auth/sign-up/finish`, in this order: `invalid_token` if the token is not live, `weak_password` or `invalid_request` (the link still works after), then in one transaction, in this order, create the user, use the token up, delete every other `sign_up` token for that address, and create a session. Answers `{"user": …, "session": …}`. If the address got an account meanwhile: `409 email_taken`.
 
+**With confirmation off**, `POST /auth/sign-up` checks the email, the password and the name, counts the attempt, then creates the user with `email_confirmed_at` `NULL` and a session, in one transaction. Answers `{"user": …, "session": …}`, or `409 email_taken`. Links sent before the switch still work.
+
 *Why the password comes after the link: when it comes first, anybody can register your address with their password, and you activate it for them by clicking.*
 
 ### Sign in
 
-Count the attempt ([limits](#limits)), then look up the user, then verify. When the user does not exist or has no password, verify against a fixed dummy hash made with the same settings, so it takes as long. All three failures are the same `401 invalid_credentials`. An email or password in a bad form is that same failure too, except a wrong type or a missing field. Success answers `{"user": …, "session": …}`.
+Count the attempt ([limits](#limits)), then look up the user, then verify. When the user does not exist or has no password, verify against a fixed dummy hash made with the same settings, so it takes as long. All three failures are the same `401 invalid_credentials`. An email or password in a bad form is that same failure too, except a wrong type or a missing field. Success answers `{"user": …, "session": …}`, except for an [unconfirmed account](#unconfirmed-emails) while confirmation is on.
 
 ### Reset
 
@@ -227,9 +261,9 @@ Provider tokens are never stored or logged. ◦
 
 | Signing in | |
 |---|---|
-| The identity is known | Sign in its user. The email is not looked at. |
+| The identity is known | Sign in its user. The email is not looked at. While confirmation is on and that user is [unconfirmed](#unconfirmed-emails): `confirm_email`. |
 | Unknown, and no verified email in an acceptable form | `email_not_verified` |
-| Unknown, and the email has an account | `account_exists`. Nothing changes. |
+| Unknown, and the email has an account, confirmed or not | `account_exists`. Nothing changes. |
 | Unknown, and the email is new | Create the user (with the provider's name) and the identity, sign in. |
 
 | Linking | |
@@ -241,7 +275,7 @@ Provider tokens are never stored or logged. ◦
 
 *Why a matching email never links by itself: providers verify an address once. The person may have lost it since, and a company or a new owner has it now. Google says so itself for addresses outside Gmail and Workspace.*
 
-**Errors** go to `AUTH_URL/sign-in?error=<code>`, or for linking to `return_to` with `error=<code>` added to its query. Only the fixed codes: `sign_in_cancelled` `sign_in_expired` `sign_in_failed` `email_not_verified` `account_exists` `already_linked`. Nothing the provider or the address said is repeated.
+**Errors** go to `AUTH_URL/sign-in?error=<code>`, or for linking to `return_to` with `error=<code>` added to its query. Only the fixed codes: `sign_in_cancelled` `sign_in_expired` `sign_in_failed` `email_not_verified` `account_exists` `already_linked` `confirm_email`. Nothing the provider or the address said is repeated.
 
 **Unlink.** `404 not_found` if it is not linked. `409 last_way_in` when no other way would be left: a password, or another linked provider that is on now. In the same transaction, end the user's other sessions and tokens. Send the notice. *Why: whoever linked it may still be signed in, and would link it again.*
 
@@ -254,8 +288,9 @@ Sent after the answer, in the background; a failure is logged without the addres
 | Sign up | the new address | `AUTH_URL/sign-up/finish#token=…` |
 | Already have an account | the known address | `AUTH_URL/sign-in`. No token. |
 | Reset | the account | `AUTH_URL/reset-password/finish#token=…` |
+| Confirm | an unconfirmed account | The same link, in words that fit: confirm this address by choosing a password. |
 | Change email | the new address | `AUTH_URL/change-email/finish#token=…` |
-| Notice | the account (the old address when the email changed) | What happened: password set or changed, email changed, Google or GitHub linked or unlinked, account deleted. No token. What to do if it wasn't them (below). |
+| Notice | the account, if its email is confirmed (the old address when the email changed) | What happened: password set or changed, email changed, Google or GitHub linked or unlinked, account deleted. No token. What to do if it wasn't them (below). |
 
 **A notice says what really helps:** for a password or an unlink, reset the password. For a link: reset the password, sign in, then unlink it, because a reset leaves linked accounts in place. For a changed email or a deleted account, contact whoever runs the app: a reset from the old address does nothing any more.
 
@@ -272,6 +307,7 @@ Counted in `auth_limit`, in fixed windows, **before** the work, with one stateme
 | `sign_in:<email>:<address>` | 5 in 15 minutes | `/auth/sign-in` |
 | `sign_in_address:<address>` | 100 in 15 minutes | `/auth/sign-in` |
 | `sign_in_email:<email>` | 100 in 24 hours | `/auth/sign-in` |
+| `sign_up_address:<address>` | 20 in 1 hour | `/auth/sign-up` with confirmation off |
 | `mail_address:<address>` | 20 in 1 hour | sign-up, reset and change email, together |
 | `mail:<purpose>:<email>` | 5 in 1 hour | each of the three by itself: `sign_up`, `reset_password`, `change_email` |
 | `start_address:<address>` | 60 in 15 minutes | `/auth/:provider/start` |
@@ -310,7 +346,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 | Path in your app | What it does |
 |---|---|
 | `/sign-in` | Asks for email and password, offers what `/auth/methods` says is on. Shows `?error=<code>` in your own words, and never prints the raw value. |
-| `/sign-up`, `/reset-password` | Ask for the email, then say "check your inbox", whatever happens. |
+| `/sign-up`, `/reset-password` | Ask for the email, then say "check your inbox", whatever happens. When `/auth/methods` says `"confirm_email": false`, sign-up asks for a password too and the person is in. |
 | `/sign-up/finish`, `/reset-password/finish` | Read `token` after the `#`, then remove it from the address bar. Ask `/auth/link` which address it is for and show it. Act only when the person presses the button. |
 | `/change-email/finish` | The same, signed in. When signed out, send them to sign in and come back with the token. |
 
@@ -322,6 +358,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 |---|---|
 | `signed_out` | Go to `/sign-in`. |
 | `sign_in_again` | Ask them to sign in again, with their password or their provider, then repeat what they were doing. |
+| `confirm_email` | Say a mail is on its way: they confirm the address by choosing a password. |
 | `invalid_token` | Say the link is old or already used, and offer a new one. |
 | `too_many_requests` | Say how long to wait, from `Retry-After`. |
 | `account_exists` | Say that address already has an account: sign in the usual way, then link the provider in the account settings. |
