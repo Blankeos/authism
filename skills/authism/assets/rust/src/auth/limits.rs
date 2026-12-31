@@ -25,6 +25,25 @@ pub async fn count_sign_in(db: &AnyPool, address: &str, email: Option<&str>) -> 
     Ok(())
 }
 
+/// A try at a code, with the hash of what the browser that asked got. Past the five it is just another wrong one.
+pub async fn count_code(db: &AnyPool, address: &str, browser_hash: &str) -> Result<(), Refusal> {
+    let mut db = db.acquire().await?;
+    let by_address = format!("sign_in_address:{address}");
+    stop_if_full(&mut db, &by_address, 100).await?;
+    let tries = count(&mut db, &format!("code:{browser_hash}"), 5, 10 * MINUTE).await;
+    count(&mut db, &by_address, 100, 15 * MINUTE).await?;
+    tries.map_err(|refusal| if matches!(refusal, Refusal::TooManyRequests(_)) { Refusal::InvalidCode } else { refusal })
+}
+
+/// Asking for a code. Counted openly: every address gets one, so it tells nobody who has an account. By who
+/// asks as well, so that one stranger can't use up the owner's.
+pub async fn count_code_mail(db: &AnyPool, address: &str, email: &str) -> Result<(), Refusal> {
+    count_asker(db, address).await?;
+    let mut db = db.acquire().await?;
+    count(&mut db, &code_mail_key(email, address), 5, HOUR).await?;
+    count(&mut db, &format!("mail:sign_in:{email}"), 10, HOUR).await
+}
+
 pub async fn count_sign_up(db: &AnyPool, address: &str) -> Result<(), Refusal> {
     count(&mut *db.acquire().await?, &format!("sign_up_address:{address}"), 20, HOUR).await
 }
@@ -58,6 +77,23 @@ pub async fn count_start(db: &AnyPool, address: &str) -> Result<(), Refusal> {
     count(&mut *db.acquire().await?, &format!("start_address:{address}"), 60, 15 * MINUTE).await
 }
 
+pub async fn count_organization(db: &AnyPool, user_id: &str) -> Result<(), Refusal> {
+    count(&mut *db.acquire().await?, &format!("organization:{user_id}"), 20, DAY).await
+}
+
+/// By who invites, not by the organization: anyone can make another one.
+pub async fn count_invitation(db: &AnyPool, user_id: &str, address: &str, email: &str) -> Result<(), Refusal> {
+    let mut db = db.acquire().await?;
+    count(&mut db, &format!("mail:invitation:{user_id}:{email}"), 5, HOUR).await?;
+    count(&mut db, &format!("invite:{user_id}"), 50, DAY).await?;
+    count(&mut db, &format!("invite_address:{address}"), 100, DAY).await
+}
+
+/// After a correct code. The count for the inbox from everywhere stays.
+pub async fn forgive_code(db: &AnyPool, address: &str, email: &str) {
+    forget(db, &code_mail_key(email, address)).await;
+}
+
 /// After a correct password. The count for the account from everywhere stays: otherwise the owner
 /// signing in would hand a guesser a new hundred.
 pub async fn forgive_sign_in(db: &AnyPool, address: &str, email: &str) {
@@ -73,6 +109,10 @@ pub async fn forgive_reset(db: &AnyPool, address: &str, email: &str) {
 
 fn sign_in_key(email: &str, address: &str) -> String {
     format!("sign_in:{email}:{address}")
+}
+
+fn code_mail_key(email: &str, address: &str) -> String {
+    format!("mail:sign_in:{email}:{address}")
 }
 
 fn sign_in_email_key(email: &str) -> String {
