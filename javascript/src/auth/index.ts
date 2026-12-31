@@ -1,13 +1,12 @@
-// Everything under /auth. SPEC.md says what each part must do.
+// Everything under /auth. The spec (docs/spec) says what each part must do.
 import { Hono } from "hono"
 import { db, now } from "./db"
 import { type Env, answerError, readBody, report, sameSiteOnly } from "./http"
-import { isOn } from "./providers"
 import { accountRoutes } from "./routes-account"
 import { emailRoutes } from "./routes-email"
-import { providerRoutes } from "./routes-providers"
+import { formCallback, providerRoutes } from "./routes-providers"
 import { tokenRoutes } from "./routes-token"
-import { mailIsOn, mustConfirm } from "./settings"
+import { clients, mailIsOn, mustConfirm } from "./settings"
 
 export { type Env, answerError, sameSiteOnly } from "./http"
 export { currentUser, needUser, needFreshUser } from "./sessions"
@@ -18,11 +17,12 @@ auth.use(async (c, next) => {
   c.header("Cache-Control", "no-store")
   await next()
 })
+auth.route("/", formCallback)
 auth.use(sameSiteOnly)
 auth.use(readBody)
 auth.onError(answerError)
 
-auth.get("/methods", (c) => c.json({ confirm_email: mustConfirm, mail: mailIsOn, google: isOn("google"), github: isOn("github") }))
+auth.get("/methods", (c) => c.json({ confirm_email: mustConfirm, mail: mailIsOn, providers: [...clients].map(([id, { name }]) => ({ id, name })) }))
 auth.route("/", emailRoutes)
 auth.route("/", accountRoutes)
 auth.route("/", tokenRoutes)

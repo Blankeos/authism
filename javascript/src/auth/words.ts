@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs"
 import { Refusal } from "./http"
 
-const common = new Set(readFileSync(new URL("../../../data/common-passwords.txt", import.meta.url), "utf8").split(/\r?\n/))
+const common = new Set(readFileSync(new URL("./common-passwords.txt", import.meta.url), "utf8").split(/\r?\n/))
 
 /** The one way an address is written, or null. Printable ASCII only: Unicode look-alikes are not it. */
 export function readEmail(typed: string): string | null {
@@ -39,6 +39,13 @@ export function needName(typed: string | null): string | null {
 export function cleanName(name: unknown): string | null {
   if (typeof name !== "string") return null
   return [...name.replace(/\p{Cc}/gu, "").trim()].slice(0, 100).join("").trim() || null
+}
+
+/** Only what is safe to put in an <img>. */
+export function cleanPicture(address: unknown): string | null {
+  if (typeof address !== "string" || address.length > 2048 || !URL.canParse(address)) return null
+  const url = new URL(address)
+  return url.protocol === "https:" && !url.username ? url.href : null
 }
 
 function refuse(code: string, message: string): never {

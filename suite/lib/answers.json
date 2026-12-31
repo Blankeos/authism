@@ -1,0 +1,861 @@
+{
+  "cognito": {
+    "settings": {
+      "domain": "shop.auth.us-east-1.amazoncognito.com",
+      "issuer": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_ExAmPlE"
+    },
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "claims": {
+      "sub": "a1b2c3d4-5678-90ab-cdef-1234567890ab",
+      "iss": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_ExAmPlE",
+      "cognito:username": "ana",
+      "email": "ana.cognito@example.com",
+      "email_verified": true,
+      "token_use": "id",
+      "name": "Ana Cole"
+    },
+    "expect": {
+      "id": "a1b2c3d4-5678-90ab-cdef-1234567890ab",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": null
+    }
+  },
+  "apple": {
+    "settings": {
+      "team_id": "TEAM123456",
+      "key_id": "KEY1234567",
+      "private_key": ""
+    },
+    "callback": {
+      "name": "Ana Cole"
+    },
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "claims": {
+      "iss": "https://appleid.apple.com",
+      "sub": "000000.0123456789abcdef0123456789abcdef.0000",
+      "email": "abc123@privaterelay.appleid.com",
+      "email_verified": "true",
+      "is_private_email": "true",
+      "nonce_supported": true
+    },
+    "expect": {
+      "id": "000000.0123456789abcdef0123456789abcdef.0000",
+      "email": "abc123@privaterelay.appleid.com",
+      "name": "Ana Cole",
+      "picture": null
+    }
+  },
+  "atlassian": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "user": {
+      "account_type": "atlassian",
+      "account_id": "112233aa-bb11-cc22-33dd-445566abcabc",
+      "email": "ana.atlassian@example.com",
+      "name": "Ana Cole",
+      "picture": "https://avatars.example.com/ana.png",
+      "account_status": "active",
+      "nickname": "acole"
+    },
+    "expect": {
+      "id": "112233aa-bb11-cc22-33dd-445566abcabc",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://avatars.example.com/ana.png"
+    }
+  },
+  "cloudflare": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "user": {
+      "success": true,
+      "errors": [],
+      "messages": [],
+      "result": {
+        "id": "6d7f2f5f5b1d4a0e9081fdc98d432fd1",
+        "email": "ana.cloudflare@example.com",
+        "first_name": "Ana",
+        "last_name": "Cole",
+        "suspended": false
+      }
+    },
+    "expect": {
+      "id": "6d7f2f5f5b1d4a0e9081fdc98d432fd1",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": null
+    }
+  },
+  "discord": {
+    "token": {
+      "token_type": "Bearer",
+      "expires_in": 604800,
+      "scope": "identify email"
+    },
+    "user": {
+      "id": "80351110224678912",
+      "username": "ana.cole",
+      "global_name": "Ana Cole",
+      "discriminator": "0",
+      "avatar": "8342729096ea3675442027381ff50dfe",
+      "verified": true,
+      "email": "ana.discord@example.com"
+    },
+    "expect": {
+      "id": "80351110224678912",
+      "email": "ana.discord@example.com",
+      "name": "Ana Cole",
+      "picture": "https://cdn.discordapp.com/avatars/80351110224678912/8342729096ea3675442027381ff50dfe.png"
+    }
+  },
+  "dropbox": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "claims": {
+      "email": "ana.dropbox@example.com",
+      "email_verified": true,
+      "family_name": "Cole",
+      "given_name": "Ana",
+      "iss": "https://www.dropbox.com",
+      "sub": "dbid:AAHexample"
+    },
+    "user": {
+      "account_id": "dbid:AAHexample",
+      "email": "other@example.com",
+      "email_verified": true,
+      "name": {
+        "display_name": "Ana Cole",
+        "given_name": "Ana",
+        "surname": "Cole"
+      },
+      "profile_photo_url": "https://dl-web.dropbox.com/account_photo/get/example"
+    },
+    "expect": {
+      "id": "dbid:AAHexample",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://dl-web.dropbox.com/account_photo/get/example"
+    }
+  },
+  "facebook": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 5183944
+    },
+    "user": {
+      "id": "10150000000000001",
+      "name": "Ana Cole",
+      "email": "ana.facebook@example.com",
+      "picture": {
+        "data": {
+          "height": 50,
+          "width": 50,
+          "is_silhouette": false,
+          "url": "https://platform-lookaside.fbsbx.com/platform/profilepic/example"
+        }
+      }
+    },
+    "expect": {
+      "id": "10150000000000001",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://platform-lookaside.fbsbx.com/platform/profilepic/example"
+    }
+  },
+  "figma": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600,
+      "user_id_string": "1234567890123456789"
+    },
+    "user": {
+      "id": "1234567890123456789",
+      "handle": "Ana Cole",
+      "img_url": "https://images.example.com/ana.png",
+      "email": "ana.figma@example.com"
+    },
+    "expect": {
+      "id": "1234567890123456789",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://images.example.com/ana.png"
+    }
+  },
+  "github": {
+    "token": {
+      "scope": "user:email",
+      "token_type": "bearer"
+    },
+    "user": {
+      "login": "ana-cole",
+      "id": 583231,
+      "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+      "name": "Ana Cole",
+      "email": "public@example.com"
+    },
+    "emails": [
+      {
+        "email": "ana.github@example.com",
+        "verified": true,
+        "primary": true,
+        "visibility": "private"
+      },
+      {
+        "email": "old@example.com",
+        "verified": true,
+        "primary": false,
+        "visibility": null
+      }
+    ],
+    "expect": {
+      "id": "583231",
+      "email": "ana.github@example.com",
+      "name": "Ana Cole",
+      "picture": "https://avatars.githubusercontent.com/u/583231?v=4"
+    }
+  },
+  "gitlab": {
+    "settings": {},
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "claims": {
+      "iss": "https://gitlab.com",
+      "sub": "1234567",
+      "name": "Ana Cole",
+      "preferred_username": "ana-cole",
+      "email": "ana.gitlab@example.com",
+      "email_verified": true,
+      "picture": "https://gitlab.com/uploads/-/system/user/avatar/1234567/avatar.png"
+    },
+    "expect": {
+      "id": "1234567",
+      "email": "ana.gitlab@example.com",
+      "name": "Ana Cole",
+      "picture": "https://gitlab.com/uploads/-/system/user/avatar/1234567/avatar.png"
+    }
+  },
+  "google": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "claims": {
+      "iss": "https://accounts.google.com",
+      "sub": "110169484474386276334",
+      "email": "ana@example.com",
+      "email_verified": true,
+      "name": "Ana Cole",
+      "picture": "https://lh3.googleusercontent.com/a/example",
+      "hd": "example.com"
+    },
+    "expect": {
+      "id": "110169484474386276334",
+      "email": "ana@example.com",
+      "name": "Ana Cole",
+      "picture": "https://lh3.googleusercontent.com/a/example"
+    }
+  },
+  "huggingface": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "user": {
+      "sub": "64f0c0ffee0123456789abcd",
+      "name": "Ana Cole",
+      "preferred_username": "ana-cole",
+      "profile": "https://huggingface.co/ana-cole",
+      "picture": "https://avatars.example.com/ana.png",
+      "email": "ana.hf@example.com",
+      "email_verified": true,
+      "isPro": false,
+      "orgs": []
+    },
+    "expect": {
+      "id": "64f0c0ffee0123456789abcd",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://avatars.example.com/ana.png"
+    }
+  },
+  "kakao": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 7199
+    },
+    "claims": {
+      "iss": "https://kauth.kakao.com",
+      "sub": "123456789",
+      "nickname": "Ana Cole",
+      "email": "ana.kakao@example.com"
+    },
+    "user": {
+      "sub": "123456789",
+      "nickname": "Ana Cole",
+      "picture": "http://img.example.com/img_110x110.jpg",
+      "email": "ana.kakao@example.com",
+      "email_verified": true
+    },
+    "expect": {
+      "id": "123456789",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": null
+    }
+  },
+  "kick": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "user": {
+      "data": [
+        {
+          "user_id": 123456,
+          "name": "Ana Cole",
+          "email": "ana.kick@example.com",
+          "profile_picture": "https://img.example.com/ana.webp"
+        }
+      ],
+      "message": "OK"
+    },
+    "expect": {
+      "id": "123456",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://img.example.com/ana.webp"
+    }
+  },
+  "line": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "claims": {
+      "iss": "https://access.line.me",
+      "sub": "U1234567890abcdef1234567890abcdef",
+      "amr": [
+        "pwd"
+      ],
+      "name": "Ana Cole",
+      "picture": "https://img.example.com/ana",
+      "email": "ana.line@example.com"
+    },
+    "expect": {
+      "id": "U1234567890abcdef1234567890abcdef",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://img.example.com/ana"
+    }
+  },
+  "linear": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "user": {
+      "data": {
+        "viewer": {
+          "id": "9cfb482a-81e3-4154-b5b9-2c805e70a02d",
+          "name": "Ana Cole",
+          "email": "ana.linear@example.com",
+          "avatarUrl": null
+        }
+      }
+    },
+    "expect": {
+      "id": "9cfb482a-81e3-4154-b5b9-2c805e70a02d",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": null
+    }
+  },
+  "linkedin": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "user": {
+      "sub": "782bbtaQ",
+      "name": "Ana Cole",
+      "given_name": "Ana",
+      "family_name": "Cole",
+      "picture": "https://media.licdn.com/dms/image/example/",
+      "locale": "en-US",
+      "email": "ana.linkedin@example.com",
+      "email_verified": true
+    },
+    "expect": {
+      "id": "782bbtaQ",
+      "email": "ana.linkedin@example.com",
+      "name": "Ana Cole",
+      "picture": "https://media.licdn.com/dms/image/example/"
+    }
+  },
+  "microsoft": {
+    "settings": {},
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "claims": {
+      "ver": "2.0",
+      "iss": "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0",
+      "sub": "AAAAAAAAAAAAAAAAAAAAAExampleSubject",
+      "oid": "aaaaaaaa-0000-1111-2222-bbbbbbbbbbbb",
+      "tid": "11111111-2222-3333-4444-555555555555",
+      "name": "Ana Cole",
+      "preferred_username": "ana@example.com",
+      "email": "ana.microsoft@example.com",
+      "xms_edov": true
+    },
+    "expect": {
+      "id": "AAAAAAAAAAAAAAAAAAAAAExampleSubject",
+      "email": "ana.microsoft@example.com",
+      "name": "Ana Cole",
+      "picture": null
+    }
+  },
+  "naver": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "claims": {
+      "iss": "https://nid.naver.com",
+      "sub": "12345678",
+      "azp": "naver-client"
+    },
+    "user": {
+      "resultcode": "00",
+      "message": "success",
+      "response": {
+        "id": "12345678",
+        "nickname": "Ana Cole",
+        "email": "ana.naver@example.com",
+        "profile_image": "https://img.example.com/ana.gif"
+      }
+    },
+    "expect": {
+      "id": "12345678",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://img.example.com/ana.gif"
+    }
+  },
+  "notion": {
+    "token": {
+      "token_type": "bearer",
+      "bot_id": "b3414d65-1224-5a3f-9d2c-1a2b3c4d5e6f",
+      "workspace_id": "17ab3186-873d-418f-b899-c3f6a43f68de",
+      "owner": {
+        "type": "user",
+        "user": {
+          "object": "user",
+          "id": "e79a0b74-3aba-4149-9f74-0bb5791a6ee6",
+          "type": "person",
+          "name": "Ana Cole",
+          "avatar_url": null,
+          "person": {
+            "email": "ana.notion@example.com",
+            "email_verified": true
+          }
+        }
+      }
+    },
+    "expect": {
+      "id": "e79a0b74-3aba-4149-9f74-0bb5791a6ee6",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": null
+    }
+  },
+  "paypal": {
+    "token": {
+      "token_type": "Bearer",
+      "expires_in": "28800",
+      "scope": "openid profile email"
+    },
+    "user": {
+      "user_id": "https://www.paypal.com/webapps/auth/identity/user/example",
+      "sub": "https://www.paypal.com/webapps/auth/identity/user/example",
+      "name": "Ana Cole",
+      "given_name": "Ana",
+      "family_name": "Cole",
+      "email": "ana.paypal@example.com",
+      "email_verified": true,
+      "verified_account": true
+    },
+    "expect": {
+      "id": "https://www.paypal.com/webapps/auth/identity/user/example",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": null
+    }
+  },
+  "polar": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "claims": {
+      "iss": "https://api.polar.sh",
+      "sub": "11111111-2222-4333-8444-555555555555",
+      "email": "ana.polar@example.com",
+      "email_verified": true
+    },
+    "expect": {
+      "id": "11111111-2222-4333-8444-555555555555",
+      "email": null,
+      "name": null,
+      "picture": null
+    }
+  },
+  "railway": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "claims": {
+      "iss": "https://backboard.railway.com",
+      "sub": "user_abc123"
+    },
+    "user": {
+      "sub": "user_abc123",
+      "email": "ana.railway@example.com",
+      "name": "Ana Cole",
+      "picture": "https://avatars.example.com/ana.png"
+    },
+    "expect": {
+      "id": "user_abc123",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://avatars.example.com/ana.png"
+    }
+  },
+  "roblox": {
+    "token": {
+      "token_type": "Bearer",
+      "expires_in": 899,
+      "scope": "openid profile"
+    },
+    "claims": {
+      "iss": "https://apis.roblox.com/oauth/",
+      "sub": "1516563360",
+      "name": "Ana Cole",
+      "nickname": "Ana Cole",
+      "preferred_username": "ana_cole"
+    },
+    "user": {
+      "sub": "1516563360",
+      "name": "Ana Cole",
+      "preferred_username": "ana_cole",
+      "picture": "https://img.example.com/headshot.png"
+    },
+    "expect": {
+      "id": "1516563360",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://img.example.com/headshot.png"
+    }
+  },
+  "salesforce": {
+    "settings": {},
+    "token": {
+      "token_type": "Bearer",
+      "instance_url": "https://example.my.salesforce.com",
+      "issued_at": "1558553873237"
+    },
+    "user": {
+      "sub": "https://login.salesforce.com/id/00Dx0000000example/005x0000000example",
+      "user_id": "005x0000000example",
+      "organization_id": "00Dx0000000example",
+      "preferred_username": "ana@example.com",
+      "name": "Ana Cole",
+      "email": "ana.salesforce@example.com",
+      "email_verified": true,
+      "active": true
+    },
+    "expect": {
+      "id": "00Dx0000000example:005x0000000example",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": null
+    }
+  },
+  "slack": {
+    "token": {
+      "ok": true,
+      "token_type": "Bearer"
+    },
+    "claims": {
+      "iss": "https://slack.com",
+      "sub": "U0EXAMPLE1",
+      "https://slack.com/team_id": "T0EXAMPLE1",
+      "https://slack.com/user_id": "U0EXAMPLE1",
+      "email": "ana.slack@example.com",
+      "email_verified": true,
+      "name": "Ana Cole"
+    },
+    "user": {
+      "ok": true,
+      "sub": "U0EXAMPLE1",
+      "https://slack.com/user_id": "U0EXAMPLE1",
+      "https://slack.com/team_id": "T0EXAMPLE1",
+      "email": "ana.slack@example.com",
+      "email_verified": true,
+      "name": "Ana Cole",
+      "picture": "https://secure.gravatar.com/avatar/example.png"
+    },
+    "expect": {
+      "id": "T0EXAMPLE1:U0EXAMPLE1",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://secure.gravatar.com/avatar/example.png"
+    }
+  },
+  "spotify": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "user": {
+      "account_id": "aB3dE5fG7h",
+      "display_name": "Ana Cole",
+      "email": "ana.spotify@example.com",
+      "id": "anacole",
+      "images": [
+        {
+          "url": "https://i.scdn.co/image/example",
+          "height": 300,
+          "width": 300
+        }
+      ],
+      "type": "user"
+    },
+    "expect": {
+      "id": "aB3dE5fG7h",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://i.scdn.co/image/example"
+    }
+  },
+  "tiktok": {
+    "token": {
+      "token_type": "Bearer",
+      "expires_in": 7200,
+      "scope": "user.info.basic",
+      "open_id": "723f24d7-e717-40f8-a2b6-cb8464cd23b4"
+    },
+    "user": {
+      "data": {
+        "user": {
+          "open_id": "723f24d7-e717-40f8-a2b6-cb8464cd23b4",
+          "avatar_url": "https://img.example.com/ana.jpeg",
+          "display_name": "Ana Cole"
+        }
+      },
+      "error": {
+        "code": "ok",
+        "message": "",
+        "log_id": "20220829194722CBE87ED59D524E727021"
+      }
+    },
+    "expect": {
+      "id": "723f24d7-e717-40f8-a2b6-cb8464cd23b4",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://img.example.com/ana.jpeg"
+    }
+  },
+  "twitch": {
+    "token": {
+      "expires_in": 14124,
+      "scope": [
+        "openid",
+        "user:read:email"
+      ],
+      "token_type": "bearer"
+    },
+    "claims": {
+      "iss": "https://id.twitch.tv/oauth2",
+      "sub": "12345678",
+      "email": "ana.twitch@example.com",
+      "email_verified": true,
+      "picture": "https://static-cdn.jtvnw.net/example-150x150.png",
+      "preferred_username": "AnaPlays"
+    },
+    "expect": {
+      "id": "12345678",
+      "email": "ana.twitch@example.com",
+      "name": "AnaPlays",
+      "picture": "https://static-cdn.jtvnw.net/example-150x150.png"
+    }
+  },
+  "vercel": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "claims": {
+      "iss": "https://vercel.com",
+      "sub": "345e869043f1e55f8bdc837c",
+      "name": "Ana Cole",
+      "email": "ana.vercel@example.com"
+    },
+    "user": {
+      "sub": "345e869043f1e55f8bdc837c",
+      "email": "ana.vercel@example.com",
+      "email_verified": true,
+      "name": "Ana Cole",
+      "preferred_username": "ana-cole",
+      "picture": "https://vercel.com/api/www/avatar/abc"
+    },
+    "expect": {
+      "id": "345e869043f1e55f8bdc837c",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://vercel.com/api/www/avatar/abc"
+    }
+  },
+  "vk": {
+    "callback": {
+      "device_id": "device-1"
+    },
+    "token": {
+      "token_type": "Bearer",
+      "expires_in": 3600,
+      "user_id": 1234567890,
+      "scope": "vkid.personal_info email"
+    },
+    "user": {
+      "user": {
+        "user_id": "1234567890",
+        "first_name": "Ana",
+        "last_name": "Cole",
+        "avatar": "https://img.example.com/ana.png",
+        "email": "ana.vk@example.com",
+        "verified": false
+      }
+    },
+    "expect": {
+      "id": "1234567890",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://img.example.com/ana.png"
+    }
+  },
+  "wechat": {
+    "token": {
+      "expires_in": 7200,
+      "openid": "OPENID",
+      "scope": "snsapi_login",
+      "unionid": "o6_bmasdasdsad6_2sgVt7hMZOPfL"
+    },
+    "user": {
+      "openid": "OPENID",
+      "nickname": "Ana Cole",
+      "sex": 1,
+      "headimgurl": "https://img.example.com/ana/0",
+      "privilege": [],
+      "unionid": "o6_bmasdasdsad6_2sgVt7hMZOPfL"
+    },
+    "expect": {
+      "id": "o6_bmasdasdsad6_2sgVt7hMZOPfL",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://img.example.com/ana/0"
+    }
+  },
+  "twitter": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600
+    },
+    "user": {
+      "data": {
+        "id": "2244994945",
+        "name": "Ana Cole",
+        "username": "anacole",
+        "profile_image_url": "https://pbs.twimg.com/profile_images/example_normal.jpg",
+        "confirmed_email": "ana.x@example.com"
+      }
+    },
+    "expect": {
+      "id": "2244994945",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://pbs.twimg.com/profile_images/example_normal.jpg"
+    }
+  },
+  "zoom": {
+    "token": {
+      "token_type": "bearer",
+      "expires_in": 3600,
+      "scope": "user:read:user",
+      "api_url": "https://api.zoom.us"
+    },
+    "user": {
+      "id": "zJKyaiAyTNC-MWjiWC18KQ",
+      "account_id": "q6gBJVO5TzexKYTb_I2rpg",
+      "display_name": "Ana Cole",
+      "email": "ana.zoom@example.com",
+      "pic_url": "https://avatars.example.com/ana.png",
+      "status": "active",
+      "verified": 1
+    },
+    "expect": {
+      "id": "zJKyaiAyTNC-MWjiWC18KQ",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": "https://avatars.example.com/ana.png"
+    }
+  },
+  "oidc": {
+    "settings": {
+      "issuer": "https://id.example.com",
+      "name": "Example ID"
+    },
+    "discovery": {
+      "issuer": "https://id.example.com",
+      "authorization_endpoint": "https://id.example.com/authorize",
+      "token_endpoint": "https://id.example.com/token",
+      "userinfo_endpoint": "https://id.example.com/userinfo",
+      "token_endpoint_auth_methods_supported": [
+        "client_secret_basic",
+        "client_secret_post"
+      ]
+    },
+    "claims": {
+      "iss": "https://id.example.com",
+      "sub": "ana-1"
+    },
+    "user": {
+      "sub": "ana-1",
+      "email": "ana.oidc@example.com",
+      "email_verified": true,
+      "name": "Ana Cole"
+    },
+    "expect": {
+      "id": "ana-1",
+      "email": null,
+      "name": "Ana Cole",
+      "picture": null
+    }
+  }
+}

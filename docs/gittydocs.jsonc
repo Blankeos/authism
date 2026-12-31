@@ -1,0 +1,61 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Blankeos/gittydocs/main/gittydocs.schema.json",
+  "site": {
+    "name": "Authism",
+    "description": "A small auth backend you copy into your app and keep. Your tables, your code, no auth package.",
+    "logo": "/static/logo.svg",
+    "favicon": "/static/logo.svg",
+    "repo": { "owner": "Blankeos", "name": "authism", "ref": "main", "docsPath": "docs" }
+  },
+  "links": { "github": "https://github.com/Blankeos/authism" },
+  // The colours of the cake are in theme.css.
+  "theme": { "preset": "default" },
+  "ui": { "breadcrumbs": false },
+  "nav": [
+    {
+      "label": "Authism",
+      "items": [
+        { "label": "What it is", "path": "/" },
+        { "label": "Start here", "path": "/start" },
+        { "label": "The beliefs", "path": "/beliefs" }
+      ]
+    },
+    {
+      "label": "Use it",
+      "items": [
+        { "label": "Add it to your app", "path": "/add" },
+        { "label": "JavaScript", "path": "/javascript" },
+        { "label": "Providers", "path": "/provider-list" },
+        { "label": "Your frontend", "path": "/frontend" },
+        { "label": "JWT add-on", "path": "/tokens" },
+        { "label": "Test your app", "path": "/testing" }
+      ]
+    },
+    {
+      "label": "The spec",
+      "path": "/spec",
+      "items": [
+        { "label": "Settings", "path": "/spec/settings" },
+        { "label": "Tables and secrets", "path": "/spec/tables" },
+        { "label": "Emails and passwords", "path": "/spec/passwords" },
+        { "label": "Unconfirmed emails", "path": "/spec/unconfirmed" },
+        { "label": "Requests and answers", "path": "/spec/requests" },
+        { "label": "Sessions and cookies", "path": "/spec/sessions" },
+        { "label": "Endpoints", "path": "/spec/endpoints" },
+        { "label": "Signing in with a provider", "path": "/spec/providers" },
+        { "label": "The provider file", "path": "/spec/provider-data" },
+        { "label": "Mail", "path": "/spec/mail" },
+        { "label": "Limits", "path": "/spec/limits" },
+        { "label": "Races", "path": "/spec/races" }
+      ]
+    },
+    {
+      "label": "More",
+      "items": [
+        { "label": "Port it", "path": "/porting" },
+        { "label": "What it does not cover", "path": "/not-covered" }
+      ]
+    }
+  ],
+  "navFooter": [{ "label": "GitHub", "path": "https://github.com/Blankeos/authism", "icon": "github" }]
+}
