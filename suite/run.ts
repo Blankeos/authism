@@ -25,7 +25,7 @@ async function worker() {
     const run = Bun.spawn(["bun", "test", "--timeout", "30000", `./tests/${file}`], {
       cwd: import.meta.dir, stdout: "pipe", stderr: "pipe", env: process.env,
     })
-    const [out, err, code] = await Promise.all([run.stdout.text(), run.stderr.text(), run.exited])
+    const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited])
     for (const key of ["pass", "fail", "skip"] as const)
       totals[key] += Number(new RegExp(`^\\s*(\\d+) ${key}$`, "m").exec(err)?.[1] ?? 0)
     if (code) failed++

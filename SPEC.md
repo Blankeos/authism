@@ -75,7 +75,7 @@ All paths start with `/auth`. Bodies and answers are JSON in UTF-8.
 1. `Origin`, if present, equals `AUTH_URL`, and `Sec-Fetch-Site`, if present, is `same-origin` or `none`. Otherwise `403 cross_site`. *Both headers absent is fine: that is a program, not a browser, and holds no one's cookies.*
 2. The body, if there is one, is `application/json` (parameters such as `charset` allowed). Otherwise `415 not_json`. *Why: a form on another site cannot send that type.*
 3. The body is at most 16 KiB. Otherwise `413 too_large`. Do not trust `Content-Length` alone.
-4. It parses to an object whose named fields have the right type. Otherwise `400 invalid_request`. Unknown fields are ignored. A string containing a NUL character is `400 invalid_request`.
+4. It parses to an object whose named fields have the right type. Otherwise `400 invalid_request`. Unknown fields are ignored, and `null` in an optional one counts as left out. A string containing a NUL character is `400 invalid_request`.
 
 GET never changes anything, except the provider callbacks. Never send CORS headers.
 
@@ -124,7 +124,7 @@ The cookie is `__Host-auth_session` with `Path=/; HttpOnly; Secure; SameSite=Lax
 - **Using it** (any `/auth` request that reads it, or your app's own check) updates `last_used_at` and `expires_at`, at most once an hour, and sends the cookie again when it does.
 - **A session is fresh** for 10 minutes after it was made. Actions marked *fresh* below answer `403 sign_in_again` otherwise. The page then asks the person to sign in again, the way they always do, which makes a new session. *Why not "current password": people who only use Google have none, and one rule is easier to get right.*
 
-A cookie that names no live session counts as signed out, and `GET /auth/session` clears it.
+A cookie that names no live session counts as signed out. Leave it alone: clearing it could remove the new one that another tab just got.
 
 ## Endpoints
 
@@ -171,7 +171,7 @@ Count the attempt ([limits](#limits)), then look up the user, then verify. When 
 
 `POST /auth/reset-password` works like sign-up: answer first. Only a known address gets mail, with a `reset_password` token good for 1 hour. An account without a password gets one too: this is how it adds one.
 
-`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction use the token up, set the password, delete **all** of the user's sessions and **all** of their tokens. Clear the account's sign-in limit. Send the notice. It does **not** sign in. Answers `{"ok": true}`, and clears the session cookie.
+`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction use the token up, set the password if the token's address is still the account's (otherwise `invalid_token`), delete **all** of the user's sessions and **all** of their tokens. Send the notice. It does **not** sign in. Answers `{"ok": true}`, and clears the session cookie.
 
 ### Change the password or email
 
@@ -200,10 +200,13 @@ Deletes the user row; everything else goes with it. Clear the cookie, send the n
 
 | | Google | GitHub |
 |---|---|---|
-| Address | `authorization_endpoint` from `GOOGLE_ISSUER/.well-known/openid-configuration` (default issuer `https://accounts.google.com`) | `GITHUB_URL/login/oauth/authorize` (default `https://github.com`) |
+| Address | `https://accounts.google.com/o/oauth2/v2/auth` | `https://github.com/login/oauth/authorize` |
+| Token endpoint | `https://oauth2.googleapis.com/token` | `https://github.com/login/oauth/access_token` |
 | Both | `response_type=code`, `client_id`, `redirect_uri` = `AUTH_URL/auth/:provider/callback`, `state`, `code_challenge`, `code_challenge_method=S256`, `prompt=select_account` | the same |
 | `scope` | `openid email profile` | `user:email` |
 | Extra | `nonce` | |
+
+For tests, `GOOGLE_ISSUER` moves the first two to `GOOGLE_ISSUER/authorize` and `GOOGLE_ISSUER/token` and becomes the expected `iss`; `GITHUB_URL` and `GITHUB_API_URL` replace `https://github.com` and `https://api.github.com`.
 
 **Callback.** Every outcome is a `302` that also clears the flow cookie, and the flow row is used up by the first request that names it from the right browser. In order:
 
@@ -212,7 +215,7 @@ Deletes the user row; everything else goes with it. Clear the cookie, send the n
 3. Trade the code at the token endpoint, from your server, with `client_id`, `client_secret`, the same `redirect_uri` and `code_verifier`. Give up after 10 seconds, never follow redirects, and read at most 1 MiB. Any trouble: `sign_in_failed`. GitHub reports a bad code with status 200 and an `error` field.
 4. Learn who it is.
    - **Google**, from the `id_token`: `iss` equals the issuer (for the real Google also `accounts.google.com` without `https://`), `aud` equals the client id (when it is a list: exactly that one), `exp` is in the future and `iat` not more than 5 minutes ahead (60 seconds of slack on `exp`), `nonce` equals the flow's, `sub` is a non-empty string. Otherwise `sign_in_failed`. The email counts only when `email_verified` is `true`.
-   - **GitHub**: `GET GITHUB_API_URL/user` for the numeric `id` and name, `GET GITHUB_API_URL/user/emails` for the entry that is both `primary` and `verified`. Never the `email` in `/user`. Default API: `https://api.github.com`.
+   - **GitHub**: `GET https://api.github.com/user` for the numeric `id` and name, `GET https://api.github.com/user/emails` for the entry that is both `primary` and `verified`. Never the `email` in `/user`. GitHub wants a `User-Agent`.
 5. Decide, below. Then `302` to `return_to`.
 
 Provider tokens are never stored or logged. ◦
@@ -259,18 +262,18 @@ Sent after the answer, in the background; a failure is logged without the addres
 
 ## Limits
 
-Counted in `auth_limit`, in fixed windows, **before** the work, with one statement that adds and reads at once. Over the limit is `429` with `Retry-After`, and does not count further. The answer is the same whether or not the account exists.
+Counted in `auth_limit`, in fixed windows, **before** the work, with one statement that adds and reads at once. Over the limit is `429` with `Retry-After`. Count in the order of the table and stop at the first that is full. *Why: one blocked guesser must not fill up the wider ones.* The answer is the same whether or not the account exists.
 
 | Key | At most | For |
 |---|---|---|
 | `sign_in:<email>:<address>` | 5 in 15 minutes | `/auth/sign-in` |
 | `sign_in_address:<address>` | 100 in 15 minutes | `/auth/sign-in` |
 | `sign_in_email:<email>` | 100 in 24 hours | `/auth/sign-in` |
-| `mail:<email>` | 5 in 1 hour | sign-up, reset and change email, together |
-| `mail_address:<address>` | 20 in 1 hour | the same three |
+| `mail_address:<address>` | 20 in 1 hour | sign-up, reset and change email, together |
+| `mail:<email>` | 5 in 1 hour | the same three |
 | `start_address:<address>` | 60 in 15 minutes | `/auth/:provider/start` |
 
-A correct password deletes the first and third key. *Why both: the first stops one guesser without locking the owner out; the third stops thousands of machines guessing at one account. When it is full, Google, GitHub and a password reset still work.* An email in a bad form counts against the address only.
+A correct password, or a finished reset, deletes the first and third key for that email. *Why both: the first stops one guesser without locking the owner out; the third stops thousands of machines guessing at one account. When it is full, Google, GitHub and a password reset still work.* An email in a bad form counts against the address only.
 
 Finishing a link has no limit: nobody guesses 256 bits.
 
@@ -280,6 +283,7 @@ Finishing a link has no limit: nobody guesses 256 bits.
 
 - **Using a token or flow up** is one `DELETE … WHERE … AND expires_at > now RETURNING …`. No row back: it was used, or it expired.
 - **Every transaction that makes or ends a user's sessions, or changes their password, email or identities, starts by updating that user's row.** That makes them wait for each other.
+- **A change made by someone signed in** checks, after that update, that their session is still there. No: `401 signed_out`. Otherwise a stolen session could still change things just after a reset ended it.
 - **Sign-in** makes its session only if the user's `password_hash` is still the one it verified (`UPDATE auth_user SET updated_at = … WHERE id = … AND password_hash = …`, no row: `invalid_credentials`). Otherwise a sign-in with the old password could slip in just after a reset.
 - **Unlink** counts what is left inside the transaction.
 - Two people creating the same email or identity at once: the unique key decides, and the loser gets the ordinary answer (`email_taken`, `account_exists`), never a 500.

@@ -32,14 +32,8 @@ export class Providers {
   private codes = new Map<string, Grant>()
   private tokens = new Map<string, Person>()
   private server?: ReturnType<typeof Bun.serve>
-  private key!: CryptoKeyPair
 
   async start(port = 0) {
-    this.key = (await crypto.subtle.generateKey(
-      { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
-      true,
-      ["sign", "verify"],
-    )) as CryptoKeyPair
     this.server = Bun.serve({ port, hostname: "127.0.0.1", fetch: (req) => this.answer(req) })
     this.url = `http://127.0.0.1:${this.server.port}`
     return this
@@ -68,20 +62,9 @@ export class Providers {
 
   private async answer(req: Request): Promise<Response> {
     const { pathname } = new URL(req.url)
-    if (pathname === "/.well-known/openid-configuration")
-      return Response.json({
-        issuer: this.url,
-        authorization_endpoint: `${this.url}/authorize`,
-        token_endpoint: `${this.url}/token`,
-        jwks_uri: `${this.url}/keys`,
-      })
-    if (pathname === "/keys") {
-      const { kty, n, e } = await crypto.subtle.exportKey("jwk", this.key.publicKey)
-      return Response.json({ keys: [{ kty, n, e, kid: "one", alg: "RS256", use: "sig" }] })
-    }
     if (pathname === "/token" || pathname === "/login/oauth/access_token") {
       if (this.trouble === "broken") return new Response("<h1>Oops</h1>", { status: 502 })
-      if (this.trouble === "redirect") return Response.redirect(`${this.url}/keys`, 307)
+      if (this.trouble === "redirect") return Response.redirect(`${this.url}/elsewhere`, 307)
       if (this.trouble === "huge") return new Response(`{"x":"${"a".repeat(3 << 20)}"}`)
       return this.trade(req, pathname === "/token" ? "google" : "github")
     }
@@ -117,16 +100,16 @@ export class Providers {
     const token = crypto.randomUUID()
     this.tokens.set(token, grant.person)
     const answer = { access_token: token, token_type: "bearer", scope: "" }
-    return Response.json(provider === "github" ? answer : { ...answer, id_token: await this.idToken(grant) })
+    return Response.json(provider === "github" ? answer : { ...answer, id_token: this.idToken(grant) })
   }
 
-  private async idToken({ person, clientId, nonce }: Grant) {
+  private idToken({ person, clientId, nonce }: Grant) {
     const now = Math.floor(Date.now() / 1000)
     const claims = {
       iss: this.url, aud: clientId, azp: clientId, sub: person.id, nonce, iat: now, exp: now + 3600,
       email: person.email, email_verified: person.verified ?? true, name: person.name, ...person.claims,
     }
-    const body = `${b64(JSON.stringify({ alg: "RS256", typ: "JWT", kid: "one" }))}.${b64(JSON.stringify(claims))}`
-    return `${body}.${b64(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", this.key.privateKey, new TextEncoder().encode(body)))}`
+    // The signature is junk: the spec takes the token straight from the provider instead of checking it.
+    return [{ alg: "RS256", typ: "JWT" }, claims].map((part) => b64(JSON.stringify(part))).join(".") + ".c2lnbmF0dXJl"
   }
 }

@@ -33,9 +33,7 @@ test("signing out ends the session itself, not just the cookie", async () => {
   expect(await app.sessions(id)).toHaveLength(0)
   const thief = app.browser()
   thief.jar.set("auth_session", kept)
-  const answer = await thief.get("/auth/session")
-  expect(answer.body.user).toBeNull()
-  expect(thief.token).toBeUndefined()
+  expect(await thief.user()).toBeNull()
 })
 
 test("signing out everywhere ends every session", async () => {
