@@ -95,9 +95,13 @@ func serve() error {
 	case <-ctx.Done():
 	}
 	stop() // a second Ctrl-C ends it at once
-	wait, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	wait, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	return server.Shutdown(wait)
+	if err := server.Shutdown(wait); err != nil {
+		server.Close() // the slow ones are cut off
+		return err
+	}
+	return nil
 }
 
 func hello(w http.ResponseWriter, r *http.Request) {

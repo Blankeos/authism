@@ -27,9 +27,13 @@ type Auth struct {
 	hasher   *hasher
 	key      ed25519.PrivateKey // nil without the token add-on
 
-	jobs chan job // what happens after an answer
-	stop context.CancelFunc
-	work sync.WaitGroup
+	jobs   chan job        // what happens after an answer
+	ctx    context.Context // for the work behind the requests; ends with Close
+	giveUp context.CancelFunc
+	work   sync.WaitGroup
+	mu     sync.RWMutex // guards closed, and with it sending on jobs
+	closed bool
+	done   chan struct{} // closed by Close
 }
 
 // New needs the tables to exist, and the list in data/common-passwords.txt.
@@ -37,17 +41,19 @@ type Auth struct {
 // The database must hold a SQLite transaction's lock from its start, and check foreign keys:
 // see how main.go opens it.
 func New(settings *Settings, db *sql.DB, commonPasswords []byte) (*Auth, error) {
-	a := &Auth{settings: settings, db: db, common: readCommonPasswords(commonPasswords), jobs: make(chan job, 1000)}
+	a := &Auth{settings: settings, db: db, common: readCommonPasswords(commonPasswords), jobs: make(chan job, 1000), done: make(chan struct{})}
+	if settings.confirm == "" {
+		return nil, errors.New("the settings must come from ReadSettings")
+	}
 	if len(a.common) == 0 {
 		return nil, errors.New("the list of common passwords is empty")
 	}
 	if settings.token != nil {
 		a.key = ed25519.NewKeyFromSeed(settings.token.seed)
 	}
-	ctx, stop := context.WithCancel(context.Background())
-	a.stop = stop
-	if err := a.cleanUp(ctx); err != nil {
-		stop()
+	a.ctx, a.giveUp = context.WithCancel(context.Background())
+	if err := a.cleanUp(a.ctx); err != nil {
+		a.giveUp()
 		return nil, err
 	}
 	a.hasher = newHasher()
@@ -55,29 +61,37 @@ func New(settings *Settings, db *sql.DB, commonPasswords []byte) (*Auth, error) 
 	for range 8 {
 		a.work.Go(a.doJobs)
 	}
-	a.work.Go(func() { a.cleanUpHourly(ctx) })
+	a.work.Go(a.cleanUpHourly)
 	if !settings.MustConfirm() {
 		log.Print("auth: AUTH_CONFIRM_EMAIL=off: anyone can sign up with an address that isn't theirs")
 	}
 	return a, nil
 }
 
-// Close sends the mails that are still waiting. Stop the server first.
+// Close sends the mails that are still waiting, for 10 seconds at most: a silent mail server must
+// not keep the program from ending. Stop the server first.
 func (a *Auth) Close() {
-	a.stop()
-	close(a.jobs)
+	a.mu.Lock()
+	if !a.closed {
+		a.closed = true
+		close(a.jobs)
+		close(a.done)
+	}
+	a.mu.Unlock()
+	defer time.AfterFunc(10*time.Second, a.giveUp).Stop()
 	a.work.Wait()
+	a.giveUp()
 }
 
-func (a *Auth) cleanUpHourly(ctx context.Context) {
+func (a *Auth) cleanUpHourly() {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-ctx.Done():
+		case <-a.done:
 			return
 		case <-ticker.C:
-			report("expired rows were not deleted", a.cleanUp(ctx))
+			report("expired rows were not deleted", a.cleanUp(a.ctx))
 		}
 	}
 }
@@ -89,6 +103,12 @@ type job struct {
 
 // later does something after the answer, so nobody can time it.
 func (a *Auth) later(what string, work func(ctx context.Context) error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.closed {
+		log.Printf("auth: %s: the server is stopping", what)
+		return
+	}
 	select {
 	case a.jobs <- job{what, work}:
 	default:
@@ -103,14 +123,18 @@ func (a *Auth) doJobs() {
 }
 
 func (a *Auth) doJob(job job) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
 	defer cancel()
 	defer func() {
 		if v := recover(); v != nil { // one bad mail must not end the server
 			log.Printf("auth: %s: panic: %T\n%s", job.what, v, debug.Stack())
 		}
 	}()
-	report(job.what, job.work(ctx))
+	err := job.work(ctx)
+	if err != nil && a.ctx.Err() != nil {
+		err = errors.New("the server is stopping")
+	}
+	report(job.what, err)
 }
 
 // Handler answers everything under /auth. Mount it at "/auth/".
@@ -188,6 +212,8 @@ func (a *Auth) require(find func(http.ResponseWriter, *http.Request) (*signedIn,
 			answerError(w, err)
 			return
 		}
+		// The answer may carry the session cookie again. Set your own if you must, never a public one.
+		w.Header().Set("Cache-Control", "private, no-store")
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, user)))
 	})
 }
