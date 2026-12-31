@@ -35,6 +35,9 @@ export async function countMail(network: string, purpose: Purpose, email: string
   await count({ key: `mail:${purpose}:${email}`, most: 5, seconds: HOUR })
 }
 
+/** Making accounts without a mail in between. */
+export const countSignUp = (network: string) => count({ key: `sign_up_address:${network}`, most: 20, seconds: HOUR })
+
 export const countStart = (network: string) => count({ key: `start_address:${network}`, most: 60, seconds: 15 * MINUTE })
 
 async function count({ key, most, seconds }: Limit) {
