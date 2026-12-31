@@ -153,7 +153,9 @@ priv fn do_job(s: Settings, job: Job) needs { sql.Db, Native, Web, std.sys.Clock
             .None => send(s, email, change_mail(s, make_link(.ChangeEmail, email, .Some(user_id.clone()), HOUR)?))?,
             .Some(user) => send_taken(s, user, email)?,
         },
-        .Discover { provider } => { let _ = look_up(s, provider)? },
+        .Discover { provider } => {
+            let _ = try { look_up(s, provider)? } catch { Broken { what } => fail Broken { what: "looking ${provider.name} up again: $what" } }
+        },
     }
 }
 
