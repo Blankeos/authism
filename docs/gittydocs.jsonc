@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/Blankeos/gittydocs/main/gittydocs.schema.json",
   "site": {
     "name": "Authism",
-    "description": "An auth recipe for any language, with a test that checks you followed it.",
+    "description": "A well-tested auth spec for your agents.",
     "logo": "/static/logo.svg",
     "favicon": "/static/logo.svg",
     "repo": { "owner": "Blankeos", "name": "authism", "ref": "main", "docsPath": "docs" }
