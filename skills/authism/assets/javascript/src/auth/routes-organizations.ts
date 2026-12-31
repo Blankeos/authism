@@ -126,9 +126,9 @@ organizationRoutes.get("/organizations/:id/invitations", async (c) => {
 
 organizationRoutes.post("/organizations/:id/invitations", async (c) => {
   const id = idIn(c, "id")
+  needMail()
   const fields = readFields(c, "email", "role")
   const role = needRole(fields.role)
-  needMail()
   const current = await needMember(c, id, "admin")
   needRank(current.role, role)
   freshFor(current, role)
