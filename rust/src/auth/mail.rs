@@ -60,6 +60,8 @@ const LONGEST_IDLE: Duration = Duration::from_secs(30);
 const PAUSES: [Duration; 3] = [Duration::ZERO, Duration::from_secs(1), Duration::from_secs(3)];
 /// For one try, once its turn has come.
 const LONGEST_SEND: Duration = Duration::from_secs(60);
+/// For a connection from before to show that it still works.
+const LONGEST_LOOK: Duration = Duration::from_secs(5);
 const LONGEST_CONNECT: Duration = Duration::from_secs(10);
 const LONGEST_GOODBYE: Duration = Duration::from_secs(10);
 
@@ -127,10 +129,14 @@ impl Smtp {
 
     async fn try_once(&self, envelope: &Envelope, message: &[u8], on_a_new_one: bool) -> Result<(), Failed> {
         let _turn = self.turns.acquire().await.map_err(|error| error.to_string())?;
+        let mut is_used = false;
         let sending = async {
             let idle = self.idle_connection().await;
             let mut connection = match idle {
-                Some(connection) if !on_a_new_one => connection,
+                Some(connection) if !on_a_new_one => {
+                    is_used = true;
+                    connection
+                }
                 // Closed first, or there would be one too many.
                 idle => {
                     drop(idle);
@@ -145,7 +151,8 @@ impl Smtp {
             timeout(LONGEST_SEND, sending).await.map_err(|_| "the mail server took too long".to_owned())?;
         // Only the number: a mail server's words often repeat the address, and could repeat a link.
         sent.map_err(|error| Failed {
-            is_for_now: error.is_transient(),
+            // A connection from before may have been closed without a word. At worst the mail comes twice.
+            is_for_now: error.is_transient() || is_used && error.status().is_none(),
             why: match error.status() {
                 Some(code) => format!("the mail server said {code}"),
                 None if error.is_response() => "the mail server's answer can't be read".into(),
@@ -157,7 +164,8 @@ impl Smtp {
     async fn idle_connection(&self) -> Option<AsyncSmtpConnection> {
         let next = || self.idle.lock().unwrap_or_else(PoisonError::into_inner).pop();
         while let Some((since, mut connection)) = next() {
-            if since.elapsed() < LONGEST_IDLE && connection.test_connected().await {
+            let works = async { timeout(LONGEST_LOOK, connection.test_connected()).await.unwrap_or(false) };
+            if since.elapsed() < LONGEST_IDLE && works.await {
                 return Some(connection);
             }
         }
