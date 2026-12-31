@@ -3,7 +3,7 @@ title: Emails and passwords
 description: What counts as an email, what makes a good password, and how it is hashed.
 ---
 
-**An email** is trimmed, then ASCII letters are lowered. It must be printable ASCII without spaces, `"`, `<`, `>`, `,`, `;`, `:`, `\`, `(` or `)`, have exactly one `@`, something before it, and a domain that contains a dot and neither starts nor ends with one; at most 254 characters. Anything else is `400 invalid_email`. *Why ASCII only: Unicode case rules turn some look-alikes into ordinary letters, and a reset then goes to someone else.* Dots and `+tags` are kept: they are different addresses.
+**An email** is trimmed (at least spaces, tabs and line breaks), then ASCII letters are lowered. It must be printable ASCII without spaces, `"`, `<`, `>`, `,`, `;`, `:`, `\`, `(` or `)`, have exactly one `@`, something before it, and a domain that contains a dot and neither starts nor ends with one; at most 254 characters. Anything else is `400 invalid_email`. *Why ASCII only: Unicode case rules turn some look-alikes into ordinary letters, and a reset then goes to someone else.* Dots and `+tags` are kept: they are different addresses.
 
 **A password** has 8 characters or more (Unicode code points) and at most 1024 bytes. Any character is fine, spaces included, and nothing is trimmed or cut. There are no rules about capitals or symbols, and it never expires. `400 weak_password` when it:
 

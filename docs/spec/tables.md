@@ -7,6 +7,7 @@ description: The six tables, and how tokens are made and stored.
 
 - `auth_user.email` is unique, and `NULL` for someone whose provider proved none. An account always has an email or an identity.
 
+- `auth_token.user_id` becomes `NULL` when the user is deleted. *Why the link stays: [someone may delete the account to kill it](/spec/unconfirmed#what-proves-it).*
 - Times are whole unix seconds. *Why: a timestamp without a time zone reads back hours off on a server outside UTC, and sessions end early or late.*
 - Ids (`auth_user.id`, `auth_session.id`) are 128 random bits or more, in lower-case letters and digits. They are names, not secrets.
 - Expired rows are deleted at the start and at least once an hour. ◦ Expiry is always checked when reading, never left to the cleanup.

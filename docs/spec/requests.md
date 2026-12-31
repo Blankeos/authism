@@ -10,7 +10,23 @@ All paths start with `/auth`. Bodies and answers are JSON in UTF-8.
 1. (Not for [the form of a provider](/spec/providers).) `Origin`, if present, equals `AUTH_URL`, and `Sec-Fetch-Site`, if present, is `same-origin` or `none`. Otherwise `403 cross_site`. *Both headers absent is fine: that is a program, not a browser, and holds no one's cookies.*
 2. The body, if there is one, is `application/json` (parameters such as `charset` allowed). Otherwise `415 not_json`. *Why: a form on another site cannot send that type.*
 3. The body is at most 16 KiB. Otherwise `413 too_large`. Do not trust `Content-Length` alone.
-4. It parses to an object whose named fields have the right type. Otherwise `400 invalid_request`. Unknown fields are ignored, and `null` in an optional one counts as left out. A string containing a NUL character is `400 invalid_request`.
+4. It parses to an object whose named fields have the right type. Otherwise `400 invalid_request`. Unknown fields are ignored, and `null` in an optional one counts as left out. A NUL character in a named field is `400 invalid_request`.
+
+*Left to your language, since nothing depends on it:* half an emoji in a string is refused or read as `U+FFFD`, and a name that comes twice is refused or its last value counts. Never a 500.
+
+Give up on a body that takes longer than 10 seconds to arrive. ◦
+
+**When several things are wrong**, the first of these is the answer:
+
+1. the checks above, up to a body that isn't an object
+2. `not_found`, `method_off`
+3. `invalid_request` for a field
+4. `signed_out`, then `sign_in_again`
+5. what the account can't do: `no_email`, then `confirm_email`
+6. `invalid_token`
+7. `invalid_email`, `weak_password`, then `invalid_request` for a name
+8. `too_many_requests`
+9. everything that comes after a look at the database, such as `email_taken`
 
 GET never changes anything, except the provider callbacks. Never send CORS headers.
 
@@ -46,6 +62,6 @@ Every answer under `/auth` has `Cache-Control: no-store`, except the public keys
   "ip": "203.0.113.7", "user_agent": "Mozilla/5.0 …", "current": true }
 ```
 
-`email`, `name` and `picture` may be `null`. Without an email, `email_confirmed` is `false`. `providers` is sorted. `ip` and `user_agent` may be `null`; in the user agent, bytes that are not UTF-8 are replaced, and it is cut at 400 characters (code points, not bytes).
+`email`, `name` and `picture` may be `null`. Without an email, `email_confirmed` is `false`. `providers` is sorted. `ip` and `user_agent` may be `null`; in the user agent, bytes that are not UTF-8 are replaced with `U+FFFD` (one or more: your language decides), and it is cut at 400 characters (code points, not bytes).
 
 **A name** is optional: 1 to 100 characters after trimming, no control characters, otherwise `400 invalid_request`. A provider's name is cleaned and cut to fit instead. It is what someone typed: escape it wherever you show it.

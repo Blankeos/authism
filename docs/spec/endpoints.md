@@ -51,11 +51,11 @@ Count the attempt ([limits](/spec/limits)), then look up the user, then verify. 
 
 `POST /auth/reset-password` works like sign-up: answer first. Only a known address gets mail, with a `reset_password` token good for 1 hour. An account without a password gets one too: this is how it adds one.
 
-`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction, in this order, set the password if the token's address is still the account's (otherwise `invalid_token`), use the token up, delete **all** of the user's sessions and **all** of their tokens. If `from_mail` was 0, the account also [loses its identities](/spec/providers#who-comes-in) here. Send the notice. It does **not** sign in. Answers `{"ok": true}`, and clears the session cookie.
+`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction, in this order, set the password of the account that has the token's address, if it is [the right one](/spec/unconfirmed#what-proves-it) (otherwise `invalid_token`), use the token up, delete **all** of the user's sessions and **all** of their tokens. If `from_mail` was 0, the account also [loses its identities](/spec/providers#who-comes-in) here. Send the notice. It does **not** sign in. Answers `{"ok": true}`, and clears the session cookie.
 
 ## Change the password or email
 
-`POST /auth/password`: `409 no_email` when the account has none, since nobody could sign in with the password. Otherwise in one transaction set the hash, delete every session including this one, delete the user's tokens ([one exception](/spec/unconfirmed)), and make a new session for this browser. Answers `{"user": …, "session": …}`. Send the notice.
+`POST /auth/password`: `409 no_email` when the account has none, since nobody could sign in with the password. `403 confirm_email`, and the confirm mail, while nobody has [shown the inbox](/spec/providers#who-comes-in) of an address that a provider confirmed, or that [nobody did](/spec/unconfirmed#turning-it-on-later) while confirmation is on. Without mail that is `404 method_off`. Otherwise in one transaction set the hash, delete every session including this one, delete the user's tokens ([one exception](/spec/unconfirmed)), and make a new session for this browser. Answers `{"user": …, "session": …}`. Send the notice.
 
 `POST /auth/email`: answers `{"ok": true}` first, like sign-up. A free address gets a `change_email` token (1 hour, with `user_id`). A taken one gets the "you already have an account" mail.
 
@@ -67,4 +67,4 @@ Count the attempt ([limits](/spec/limits)), then look up the user, then verify. 
 
 ## Delete the account
 
-Deletes the user row; everything else goes with it. Clear the cookie, send the notice. Your own tables decide for themselves (`ON DELETE CASCADE`, or not).
+Deletes the user row; everything else goes with it, except [links that were mailed](/spec/unconfirmed#what-proves-it). Clear the cookie, send the notice. Your own tables decide for themselves (`ON DELETE CASCADE`, or not).

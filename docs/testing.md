@@ -17,7 +17,7 @@ Add part of a file name to run less: `bun run.ts reset`.
 
 | Variable | |
 |---|---|
-| `AUTHISM_CMD` | Starts your server. Build it first: it has 20 seconds. |
+| `AUTHISM_CMD` | Starts your server. Build it first: it has 20 seconds. It is stopped with `SIGTERM` once, so whatever starts it must pass that on. |
 | `AUTHISM_DIR` | Where to run that. Default: here. |
 | `AUTHISM_DATABASE` | `sqlite` (default), or a PostgreSQL address where databases may be made and dropped, such as `postgres://postgres:pretend@127.0.0.1:5432/postgres`. |
 | `AUTHISM_AT_ONCE` | How many files run side by side. Default 4. |
@@ -47,4 +47,4 @@ A pass means these checks pass, no more: see [what it does not cover](/not-cover
 
 ## Do the tests notice?
 
-`bun breaks.ts` in [`javascript`](https://github.com/Blankeos/authism/tree/main/javascript) breaks the code about 150 ways, one at a time, and checks that a test fails each time.
+`bun breaks.ts` in [`javascript`](https://github.com/Blankeos/authism/tree/main/javascript) breaks the code about 190 ways, one at a time, and checks that a test fails each time.
