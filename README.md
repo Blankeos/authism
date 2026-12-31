@@ -13,6 +13,7 @@ A small auth backend you copy into your app and keep, instead of a library you d
 | [schema](schema) | The tables, for PostgreSQL and SQLite |
 | [suite](suite) | The shared tests: they attack a running server over HTTP |
 | [javascript](javascript) | TypeScript on Bun, with Hono and Kysely |
+| [blood](blood) | Blood, with libsodium and libcurl for the crypto |
 | [demo](demo) | Every page an app needs, in plain files, with a live view of what happens |
 
 <picture>
@@ -27,7 +28,7 @@ Sponge is your stack. Jam is auth. The picture has [its own folder](cake), and n
 You need [Bun](https://bun.sh), and no keys or accounts:
 
 ```sh
-bun demo/start.ts
+bun demo/start.ts       # or: bun demo/start.ts blood
 ```
 
 Open http://localhost:4420/sign-up. The providers and the mail are pretend. Beside each page you see the request, the answer, the cookie, and how deep into the cake it went.
@@ -44,4 +45,4 @@ Then ask: "Add Authism to this app". Or [add it yourself](docs/add.md).
 
 ## What has been checked
 
-The JavaScript version passes every test in the suite, on SQLite and PostgreSQL. That means those checks pass, not that nothing can go wrong. No person has audited it yet: [what was checked, and what wasn't](docs/not-covered.md).
+The JavaScript and Blood versions pass every test in the suite, on SQLite and PostgreSQL. That means those checks pass, not that nothing can go wrong. No person has audited it yet: [what was checked, and what wasn't](docs/not-covered.md).
