@@ -1,0 +1,23 @@
+[package]
+name = "authism"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+argon2 = "0.6"
+# One crypto library for hashes, random bytes, signatures and TLS.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "alloc"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+base64 = "0.23"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["any", "derive", "postgres", "sqlite-bundled", "runtime-tokio", "tls-rustls-aws-lc-rs-native-roots"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net"] }
+url = "2"
+
+[profile.release]
+lto = "thin"
+strip = true
