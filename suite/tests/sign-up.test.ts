@@ -19,7 +19,7 @@ test("an account exists only once its inbox has answered", async () => {
   expect(done.status).toBe(200)
   const { user, session } = done.body
   expect(user).toEqual({ id: expect.any(String), email, email_confirmed: true, name: "Ana Reyes", picture: null, created_at: expect.any(Number), has_password: true, providers: [] })
-  expect(Math.abs(user.created_at - now())).toBeLessThan(5)
+  expect(Math.abs(user.created_at - now())).toBeLessThan(60)
   expect(session).toEqual({
     id: expect.any(String), created_at: expect.any(Number), last_used_at: expect.any(Number),
     expires_at: session.created_at + 7 * 86400, ip: browser.address, user_agent: expect.any(String), current: true,

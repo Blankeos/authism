@@ -98,16 +98,21 @@ check("guesses at the same moment are counted too", "try many passwords by sendi
   // What it allows one after the other, to compare with.
   const { stopped } = await guess((await member(app)).email, MOST + 1, () => app.browser("203.0.113.14"))
   if (!AUTHISM) await app.fresh()
-  const { email } = await member(app)
-  const visitor = () => app.browser("203.0.113.10")
-  // macOS lets 128 wait at the door. One that is turned away there was not tried.
-  const sent = await Promise.all(Array.from({ length: 120 }, (_, i) => visitor().signIn(email, `${OTHER_PASSWORD} ${i}`).catch(() => undefined)))
-  const answers = sent.filter((one) => one !== undefined)
-  const kinds = new Set(answers.map((answer) => shape(answer)))
-  const tried = answers.filter((answer) => ![408, 429, 500, 502, 503, 504].includes(answer.status)).length
-  if (kinds.size === 1 && tried > MOST && !(await signIn(app, email, PASSWORD, visitor())).is) return
-  must(tried <= MOST, `Of 120 passwords sent at once, more than ${MOST} were tried`)
-  must(!stopped || tried <= 3 * stopped + 10, "Sent at once, many more passwords were tried than one after the other")
+  // A busy machine can hide the gap once, so it gets a few tries.
+  for (const address of ["203.0.113.10", "203.0.113.15", "203.0.113.16"]) {
+    const { email } = await member(app)
+    const visitor = () => app.browser(address)
+    // macOS lets 128 wait at the door. One that is turned away there was not tried.
+    const sent = await Promise.all(Array.from({ length: 120 }, (_, i) => visitor().signIn(email, `${OTHER_PASSWORD} ${i}`).catch(() => undefined)))
+    const answers = sent.filter((one) => one !== undefined)
+    const kinds = new Set(answers.map((answer) => shape(answer)))
+    const tried = answers.filter((answer) => ![408, 429, 500, 502, 503, 504].includes(answer.status)).length
+    // A limit that never says so shows in whether the right password works. One that said so above would say so here.
+    if (stopped > MOST && kinds.size === 1 && !(await signIn(app, email, PASSWORD, visitor())).is) return
+    must(tried <= MOST, `Of 120 passwords sent at once, more than ${MOST} were tried`)
+    must(!stopped || tried <= 1.5 * stopped + 5, "Sent at once, many more passwords were tried than one after the other")
+    if (!AUTHISM) await app.fresh()
+  }
 })
 
 check("an invented address brings no new guesses", "get new guesses by writing another X-Forwarded-For each time", "how the caller's address is found: take the last one your own proxy added, never the first", async () => {

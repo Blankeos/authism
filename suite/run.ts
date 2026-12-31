@@ -5,6 +5,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Result } from "./lib/check"
 
+// Told to stop, it takes everything it started along.
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(130))
+
 export type Ran = { file: string; ok: boolean; results: Result[]; output: string }
 
 export const files = (only: string[] = []) => [...new Glob("*.test.ts").scanSync(`${import.meta.dir}/tests`)]
