@@ -1,7 +1,7 @@
 // Going to Google or GitHub, coming back, and deciding whose account that is.
 import { Hono } from "hono"
 import { type Tables, type Tx, db, now } from "./db"
-import { type Ctx, type Env, Refusal, addressOf, badRequest, networkOf, readJson, report } from "./http"
+import { type Ctx, type Env, Refusal, addressOf, badRequest, bodyOf, networkOf, report } from "./http"
 import { countStart } from "./limits"
 import { mailNotice } from "./mail"
 import { type Person, type ProviderName, authorizeUrl, isOn, whoIs } from "./providers"
@@ -26,7 +26,7 @@ providerRoutes.post("/:provider/start", async (c, next) => {
   const name = c.req.param("provider")
   if (!providers.includes(name)) return next()
   if (!isOn(name)) throw new Refusal(404, "method_off", "That way of signing in is not set up here.")
-  const { return_to = "/", link = false } = await readJson(c)
+  const { return_to = "/", link = false } = bodyOf(c)
   if (typeof return_to !== "string" || typeof link !== "boolean" || !isPathHere(return_to)) throw badRequest()
   await countStart(networkOf(addressOf(c)))
   const linking = link ? await needFreshUser(c) : null
@@ -139,5 +139,5 @@ async function linkTo(c: Ctx, name: ProviderName, person: Person, userId: string
     if ((await findIdentity(tx, name, person))?.user_id !== userId) throw new Failed("already_linked")
     return false
   })
-  if (added) mailNotice(current.user.email, `${name === "google" ? "Google" : "GitHub"} was linked to your account.`)
+  if (added) mailNotice(current.user.email, `${name === "google" ? "Google" : "GitHub"} was linked to your account.`, "unlink")
 }

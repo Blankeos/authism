@@ -5,6 +5,8 @@ describe.skipIf(onlyRunning)("settings", () => {
   test("half a setting, or a dangerous one, stops the server and is named", async () => {
     const wrong: [string, Record<string, string | undefined>][] = [
       ["DATABASE_URL", { DATABASE_URL: undefined }],
+      ["DATABASE_URL", { DATABASE_URL: "postgres://app:google-secret-0123456789/x@127.0.0.1:1/app" }],
+      ["DATABASE_URL", { DATABASE_URL: "postgres://app:5432/google-secret-0123456789@127.0.0.1:1/app" }],
       ["AUTH_URL", { AUTH_URL: undefined }],
       ["AUTH_URL", { AUTH_URL: "http://app.example.com" }],
       ["AUTH_URL", { AUTH_URL: "https://app.example.com/app" }],

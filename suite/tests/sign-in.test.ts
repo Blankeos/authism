@@ -54,17 +54,17 @@ test("signing in always makes a new session, and ends the one it replaces", asyn
   expect(await attacker.user()).toBeNull()
 })
 
-test("an older, weaker hash still works and is made again", async () => {
-  const { email, id } = await app.member()
-  const old = await Bun.password.hash(PASSWORD, { algorithm: "argon2id", memoryCost: 8192, timeCost: 1 })
-  await app.db`UPDATE auth_user SET password_hash = ${old} WHERE id = ${id}`
-  expect((await app.browser().signIn(email)).status).toBe(200)
-  const deadline = Date.now() + 3000
-  let now = old
-  while (now === old && Date.now() < deadline) {
-    await Bun.sleep(20)
-    ;[{ password_hash: now }] = await app.db`SELECT password_hash FROM auth_user WHERE id = ${id}`
+test("a hash made with other settings still works, and is made again", async () => {
+  for (const [memoryCost, timeCost] of [[8192, 1], [65536, 3]] as const) {
+    const { email, id } = await app.member()
+    const old = await Bun.password.hash(PASSWORD, { algorithm: "argon2id", memoryCost, timeCost })
+    await app.db`UPDATE auth_user SET password_hash = ${old} WHERE id = ${id}`
+    // Two at once: the first stores the new hash while the second still checks the old one.
+    const answers = await Promise.all([app.browser().signIn(email), app.browser().signIn(email)])
+    expect(answers.map((a) => a.status)).toEqual([200, 200])
+    const stored = async () => (await app.db`SELECT password_hash FROM auth_user WHERE id = ${id}`)[0].password_hash as string
+    for (let i = 0; i < 150 && (await stored()) === old; i++) await Bun.sleep(20)
+    expect(await stored()).not.toContain(`m=${memoryCost},`)
+    expect((await app.browser().signIn(email)).status).toBe(200)
   }
-  expect(Number(/m=(\d+)/.exec(now)![1])).toBeGreaterThanOrEqual(19456)
-  expect((await app.browser().signIn(email)).status).toBe(200)
 })

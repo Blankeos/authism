@@ -26,7 +26,7 @@ function readUrl(name: string, value: string) {
   try {
     return new URL(value)
   } catch {
-    return refuse(name, "is not an address such as https://app.example.com")
+    return refuse(name, "can't be read as an address")
   }
 }
 
@@ -94,14 +94,25 @@ function tokenKey() {
   const both = pair("AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE")
   if (!both) return null
   const seed = Buffer.from(both[0], "base64")
-  if (seed.length !== 32) refuse("AUTH_TOKEN_KEY", "must be 32 bytes in base64: openssl rand -base64 32")
+  if (seed.length !== 32 || seed.toString("base64") !== both[0]) refuse("AUTH_TOKEN_KEY", "must be 32 bytes in base64: openssl rand -base64 32")
   return { seed, audience: both[1] }
+}
+
+/** A half-read address would otherwise turn up in a driver's error, password and all. */
+function databaseUrl() {
+  const value = needed("DATABASE_URL")
+  if (value.startsWith("file:")) return value
+  const url = readUrl("DATABASE_URL", value)
+  if (!/^postgres(ql)?:$/.test(url.protocol)) refuse("DATABASE_URL", "must start with postgres:// or file:")
+  if (!url.hostname || (url.pathname + url.search + url.hash).includes("@"))
+    refuse("DATABASE_URL", "can't be read. Write / ? # and @ in the password as %2F %3F %23 and %40")
+  return value
 }
 
 const url = authUrl()
 
 export const settings = {
-  databaseUrl: needed("DATABASE_URL"),
+  databaseUrl: databaseUrl(),
   url,
   https: url.startsWith("https:"),
   trustedProxies: proxies(),

@@ -20,12 +20,13 @@ Environment variables. An empty value counts as not set.
 | `SMTP_USER`, `SMTP_PASSWORD` | together | If the mail server asks for them. |
 | `AUTH_TRUSTED_PROXIES` | no | How many of your own proxies stand in front. Default 0. See [Limits](#limits). |
 | `AUTH_TOKEN_KEY`, `AUTH_TOKEN_AUDIENCE` | together | Turns the [token add-on](#token-add-on) on. |
-| `PORT` | no | Where a standalone server listens. The suite sets it. |
+| `PORT`, `HOST` | no | Where a standalone server listens. The suite sets `PORT`. `HOST` is `127.0.0.1` unless you say otherwise. |
 | `GOOGLE_ISSUER`, `GITHUB_URL`, `GITHUB_API_URL` | no | For tests: pretend providers. |
 
 The server **must not start**, and must exit with an error that names the variable and never prints a secret value, when:
 
-- a needed one is missing, or one of a pair is set without the other;
+- a needed one is missing, or `DATABASE_URL` can't be read as an address (a `/`, `?`, `#` or `@` in its password must be percent-encoded);
+- one is set without its partner;
 - `AUTH_URL` is not an origin, or is `http:` for anything but `localhost`, `127.0.0.1` or `[::1]`;
 - `SMTP_TLS=none` or a test provider address points anywhere but this machine;
 - `AUTH_TRUSTED_PROXIES` is not a whole number from 0 up, or `AUTH_TOKEN_KEY` is not 32 bytes in base64.
@@ -38,7 +39,7 @@ The server **must not start**, and must exit with an error that names the variab
 
 - Times are whole unix seconds. *Why: a timestamp without a time zone reads back hours off on a server outside UTC, and sessions end early or late.*
 - Ids (`auth_user.id`, `auth_session.id`) are 128 random bits or more, in lower-case letters and digits. They are names, not secrets.
-- Expired rows are deleted at least once an hour. ◦ Expiry is always checked when reading, never left to the cleanup.
+- Expired rows are deleted at the start and at least once an hour. ◦ Expiry is always checked when reading, never left to the cleanup.
 
 ## Secrets
 
@@ -62,7 +63,7 @@ Never log a token, password, `code`, cookie or a mail's body. The suite reads yo
 
 *Why 15: it is what NIST SP 800-63B-4 and OWASP ask for when a password is the only step.*
 
-**Stored** with Argon2id, version 19, a random salt of 16 bytes, at least 19 MiB of memory, 2 passes and 1 lane, in the usual form: `$argon2id$v=19$m=19456,t=2,p=1$salt$hash`. A hash made with other settings still verifies; after a correct sign-in with weaker ones, store a new hash. Hash at most a few at a time (one per processor is a good start) and let the rest wait: each takes 19 MiB. ◦
+**Stored** with Argon2id, version 19, a random salt of 16 bytes, at least 19 MiB of memory, 2 passes and 1 lane, in the usual form: `$argon2id$v=19$m=19456,t=2,p=1$salt$hash`. A hash made with other settings still verifies; after a correct sign-in, store a new one made with yours. *Until then such an account answers faster or slower than an unknown one, which tells that it exists: know this if you bring users from elsewhere.* Hash at most a few at a time (one per processor is a good start) and let the rest wait: each takes 19 MiB. ◦
 
 The server hashes exactly the bytes it gets. Pages normalise to Unicode NFC before sending.
 
@@ -111,7 +112,7 @@ Every answer under `/auth` has `Cache-Control: no-store`, except the public keys
   "ip": "203.0.113.7", "user_agent": "Mozilla/5.0 …", "current": true }
 ```
 
-`name` may be `null`. `providers` is sorted. `ip` and `user_agent` may be `null`; the user agent is cut at 400 characters.
+`name` may be `null`. `providers` is sorted. `ip` and `user_agent` may be `null`; in the user agent, bytes that are not UTF-8 are replaced, and it is cut at 400 characters (code points, not bytes).
 
 **A name** is optional: 1 to 100 characters after trimming, no control characters, otherwise `400 invalid_request`. A provider's name is cleaned and cut to fit instead. It is what someone typed: escape it wherever you show it.
 
@@ -171,7 +172,7 @@ Count the attempt ([limits](#limits)), then look up the user, then verify. When 
 
 `POST /auth/reset-password` works like sign-up: answer first. Only a known address gets mail, with a `reset_password` token good for 1 hour. An account without a password gets one too: this is how it adds one.
 
-`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction use the token up, set the password if the token's address is still the account's (otherwise `invalid_token`), delete **all** of the user's sessions and **all** of their tokens. Send the notice. It does **not** sign in. Answers `{"ok": true}`, and clears the session cookie.
+`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction, in this order, set the password if the token's address is still the account's (otherwise `invalid_token`), use the token up, delete **all** of the user's sessions and **all** of their tokens. Send the notice. It does **not** sign in. Answers `{"ok": true}`, and clears the session cookie.
 
 ### Change the password or email
 
@@ -179,7 +180,7 @@ Count the attempt ([limits](#limits)), then look up the user, then verify. When 
 
 `POST /auth/email`: answers `{"ok": true}` first, like sign-up. A free address gets a `change_email` token (1 hour, with `user_id`). A taken one gets the "you already have an account" mail.
 
-`POST /auth/email/finish`: the token must belong to the signed-in user, otherwise `400 invalid_token`, and it stays usable for its owner. *Why signed in: when the new address was mistyped, a stranger holds the link, and could take the account with it.* In one transaction use it up, change the email, delete every session and token of the user, and make a new session. `409 email_taken` if the address got an account meanwhile. The notice goes to the **old** address. Answers `{"user": …, "session": …}`.
+`POST /auth/email/finish`: the token must belong to the signed-in user, otherwise `400 invalid_token`, and it stays usable for its owner. *Why signed in: when the new address was mistyped, a stranger holds the link, and could take the account with it.* In one transaction, in this order, update the user's row, use the token up, change the email, delete every session and token of the user, and make a new session. `409 email_taken` if the address got an account meanwhile. The notice goes to the **old** address. Answers `{"user": …, "session": …}`.
 
 ### Sessions
 
@@ -242,7 +243,7 @@ Provider tokens are never stored or logged. ◦
 
 **Errors** go to `AUTH_URL/sign-in?error=<code>`, or for linking to `return_to` with `error=<code>` added to its query. Only the fixed codes: `sign_in_cancelled` `sign_in_expired` `sign_in_failed` `email_not_verified` `account_exists` `already_linked`. Nothing the provider or the address said is repeated.
 
-**Unlink.** `404 not_found` if it is not linked. `409 last_way_in` when no other way would be left: a password, or another linked provider that is on now. Send the notice.
+**Unlink.** `404 not_found` if it is not linked. `409 last_way_in` when no other way would be left: a password, or another linked provider that is on now. In the same transaction, end the user's other sessions and tokens. Send the notice. *Why: whoever linked it may still be signed in, and would link it again.*
 
 ## Mail
 
@@ -254,7 +255,9 @@ Sent after the answer, in the background; a failure is logged without the addres
 | Already have an account | the known address | `AUTH_URL/sign-in`. No token. |
 | Reset | the account | `AUTH_URL/reset-password/finish#token=…` |
 | Change email | the new address | `AUTH_URL/change-email/finish#token=…` |
-| Notice | the account (the old address when the email changed) | What happened: password set or changed, email changed, Google or GitHub linked or unlinked, account deleted. No token. |
+| Notice | the account (the old address when the email changed) | What happened: password set or changed, email changed, Google or GitHub linked or unlinked, account deleted. No token. What to do if it wasn't them (below). |
+
+**A notice says what really helps:** for a password or an unlink, reset the password. For a link: reset the password, sign in, then unlink it, because a reset leaves linked accounts in place. For a changed email or a deleted account, contact whoever runs the app: a reset from the old address does nothing any more.
 
 *Why after `#`: browsers never send that part, so the token stays out of access logs and `Referer`.* Say in the mail how long the link works, and that it can be ignored if they didn't ask. Never put a name or anything else a stranger typed in a mail to someone else's address. *Why: your server would be sending their words.*
 
@@ -262,7 +265,7 @@ Sent after the answer, in the background; a failure is logged without the addres
 
 ## Limits
 
-Counted in `auth_limit`, in fixed windows, **before** the work, with one statement that adds and reads at once. Over the limit is `429` with `Retry-After`. Count in the order of the table and stop at the first that is full. *Why: one blocked guesser must not fill up the wider ones.* The answer is the same whether or not the account exists.
+Counted in `auth_limit`, in fixed windows, **before** the work, with one statement that adds and reads at once. Over the limit is `429` with `Retry-After`. Count in the order of the table and stop at the first that is full. *Why: one blocked guesser must not fill up the wider ones.* For sign-in, first look at `sign_in_address` without counting and stop if it is full: otherwise a blocked address still writes a row for every new email it tries. The answer is the same whether or not the account exists.
 
 | Key | At most | For |
 |---|---|---|
@@ -270,21 +273,21 @@ Counted in `auth_limit`, in fixed windows, **before** the work, with one stateme
 | `sign_in_address:<address>` | 100 in 15 minutes | `/auth/sign-in` |
 | `sign_in_email:<email>` | 100 in 24 hours | `/auth/sign-in` |
 | `mail_address:<address>` | 20 in 1 hour | sign-up, reset and change email, together |
-| `mail:<email>` | 5 in 1 hour | the same three |
+| `mail:<purpose>:<email>` | 5 in 1 hour | each of the three by itself: `sign_up`, `reset_password`, `change_email` |
 | `start_address:<address>` | 60 in 15 minutes | `/auth/:provider/start` |
 
-A correct password, or a finished reset, deletes the first and third key for that email. *Why both: the first stops one guesser without locking the owner out; the third stops thousands of machines guessing at one account. When it is full, Google, GitHub and a password reset still work.* An email in a bad form counts against the address only.
+A correct password, or a finished reset, deletes the first and third key for that email. *Why both: the first stops one guesser without locking the owner out; the third stops thousands of machines guessing at one account. When it is full, Google, GitHub and a password reset still work, and that is why mail counts each purpose by itself: a stranger who uses up someone's resets has only filled their inbox with working links.* An email in a bad form counts against the address only.
 
 Finishing a link has no limit: nobody guesses 256 bits.
 
-**The address** is the connection's own. With `AUTH_TRUSTED_PROXIES=n`, n > 0, it is the n-th value from the right of `X-Forwarded-For` (all such headers joined with commas), and the connection's own if there are fewer or it is not an IP address. `X-Forwarded-For` is ignored when n is 0. IPv6 counts by its first 64 bits; IPv4 written as IPv6 counts as IPv4. *Why from the right: everything further left was written by whoever sent the request.*
+**The address** is the connection's own. With `AUTH_TRUSTED_PROXIES=n`, n > 0, it is the n-th value from the right of `X-Forwarded-For` (all such headers joined with commas), and the connection's own if there are fewer or it is not an IP address. `X-Forwarded-For` is ignored when n is 0. IPv6 counts by its first 64 bits; IPv4 written as IPv6 counts as IPv4. *Why from the right: everything further left was written by whoever sent the request.* Only your proxies may be able to reach the server's port; anyone else who can may claim any address.
 
 ## Races
 
 - **Using a token or flow up** is one `DELETE … WHERE … AND expires_at > now RETURNING …`. No row back: it was used, or it expired.
 - **Every transaction that makes or ends a user's sessions, or changes their password, email or identities, starts by updating that user's row.** That makes them wait for each other.
 - **A change made by someone signed in** checks, after that update, that their session is still there. No: `401 signed_out`. Otherwise a stolen session could still change things just after a reset ended it.
-- **Sign-in** makes its session only if the user's `password_hash` is still the one it verified (`UPDATE auth_user SET updated_at = … WHERE id = … AND password_hash = …`, no row: `invalid_credentials`). Otherwise a sign-in with the old password could slip in just after a reset.
+- **Sign-in** makes its session only if the user's `password_hash` is still the one it verified (`UPDATE auth_user SET updated_at = … WHERE id = … AND password_hash = …`, no row: read the user again, verify once more, and only then `invalid_credentials`). Without the second look, two correct sign-ins at once on an old hash refuse one of them. Without the check, a sign-in with the old password could slip in just after a reset.
 - **Finishing a sign-up** creates the user before it touches a token. The unique email then makes two links for one address wait for each other; the other way round, each holds the row the other needs, and PostgreSQL ends one with a deadlock.
 - **Unlink** counts what is left inside the transaction.
 - Two people creating the same email or identity at once: the unique key decides, and the loser gets the ordinary answer (`email_taken`, `account_exists`), never a 500.
@@ -333,6 +336,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 
 Room left on purpose, nothing to build now:
 
+- **Undoing a changed email** from the old address, for some days, would be one more `purpose` in `auth_token`. Until then, someone who takes a session within its first 10 minutes can move the account to their own address, and only you can move it back.
 - **Passkeys** get a table of their own keyed by `user_id`, and count as a way in for `last_way_in`.
 - **A second step** gets a table for its secret, and a `second_step` token between the password and the session. A half-finished sign-in is never a session.
 - **Organisations** refer to `auth_user.id`. Which one is open belongs to the app, not to the session.

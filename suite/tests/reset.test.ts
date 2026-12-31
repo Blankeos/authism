@@ -63,6 +63,15 @@ test("one link with two new passwords at once: one wins", async () => {
   expect((await app.browser().signIn(email, passwords[won]!)).status).toBe(200)
 })
 
+test("two links pressed at once: one wins, and the other is told so", async () => {
+  for (let round = 0; round < 8; round++) {
+    const { email } = await app.member()
+    const links = [await app.link(app.browser(), "/auth/reset-password", email), await app.link(app.browser(), "/auth/reset-password", email)]
+    const answers = await Promise.all(links.map(({ token }) => app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })))
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 400])
+  }
+})
+
 test("the old password cannot slip in while it is being replaced", async () => {
   for (let round = 0; round < 12; round++) {
     const { email, id } = await app.member()

@@ -140,7 +140,9 @@ describe.each(["google", "github"] as const)("%s", (provider) => {
     const theirs = await app.through(stranger, provider, person, { link: true, return_to: "/settings?a=1" })
     expect(theirs.headers.get("location")).toMatch(/\/settings\?a=1&error=already_linked$/)
 
+    // Unlinking puts out whoever came in with it.
     expect((await browser.delete(`/auth/identities/${provider}`)).status).toBe(200)
+    expect(await again.user()).toBeNull()
     expect((await browser.user()).providers).toEqual([])
     expect((await browser.delete(`/auth/identities/${provider}`)).status).toBe(404)
   })

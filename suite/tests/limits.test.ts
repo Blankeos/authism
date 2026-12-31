@@ -92,16 +92,26 @@ test("one address has its own limits", async () => {
   expect((await member.post("/auth/email", { email: newEmail() })).status).toBe(429)
 })
 
-test("an inbox gets at most five mails an hour, whoever asks and whatever for", async () => {
-  const { email: known, browser } = await app.member() // one so far
+test("an inbox gets at most five mails an hour of each kind, whoever asks", async () => {
+  const { email: known, browser } = await app.member() // one sign-up mail so far
   const unknown = newEmail()
   await app.browser().post("/auth/sign-up", { email: unknown })
   for (const email of [known, unknown]) {
-    const statuses = []
-    for (let i = 0; i < 4; i++) statuses.push((await app.browser().post(i % 2 ? "/auth/sign-up" : "/auth/reset-password", { email })).status)
-    expect(statuses).toEqual([200, 200, 200, 200])
-    expect((await app.browser().post("/auth/reset-password", { email })).status).toBe(429)
-    expect((await app.browser().post("/auth/sign-up", { email: email.toUpperCase() })).status).toBe(429)
+    const ask = async (path: string, as = email) => (await app.browser().post(path, { email: as })).status
+    expect([await ask("/auth/sign-up"), await ask("/auth/sign-up"), await ask("/auth/sign-up"), await ask("/auth/sign-up")]).toEqual([200, 200, 200, 200])
+    expect(await ask("/auth/sign-up", email.toUpperCase())).toBe(429)
+    // Someone else used the sign-ups up; the owner's way back in must stay open.
+    for (let i = 0; i < 5; i++) expect(await ask("/auth/reset-password")).toBe(200)
+    expect(await ask("/auth/reset-password")).toBe(429)
+    for (let i = 0; i < 5; i++) expect((await browser.post("/auth/email", { email })).status).toBe(200)
     expect((await browser.post("/auth/email", { email })).status).toBe(429)
   }
+})
+
+test("a blocked address leaves nothing behind for each email it tries", async () => {
+  const browser = app.browser()
+  await count(`sign_in_address:${browser.address}`, 100)
+  const email = newEmail()
+  expect((await browser.signIn(email)).status).toBe(429)
+  expect(await app.db`SELECT key FROM auth_limit WHERE key LIKE ${`%${email}%`}`).toHaveLength(0)
 })

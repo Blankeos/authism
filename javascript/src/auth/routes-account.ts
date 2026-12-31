@@ -61,7 +61,7 @@ accountRoutes.delete("/sessions/:id", async (c) => {
 })
 
 accountRoutes.post("/password", async (c) => {
-  const { password } = await readFields(c, "password")
+  const { password } = readFields(c, "password")
   const current = await needFreshUser(c)
   needGoodPassword(password, current.user.email)
   const password_hash = await hashPassword(password)
@@ -73,22 +73,22 @@ accountRoutes.post("/password", async (c) => {
     return { user, made: await makeSession(tx, c, id) }
   })
   await signIn(c, made)
-  mailNotice(user.email, "Your password was changed.")
+  mailNotice(user.email, "Your password was changed.", "reset")
   return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
 })
 
 accountRoutes.post("/email", async (c) => {
   needMail()
-  const fields = await readFields(c, "email")
+  const fields = readFields(c, "email")
   const { user } = await needFreshUser(c)
   const email = needEmail(fields.email)
-  await countMail(networkOf(addressOf(c)), email)
+  await countMail(networkOf(addressOf(c)), "change_email", email)
   mailChangeEmail(email, user.id)
   return c.json({ ok: true })
 })
 
 accountRoutes.post("/email/finish", async (c) => {
-  const { token } = await readFields(c, "token")
+  const { token } = readFields(c, "token")
   const current = await needUser(c)
   const link = await readLink(token, "change_email")
   // Someone else's link stays good for its owner.
@@ -109,7 +109,7 @@ accountRoutes.post("/email/finish", async (c) => {
       throw isTaken(error) ? emailTaken() : error
     })
   await signIn(c, made)
-  mailNotice(old.email, "The email address of your account was changed.")
+  mailNotice(old.email, "The email address of your account was changed.", "contact")
   return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
 })
 
@@ -121,7 +121,7 @@ accountRoutes.delete("/user", async (c) => {
     return user
   })
   clearSession(c)
-  mailNotice(user.email, "Your account was deleted.")
+  mailNotice(user.email, "Your account was deleted.", "contact")
   return c.json({ ok: true })
 })
 
@@ -135,8 +135,10 @@ accountRoutes.delete("/identities/:provider", async (c) => {
     if (!user.password_hash && !linked.some((one) => one.provider !== provider && isOn(one.provider)))
       throw new Refusal(409, "last_way_in", "This is your only way to sign in. Set a password first.")
     await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).where("provider", "=", provider).execute()
+    // Whoever linked it may be signed in too, and would link it again.
+    await endEverything(tx, user.id, current.session.id)
     return user
   })
-  mailNotice(user.email, `${provider === "google" ? "Google" : "GitHub"} was unlinked from your account.`)
+  mailNotice(user.email, `${provider === "google" ? "Google" : "GitHub"} was unlinked from your account.`, "reset")
   return c.json({ ok: true })
 })

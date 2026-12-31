@@ -83,6 +83,8 @@ export async function holdUser(tx: Tx, { user, session }: Current): Promise<User
   return held
 }
 
+const cut = (text: string | undefined, most: number) => (text ? [...text].slice(0, most).join("") : null)
+
 /** Always a new token: one that a browser brought along is never taken over. */
 export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSession> {
   const token = newSecret()
@@ -95,7 +97,7 @@ export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSe
     last_used_at: time,
     expires_at: time + IDLE,
     ip: addressOf(c),
-    user_agent: c.req.header("user-agent")?.slice(0, 400) ?? null,
+    user_agent: cut(c.req.header("user-agent"), 400),
   }
   await tx.insertInto("auth_session").values(session).execute()
   return { token, session }
@@ -117,9 +119,9 @@ async function deleteSession(c: Ctx) {
   if (token) await db.deleteFrom("auth_session").where("token_hash", "=", hashSecret(token)).execute()
 }
 
-/** Every session and every link: whoever held one is out. */
-export async function endEverything(tx: Tx, userId: string) {
-  await tx.deleteFrom("auth_session").where("user_id", "=", userId).execute()
+/** Every session, except perhaps this one, and every link: whoever held one is out. */
+export async function endEverything(tx: Tx, userId: string, except = "") {
+  await tx.deleteFrom("auth_session").where("user_id", "=", userId).where("id", "!=", except).execute()
   await tx.deleteFrom("auth_token").where("user_id", "=", userId).execute()
 }
 

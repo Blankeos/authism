@@ -6,19 +6,30 @@ export type Props = {
    * @example "Your password was changed."
    */
   what: string
-  /** @default "https://app.example.com/reset-password" */
-  url: string
+  /** What helps if it wasn't them. A reset can't bring back a changed email, and leaves linked accounts in place. */
+  advice: "reset" | "unlink" | "contact"
+  /** @default "https://app.example.com" */
+  app: string
 }
+
+const ADVICE = {
+  reset: "If not, reset your password now.",
+  unlink: "If not, reset your password now, sign in, and unlink it in your account.",
+  contact: "If not, contact the people who run the app right away. Resetting your password won't help.",
+}
+
+const page = ({ advice, app }: Props) => (advice === "contact" ? app : `${app}/reset-password`)
 
 export const subject = ({ what }: Props) => what.replace(/\.$/, "")
 
-export const text = ({ what, url }: Props) => `${what}
+export const text = (props: Props) => `${props.what}
 
-If this was you, there is nothing to do. If not, reset your password now:
+If this was you, there is nothing to do. ${ADVICE[props.advice]}
 
-${url}
+${page(props)}
 `
 
-export default function notice({ what, url }: Props) {
-  return layout(`<p>${what}</p><p>If this was you, there is nothing to do. If not, reset your password now.</p>${button("Reset password", url)}`)
+export default function notice(props: Props) {
+  const label = props.advice === "contact" ? "Open the app" : "Reset password"
+  return layout(`<p>${props.what}</p><p>If this was you, there is nothing to do. ${ADVICE[props.advice]}</p>${button(label, page(props))}`)
 }

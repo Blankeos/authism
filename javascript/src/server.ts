@@ -24,6 +24,7 @@ app.get("*", (c) =>
 )
 
 const server = Bun.serve({
+  hostname: process.env.HOST || "127.0.0.1",
   port: Number(process.env.PORT || 3000),
   fetch: (req, server) => app.fetch(req, { address: server.requestIP(req)?.address }),
 })

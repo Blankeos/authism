@@ -38,7 +38,6 @@ async function dialect(url: string) {
     const bigint = { to: 20, from: [20], parse: Number, serialize: String }
     return new PostgresJSDialect({ postgres: postgres(url, { types: { bigint }, onnotice: () => {} }) })
   }
-  if (!url.startsWith("file:")) throw new Error("DATABASE_URL must start with postgres:// or file:")
   const { Database } = await import("bun:sqlite")
   const file = new Database(url.slice("file:".length), { create: true, strict: true })
   file.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL")

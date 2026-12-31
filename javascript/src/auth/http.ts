@@ -4,7 +4,7 @@ import { isIP } from "node:net"
 import { settings } from "./settings"
 
 /** `address` is the connection's own, handed over by the server. */
-export type Env = { Bindings: { address?: string } }
+export type Env = { Bindings: { address?: string }; Variables: { body?: Record<string, unknown> } }
 export type Ctx = Context<Env>
 
 /** Throw one anywhere; the person gets its code and message. */
@@ -50,8 +50,8 @@ export const sameSiteOnly: MiddlewareHandler<Env> = async (c, next) => {
 const LARGEST_BODY = 16 * 1024
 
 /** The body's named strings. A name ending in ? may be left out, and is null then. */
-export async function readFields<const N extends string>(c: Ctx, ...names: N[]) {
-  const body = await readJson(c)
+export function readFields<const N extends string>(c: Ctx, ...names: N[]) {
+  const body = bodyOf(c)
   const fields: Record<string, string | null> = {}
   for (const asked of names) {
     const name = asked.replace("?", "")
@@ -64,7 +64,16 @@ export async function readFields<const N extends string>(c: Ctx, ...names: N[]) 
 
 export const badRequest = () => new Refusal(400, "invalid_request", "This request is not in the right form.")
 
-export async function readJson(c: Ctx): Promise<Record<string, unknown>> {
+/** What `readBody` found; nothing sent counts as no fields. */
+export const bodyOf = (c: Ctx) => c.get("body") ?? {}
+
+/** Every request with a body passes this, also where no field is asked for. */
+export const readBody: MiddlewareHandler<Env> = async (c, next) => {
+  if (c.req.method !== "GET" && c.req.method !== "HEAD") c.set("body", await readJson(c))
+  await next()
+}
+
+async function readJson(c: Ctx): Promise<Record<string, unknown>> {
   const stream = c.req.raw.body
   if (!stream) return {}
   const type = c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase()

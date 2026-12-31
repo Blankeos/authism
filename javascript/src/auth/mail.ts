@@ -57,7 +57,7 @@ export const mailChangeEmail = (email: string, userId: string) =>
   })
 
 /** Tells the owner what changed, in case it wasn't them. */
-export const mailNotice = (email: string, what: string) =>
+export const mailNotice = (email: string, what: string, advice: notice.Props["advice"]) =>
   afterAnswering("a notice was not sent", async () => {
-    if (transport || !settings.https) await send(email, notice, { what, url: `${url}/reset-password` })
+    if (transport || !settings.https) await send(email, notice, { what, advice, app: url })
   })

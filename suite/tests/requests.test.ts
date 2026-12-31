@@ -83,6 +83,17 @@ test("only JSON is read", async () => {
   expect(fine.status).toBe(200)
 })
 
+test("the same goes where no field is asked for", async () => {
+  const { browser } = await app.member()
+  const json = { "content-type": "application/json" }
+  for (const [method, path] of [["POST", "/auth/sign-out"], ["DELETE", "/auth/user"]] as const) {
+    expect((await browser.send(method, path, { body: "{}", headers: { "content-type": "text/plain" } })).status).toBe(415)
+    expect((await browser.send(method, path, { body: "{", headers: json })).status).toBe(400)
+    expect((await browser.send(method, path, { body: `{"x":"${"x".repeat(20_000)}"}`, headers: json })).status).toBe(413)
+  }
+  expect(await browser.user()).not.toBeNull()
+})
+
 test("a body over 16 KiB is refused, also when it does not say its size", async () => {
   const big = JSON.stringify({ email: "a@example.com", password: "x".repeat(20_000) })
   const headers = { "content-type": "application/json" }

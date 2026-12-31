@@ -15,7 +15,6 @@ export async function checkPassword(stored: string | null | undefined, password:
   return Boolean(stored) && right
 }
 
-export function isWeaker(stored: string) {
-  const [, memory, time] = /^\$argon2id\$v=19\$m=(\d+),t=(\d+),/.exec(stored) ?? []
-  return !memory || Number(memory) < COST.memoryCost || Number(time) < COST.timeCost
-}
+/** Made with other settings: weaker, or slow enough to stand out from an address nobody has. */
+export const isOutdated = (stored: string) =>
+  !stored.startsWith(`$argon2id$v=19$m=${COST.memoryCost},t=${COST.timeCost},p=${COST.parallelism}$`)

@@ -59,7 +59,8 @@ test("an email changes only when its owner opens the link from the new inbox", a
   expect(done.body.user).toMatchObject({ id, email: next })
   expect(await browser.user()).not.toBeNull()
   expect(await phone.user()).toBeNull()
-  await app.mail.wait(email, since)
+  // A reset from the old address does nothing now, so the notice must not send them there.
+  expect((await app.mail.wait(email, since)).text).not.toContain("/reset-password")
   expect((await stranger.post("/auth/reset-password/finish", { token: reset.token, password: OTHER_PASSWORD })).body.error.code).toBe("invalid_token")
   expect((await app.browser().signIn(next)).status).toBe(200)
   expect((await app.browser().signIn(email)).status).toBe(401)

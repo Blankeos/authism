@@ -80,11 +80,12 @@ test("no session outlives 30 days, however much it is used", async () => {
   expect(Number(session.expires_at)).toBe(made + 30 * DAY)
 })
 
-test("a very long user agent is cut", async () => {
+test("a user agent of any bytes and any length is kept, cut", async () => {
   const { email } = await app.member({ email: newEmail() })
   const browser = app.browser()
   const answer = await browser.send("POST", "/auth/sign-in", {
-    json: { email, password: "a quiet river at dawn" }, headers: { "user-agent": "x".repeat(3000) },
+    json: { email, password: "a quiet river at dawn" }, headers: { "user-agent": "\xff\xe9".repeat(1500) },
   })
-  expect(answer.body.session.user_agent).toHaveLength(400)
+  expect(answer.status).toBe(200)
+  expect([...answer.body.session.user_agent]).toHaveLength(400)
 })
