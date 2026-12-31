@@ -70,6 +70,13 @@ Leave out `hono`, `kysely` and `kysely-postgres-js`, and put what the app uses i
 
 The rest has neither. Keep everything that isn't a call to a library: the order of the checks, what is inside each transaction, the conditions of each query, the status codes and the headers. Then [run the tests](/testing): they don't care what is underneath.
 
+Where others went wrong first:
+
+- An address with a broken `%` in it, such as `/auth/sessions/%ff`, answers 404, not 500. Some frameworks fail on it before your code runs.
+- Some servers give a `DELETE` without a body an empty one. Don't ask for JSON then.
+- `better-sqlite3` runs a transaction without `await`: hash passwords before it starts.
+- An error from the database may hold the values of the query. Don't log those.
+
 ## On Node
 
 The code is written for Bun, and three things differ on Node. The snippets keep Hono and Kysely; in an app with others, only the ideas carry over. The shared tests pass there too, on SQLite, with these changes.
@@ -103,9 +110,9 @@ The code is written for Bun, and three things differ on Node. The snippets keep 
 
 ### Next.js
 
-Next's route handlers can't see the connection's address, and without it everyone shares one limit. So the app gets a small server of its own, which also means it can't run on serverless hosting such as Vercel:
+`/auth` lives in route handlers, `app/auth/[...path]/route.ts`, as in [your own framework](/javascript#with-your-own-framework-or-orm). But they can't see the connection's address, and without it everyone shares one limit. So a small server starts Next and tells them. It also means the app can't run on serverless hosting such as Vercel:
 
-```ts title="src/server.ts"
+```js title="server.mjs"
 import { createServer } from "node:http"
 import next from "next"
 
@@ -114,12 +121,14 @@ const server = createServer()
 const web = next({ dev: process.env.NODE_ENV !== "production", hostname: "localhost", port, httpServer: server })
 const page = web.getRequestHandler()
 await web.prepare()
-// `toAuth` is the one above.
-server.on("request", (req, res) => void (req.url?.startsWith("/auth/") ? toAuth(req, res) : page(req, res)))
+server.on("request", (req, res) => {
+  req.headers["x-authism-address"] = req.socket.remoteAddress ?? "" // always replaced: anyone can send this header
+  void page(req, res)
+})
 server.listen(port, process.env.HOST || "127.0.0.1")
 ```
 
-`npm run dev` and `npm start` run that file with tsx instead of `next`, `start` with `NODE_ENV=production`, and `"type": "module"` in `package.json`. The [headers](/frontend#headers) need a nonce for Next's own scripts: make it in `proxy.ts`. While developing, Next also needs `'unsafe-eval'` for scripts and `'unsafe-inline'` for styles. Run the tests on a build, because `next dev` runs only once per folder.
+`npm run dev` and `npm start` run that file instead of `next`, `start` with `NODE_ENV=production`. Started any other way, that header is whatever the visitor claims, so don't. The [page headers](/frontend#headers) need a nonce for Next's own scripts: make it in `proxy.ts`. While developing, Next also needs `'unsafe-eval'` for scripts and `'unsafe-inline'` for styles. Run the tests on a build, because `next dev` runs only once per folder.
 
 ## Your own tables
 
