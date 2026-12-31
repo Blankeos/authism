@@ -1,21 +1,21 @@
 # Settings
 
-Environment variables. An empty value counts as not set.
+An empty value counts as not set.
 
-| Name | Needed | What it is |
-|---|---|---|
-| `DATABASE_URL` | yes | `postgres://…` or `file:path/to/app.db` for SQLite. Support at least one. |
-| `AUTH_URL` | yes | Where people open the app: `https://app.example.com`. An origin only: no path, no trailing slash. |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | together | Turns Google on. Callback to register: `AUTH_URL/auth/google/callback` |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | together | Turns GitHub on (an OAuth App). Callback: `AUTH_URL/auth/github/callback` |
-| `SMTP_HOST`, `SMTP_FROM` | together | Turns mail on. `SMTP_FROM` is `Name <address>` or an address. |
-| `SMTP_PORT` | no | Default 587, or 465 with `SMTP_TLS=tls`. |
-| `SMTP_TLS` | no | `starttls` (default, and the server must offer it), `tls`, or `none`. |
-| `SMTP_USER`, `SMTP_PASSWORD` | together | If the mail server asks for them. |
-| `AUTH_TRUSTED_PROXIES` | no | How many of your own proxies stand in front. Default 0. See [Limits](../references/limits.md). |
-| `AUTH_TOKEN_KEY`, `AUTH_TOKEN_AUDIENCE` | together | Turns the [token add-on](../references/tokens.md) on. |
-| `PORT`, `HOST` | no | Where a standalone server listens. The suite sets `PORT`. `HOST` is `127.0.0.1` unless you say otherwise. |
-| `GOOGLE_ISSUER`, `GITHUB_URL`, `GITHUB_API_URL` | no | For tests: pretend providers. |
+| Name | What it is |
+|---|---|
+| `DATABASE_URL` | **Needed.** `postgres://…` or `file:path/to/app.db` for SQLite. Support at least one. |
+| `AUTH_URL` | **Needed.** Where people open the app: `https://app.example.com`. An origin only: no path, no trailing slash. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | *Both or neither.* Turns Google on. Callback to register: `AUTH_URL/auth/google/callback` |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | *Both or neither.* Turns GitHub on (an OAuth App). Callback: `AUTH_URL/auth/github/callback` |
+| `SMTP_HOST`, `SMTP_FROM` | *Both or neither.* Turns mail on. `SMTP_FROM` is `Name <address>` or an address. |
+| `SMTP_PORT` | Default 587, or 465 with `SMTP_TLS=tls`. |
+| `SMTP_TLS` | `starttls` (default, and the server must offer it), `tls`, or `none`. |
+| `SMTP_USER`, `SMTP_PASSWORD` | *Both or neither.* If the mail server asks for them. |
+| `AUTH_TRUSTED_PROXIES` | How many of your own proxies stand in front. Default 0. See [Limits](../references/limits.md). |
+| `AUTH_TOKEN_KEY`, `AUTH_TOKEN_AUDIENCE` | *Both or neither.* Turns the [token add-on](../references/tokens.md) on. |
+| `PORT`, `HOST` | Where a standalone server listens. The suite sets `PORT`. `HOST` is `127.0.0.1` unless you say otherwise. |
+| `GOOGLE_ISSUER`, `GITHUB_URL`, `GITHUB_API_URL` | For tests: pretend providers. |
 
 The server **must not start**, and must exit with an error that names the variable and never prints a secret value, when:
 

@@ -3,29 +3,31 @@ title: Endpoints
 description: Every path under /auth, and what each one does, step by step.
 ---
 
-| | | Who | What |
-|---|---|---|---|
-| GET | `/auth/methods` | anyone | `{"email": true, "google": true, "github": false}`: what is on. `email` means mail works. |
-| GET | `/auth/session` | anyone | `{"user": …, "session": …}`, or `{"user": null, "session": null}` when signed out. |
-| POST | `/auth/sign-up` | anyone | `{"email"}` → sends a link. |
-| POST | `/auth/sign-up/finish` | anyone | `{"token", "password", "name"?}` → makes the account, signs in. |
-| POST | `/auth/sign-in` | anyone | `{"email", "password"}` → signs in. |
-| POST | `/auth/sign-out` | anyone | Ends this session and clears the cookie. Always succeeds. |
-| POST | `/auth/reset-password` | anyone | `{"email"}` → sends a link. |
-| POST | `/auth/reset-password/finish` | anyone | `{"token", "password"}` → sets the password. |
-| POST | `/auth/link` | anyone | `{"token"}` → `{"purpose", "email"}` of a link that still works. Uses nothing up. |
-| GET | `/auth/sessions` | signed in | `{"sessions": […]}`: live ones, newest first. |
-| DELETE | `/auth/sessions/:id` | signed in | Ends one of your own. |
-| DELETE | `/auth/sessions` | signed in | Signs out everywhere, here too. |
-| POST | `/auth/password` | fresh | `{"password"}` → changes it, or sets the first one. |
-| POST | `/auth/email` | fresh | `{"email"}` → sends a link to the new address. |
-| POST | `/auth/email/finish` | signed in | `{"token"}` → changes the email. |
-| DELETE | `/auth/user` | fresh | Deletes the account. |
-| POST | `/auth/:provider/start` | anyone, or fresh to link | `{"return_to"?, "link"?}` → `{"url"}` to go to. |
-| GET | `/auth/:provider/callback` | the browser that started | Comes back from Google or GitHub. |
-| DELETE | `/auth/identities/:provider` | fresh | Unlinks Google or GitHub. |
+Anyone may call these, unless one says *signed in* or *[fresh](/spec/sessions)*.
 
-`signed in` and `fresh` without a session are `401 signed_out`. Anything else under `/auth` is `404 not_found`.
+| Endpoint | What it does |
+|---|---|
+| `GET /auth/methods` | `{"email": true, "google": true, "github": false}`: what is on. `email` means mail works. |
+| `GET /auth/session` | `{"user": …, "session": …}`, or `{"user": null, "session": null}` when signed out. |
+| `POST /auth/sign-up` | `{"email"}` → sends a link. |
+| `POST /auth/sign-up/finish` | `{"token", "password", "name"?}` → makes the account, signs in. |
+| `POST /auth/sign-in` | `{"email", "password"}` → signs in. |
+| `POST /auth/sign-out` | Ends this session and clears the cookie. Always succeeds. |
+| `POST /auth/reset-password` | `{"email"}` → sends a link. |
+| `POST /auth/reset-password/finish` | `{"token", "password"}` → sets the password. |
+| `POST /auth/link` | `{"token"}` → `{"purpose", "email"}` of a link that still works. Uses nothing up. |
+| `GET /auth/sessions` | *Signed in.* `{"sessions": […]}`: live ones, newest first. |
+| `DELETE /auth/sessions/:id` | *Signed in.* Ends one of your own. |
+| `DELETE /auth/sessions` | *Signed in.* Signs out everywhere, here too. |
+| `POST /auth/password` | *Fresh.* `{"password"}` → changes it, or sets the first one. |
+| `POST /auth/email` | *Fresh.* `{"email"}` → sends a link to the new address. |
+| `POST /auth/email/finish` | *Signed in.* `{"token"}` → changes the email. |
+| `DELETE /auth/user` | *Fresh.* Deletes the account. |
+| `POST /auth/:provider/start` | *Fresh, only to link.* `{"return_to"?, "link"?}` → `{"url"}` to go to. |
+| `GET /auth/:provider/callback` | *The browser that started.* Comes back from Google or GitHub. |
+| `DELETE /auth/identities/:provider` | *Fresh.* Unlinks Google or GitHub. |
+
+Without a session, *signed in* and *fresh* answer `401 signed_out`. Anything else under `/auth` is `404 not_found`.
 
 ## Sign up
 

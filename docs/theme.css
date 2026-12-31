@@ -80,10 +80,7 @@
   background: transparent !important;
 }
 
-/* Tables: lines between rows only, and wide enough to read on a phone (they scroll). */
-.prose .table-scroll table {
-  min-width: 34rem;
-}
+/* Tables: lines between rows only. */
 .prose .table-scroll th,
 .prose .table-scroll td {
   border-width: 0 0 1px;
@@ -94,8 +91,7 @@
   background: transparent;
   color: var(--muted-foreground);
 }
-.prose .table-scroll td:first-child code,
-.prose .table-scroll td:nth-child(2) code {
+.prose .table-scroll td:first-child code {
   overflow-wrap: normal;
   word-break: normal;
 }
