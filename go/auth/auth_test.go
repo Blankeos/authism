@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -24,6 +26,14 @@ func TestCloseFinishesWaitingWork(t *testing.T) {
 	// A request can outlive the server, and an app can close twice.
 	a.later("a test", func(context.Context) error { t.Error("ran after Close"); return nil })
 	a.Close()
+}
+
+// A few providers want the secret in the address, which Go's own errors repeat.
+func TestSecretStaysOutOfErrors(t *testing.T) {
+	req, _ := http.NewRequest("GET", "http://127.0.0.1:1/token?secret=hidden", nil)
+	if _, err := fetchJSON(req); err == nil || strings.Contains(err.Error(), "hidden") {
+		t.Errorf("got %v", err)
+	}
 }
 
 func TestDangerousStoredHashes(t *testing.T) {
