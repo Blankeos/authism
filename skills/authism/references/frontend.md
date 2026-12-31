@@ -14,7 +14,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 
 ## Calling
 
-From the same origin as `AUTH_URL`, with `fetch` as it comes: the browser sends the cookie and the headers by itself. Send `Content-Type: application/json`. The session cookie is `HttpOnly`: ask `/auth/session` who is signed in, never look for the cookie.
+From the same origin as `AUTH_URL`, with `fetch` as it comes: the browser sends the cookie and the headers by itself. Send `Content-Type: application/json`. The session cookie is `HttpOnly`: ask `GET /auth` who is signed in, never look for the cookie.
 
 ## Reading the answer
 
@@ -26,13 +26,21 @@ Decide on `error.code`, never on `message`.
 | `sign_in_again` | Ask them to sign in again, with their password or their provider, check that it is still the same account, then repeat what they were doing. |
 | `confirm_email` | Say a mail is on its way: they confirm the address by choosing a password. Also when someone who came with a provider sets their first password or changes their email. They choose a password after opening that mail, best in the same browser, which keeps the provider linked. |
 | `invalid_token` | Say the link is old or already used, and offer a new one. |
-| `too_many_requests` | Say how long to wait, from `Retry-After`. |
+| `too_many_requests` | Say how long to wait, from `Retry-After`. As `?error=` on `/sign-in`, say to wait a few minutes. |
 | `account_exists` | Say that address already has an account, and that this provider can't open it: sign in the usual way, then link the provider in the account settings. |
 | `no_email` | They set a password but have no email yet. Ask for one first. |
 
 ## Providers
 
-Show a button for each entry of `providers` in `/auth/methods`: its `name`, and its `id` for the address. POST to `/auth/:provider/start`, then `location.assign(url)`. The person comes back to `return_to`, or to `/sign-in?error=…`. Many providers have rules for how their button looks.
+Show a button for each entry of `providers` in `/auth/methods`: its `name`, and its `id` for the address. It is a plain link:
+
+```html
+<a href="/auth/sign-in/google?return_to=/inbox">Continue with Google</a>
+```
+
+Make it a real link, never a `fetch` or a router's own link component. The person comes back to `return_to`, or to `/sign-in?error=…`. A link to it on another site, a mail read in the browser included, leads to `/sign-in` instead.
+
+To link one to the account they have, POST to `/auth/providers/google`, then `location.assign(url)`. Many providers have rules for how their button looks.
 
 ## Accounts without an email
 

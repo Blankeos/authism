@@ -51,7 +51,7 @@ A check is `{"path", "is": [...]}` (one of these, of the same type: `"true"` is 
 - Each address must be `https:`, without a user or a `#`. It may have a query. Keep it, and add yours.
 - `token_auth` is `body` when `token_endpoint_auth_methods_supported` lists `client_secret_post`, else `basic`.
 - Keep the document in memory, for a day. Then ask again on the side, and go on with the old one until there is a new one.
-- **When the issuer is down** and there is nothing kept, start answers `500 internal`, within 10 seconds and logged. Everyone waiting shares that one request, and nobody else waits. Don't keep a failure: the next visit asks again.
+- **When the issuer is down** and there is nothing kept, a link ends at `/sign-in?error=sign_in_failed` and linking answers `500 internal`, within 10 seconds and logged. Everyone waiting shares that one request, and nobody else waits. Don't keep a failure: the next visit asks again.
 
 ## Add one
 

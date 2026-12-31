@@ -5,10 +5,13 @@ Anyone may call these, unless one says *signed in* or *[fresh](../references/ses
 | Endpoint | What it does |
 |---|---|
 | `GET /auth/methods` | `{"confirm_email": true, "mail": true, "providers": [{"id": "google", "name": "Google"}]}`. `providers`: the ones that are on, in the order of [the file](../references/provider-data.md). `mail`: reset and changing an email work. `confirm_email`: which kind of sign-up to show. |
-| `GET /auth/session` | `{"user": …, "session": …}`, or `{"user": null, "session": null}` when signed out. |
+| `GET /auth` | Who is signed in: `{"user": …, "session": …}`, or `{"user": null, "session": null}` when signed out. |
 | `POST /auth/sign-up` | `{"email"}` → sends a link. With [confirmation off](../references/unconfirmed.md): `{"email", "password", "name"?}` → makes the account, signs in. |
 | `POST /auth/sign-up/finish` | `{"token", "password", "name"?}` → makes the account, signs in. |
 | `POST /auth/sign-in` | `{"email", "password"}` → signs in. |
+| `GET /auth/sign-in/:provider` | A plain link, `?return_to=/path` if you like → `302` to the provider. |
+| `GET /auth/sign-in/:provider/callback` | *The browser that started.* Comes back from the provider. |
+| `POST /auth/sign-in/:provider/callback` | *Only a provider that [posts a form](../references/providers.md).* Leads to the line above. |
 | `POST /auth/sign-out` | Ends this session and clears the cookie. Always succeeds. |
 | `POST /auth/reset-password` | `{"email"}` → sends a link. |
 | `POST /auth/reset-password/finish` | `{"token", "password"}` → sets the password. |
@@ -20,10 +23,8 @@ Anyone may call these, unless one says *signed in* or *[fresh](../references/ses
 | `POST /auth/email` | *Fresh.* `{"email"}` → sends a link to the new address. |
 | `POST /auth/email/finish` | *Signed in.* `{"token"}` → changes the email. |
 | `DELETE /auth/user` | *Fresh.* Deletes the account. |
-| `POST /auth/:provider/start` | *Fresh, only to link.* `{"return_to"?, "link"?}` → `{"url"}` to go to. |
-| `GET /auth/:provider/callback` | *The browser that started.* Comes back from the provider. |
-| `POST /auth/:provider/callback` | *Only a provider that [posts a form](../references/providers.md).* Leads to the line above. |
-| `DELETE /auth/identities/:provider` | *Fresh.* Unlinks a provider. |
+| `POST /auth/providers/:provider` | *Fresh.* `{"return_to"?}` → `{"url"}` to go to, which links the provider. |
+| `DELETE /auth/providers/:provider` | *Fresh.* Unlinks it. |
 
 Without a session, *signed in* and *fresh* answer `401 signed_out`. Anything else under `/auth` is `404 not_found`.
 

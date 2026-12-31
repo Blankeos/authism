@@ -112,7 +112,7 @@ describe("an email that has an account already", () => {
     const owner = app.browser()
     await app.through(owner, "github", { id: newId(), email })
     await squatter.post("/auth/password", { password: PASSWORD })
-    expect((await owner.delete("/auth/identities/discord")).status).toBe(200)
+    expect((await owner.delete("/auth/providers/discord")).status).toBe(200)
     expect(await squatter.user()).toBeNull()
     expect((await app.browser().signIn(email)).status).toBe(401)
     expect(errorOf(await app.through(squatter, "discord", squatting))).toBe("account_exists")
@@ -126,7 +126,7 @@ describe("an email that has an account already", () => {
     await app.through(thief, "github", theirs, { link: true })
     await app.db`UPDATE auth_session SET created_at = created_at - 300 WHERE user_id = ${id}`
     const [before] = await app.sessions(id)
-    expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+    expect((await browser.delete("/auth/providers/github")).status).toBe(200)
     expect((await browser.user()).id).toBe(id)
     expect(await thief.user()).toBeNull()
     const [after] = await app.sessions(id)
@@ -144,7 +144,7 @@ describe("an email that has an account already", () => {
       for (const [name, value] of browser.jar) thief.jar.set(name, value)
       const changing = browser.post("/auth/password", { password: OTHER_PASSWORD })
       await Bun.sleep(round)
-      const unlinked = await thief.delete("/auth/identities/github")
+      const unlinked = await thief.delete("/auth/providers/github")
       if ((await changing).status !== 200 || unlinked.status !== 200) continue
       met++
       expect((await app.sessions(id)).map((one) => one.provider)).toEqual([null])
@@ -174,7 +174,7 @@ describe("an email that has an account already", () => {
     const owner = app.browser()
     await app.through(owner, "github", { id: newId(), email })
     const { token } = await app.link(owner, "/auth/reset-password", email)
-    expect((await squatter.delete("/auth/identities/github")).status).toBe(200)
+    expect((await squatter.delete("/auth/providers/github")).status).toBe(200)
     expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
     expect(await squatter.user()).toBeNull()
     expect((await owner.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual([])
@@ -212,7 +212,7 @@ describe("an email that has an account already", () => {
     // Somebody who took the session puts their own GitHub in place of the owner's.
     const theirs = { id: newId(), email: newEmail("theirs") }
     await app.through(owner, "twitch", { id: newId(), email: newEmail() }, { link: true })
-    expect((await owner.delete("/auth/identities/github")).status).toBe(200)
+    expect((await owner.delete("/auth/providers/github")).status).toBe(200)
     expect(errorOf(await app.through(owner, "github", theirs, { link: true }))).toBeNull()
     const { token } = await app.link(owner, "/auth/reset-password", email)
     expect((await owner.post("/auth/reset-password/finish", { token, password: PASSWORD })).status).toBe(200)
@@ -223,7 +223,7 @@ describe("an email that has an account already", () => {
     const { email, id, browser } = await app.member()
     const thief = { id: newId(), email }
     await app.through(app.browser(), "github", thief)
-    expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+    expect((await browser.delete("/auth/providers/github")).status).toBe(200)
     const { token } = await app.link(browser, "/auth/reset-password", email)
     expect((await browser.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
     expect(errorOf(await app.through(app.browser(), "github", thief))).toBe("account_exists")
@@ -290,8 +290,8 @@ describe("an email that has an account already", () => {
     await own.through(browser, "github", { id: newId(), email: null })
     await own.through(browser, "gitlab", { id: newId(), email: null }, { link: true })
     await own.restart({ GITLAB_DOMAIN: "git.example.com" })
-    expect((await browser.delete("/auth/identities/github")).body.error?.code).toBe("last_way_in")
-    expect((await browser.delete("/auth/identities/gitlab")).status).toBe(200)
+    expect((await browser.delete("/auth/providers/github")).body.error?.code).toBe("last_way_in")
+    expect((await browser.delete("/auth/providers/gitlab")).status).toBe(200)
   })
 
   test.skipIf(onlyRunning)("nor is another company's Microsoft", async () => {
@@ -300,9 +300,9 @@ describe("an email that has an account already", () => {
     await own.through(browser, "github", { id: newId(), email: null })
     await own.through(browser, "microsoft", { id: newId(), email: null }, { link: true })
     await own.restart({ MICROSOFT_TENANT: "99999999-2222-3333-4444-555555555555" })
-    expect((await browser.delete("/auth/identities/github")).body.error?.code).toBe("last_way_in")
+    expect((await browser.delete("/auth/providers/github")).body.error?.code).toBe("last_way_in")
     await own.restart({ MICROSOFT_TENANT: "11111111-2222-3333-4444-555555555555" })
-    expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+    expect((await browser.delete("/auth/providers/github")).status).toBe(200)
   })
 
   test.skipIf(onlyRunning)("one setting turns it off", async () => {
@@ -356,7 +356,7 @@ describe("a provider that proves no email", () => {
     const { id } = await browser.user()
     const early = await browser.post("/auth/password", { password: PASSWORD })
     expect([early.status, early.body.error.code]).toEqual([409, "no_email"])
-    expect((await browser.delete("/auth/identities/github")).body.error.code).toBe("last_way_in")
+    expect((await browser.delete("/auth/providers/github")).body.error.code).toBe("last_way_in")
 
     const email = newEmail()
     const { token } = await app.link(browser, "/auth/email", email)
@@ -400,17 +400,17 @@ describe("linking from the account page", () => {
     expect(theirs.headers.get("location")).toMatch(/\/settings\?a=1&error=already_linked$/)
 
     // Unlinking puts out whoever came in with it.
-    expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+    expect((await browser.delete("/auth/providers/github")).status).toBe(200)
     expect(await again.user()).toBeNull()
     expect((await browser.user()).providers).toEqual([])
-    expect((await browser.delete("/auth/identities/github")).status).toBe(404)
+    expect((await browser.delete("/auth/providers/github")).status).toBe(404)
   })
 
   test("a link started by one account cannot end in another", async () => {
     const first = await app.member()
     const second = await app.member()
-    const start = await first.browser.post("/auth/google/start", { link: true })
-    const callback = app.providers.approve(start.body.url, { id: newId(), email: first.email })
+    const start = await first.browser.leave("google", { link: true })
+    const callback = app.providers.approve(start.url, { id: newId(), email: first.email })
     await first.browser.signIn(second.email)
     expect(errorOf(await first.browser.visit(callback))).toBe("sign_in_expired")
     expect((await first.browser.user()).providers).toEqual([])
@@ -423,8 +423,8 @@ test.skipIf(app.db.options.adapter === "sqlite")("a link removed while its Googl
   const { browser, id } = await app.member()
   await app.through(browser, "google", person, { link: true })
   const other = app.browser()
-  const start = await other.post("/auth/google/start", {})
-  const url = app.providers.approve(start.body.url, person)
+  const start = await other.leave("google", {})
+  const url = app.providers.approve(start.url, person)
   let coming!: ReturnType<typeof other.visit>
   await app.db.begin(async (tx) => {
     await tx`UPDATE auth_user SET updated_at = updated_at WHERE id = ${id}`

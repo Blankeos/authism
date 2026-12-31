@@ -1,6 +1,6 @@
 # Requests and answers
 
-All paths start with `/auth`. Bodies and answers are JSON in UTF-8.
+All paths are `/auth` or start with `/auth/`. Bodies and answers are JSON in UTF-8.
 
 **A request that is not GET or HEAD must** pass these, in this order, before anything else happens:
 
@@ -25,7 +25,7 @@ Give up on a body that takes longer than 10 seconds to arrive. ◦
 8. `too_many_requests`
 9. everything that comes after a look at the database, such as `email_taken`
 
-GET changes nothing for the person, except the provider callbacks: it only notes when a session was last used. An id in a path that doesn't look like yours is `not_found`. Never send CORS headers.
+GET changes nothing for the person, except on the way to a provider and back: it only notes when a session was last used. An id in a path that doesn't look like yours is `not_found`. Never send CORS headers.
 
 **Success** is `200` with the object shown, or `{"ok": true}` where none is shown. **Failure** is:
 

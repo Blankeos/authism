@@ -50,7 +50,7 @@ test("a session ends when it expires, everywhere it is used", async () => {
   const { browser, id } = await app.member()
   await app.db`UPDATE auth_session SET expires_at = ${now() - 1} WHERE user_id = ${id}`
   expect((await browser.get("/auth/sessions")).status).toBe(401)
-  expect((await browser.post("/auth/google/start", { link: true })).status).toBe(401)
+  expect((await browser.leave("google", { link: true })).status).toBe(401)
   expect(await browser.user()).toBeNull()
 })
 
@@ -59,12 +59,12 @@ test("use keeps a session alive, written at most once an hour", async () => {
   const set = (used: number, expires: number) =>
     app.db`UPDATE auth_session SET last_used_at = ${used}, expires_at = ${expires} WHERE user_id = ${id}`
   await set(now() - 1800, now() + 5 * DAY)
-  expect((await browser.get("/auth/session")).cookies).toEqual([])
+  expect((await browser.get("/auth")).cookies).toEqual([])
   const [quiet] = await app.sessions(id)
   expect(Number(quiet.expires_at)).toBeLessThan(now() + 5 * DAY + 10)
 
   await set(now() - 7200, now() + 5 * DAY)
-  const answer = await browser.get("/auth/session")
+  const answer = await browser.get("/auth")
   const [used] = await app.sessions(id)
   expect(Math.abs(Number(used.expires_at) - now() - 7 * DAY)).toBeLessThan(10)
   expect(Math.abs(Number(used.last_used_at) - now())).toBeLessThan(10)

@@ -56,15 +56,15 @@ test.skipIf(onlyRunning)("an issuer that says nothing keeps nobody longer than t
   const started = Date.now()
   const tries = Array.from({ length: 5 }, async (_, i) => {
     await Bun.sleep(i * 100)
-    return String(await fresh.browser().post("/auth/oidc/start").catch((error) => error))
+    return (await fresh.browser().leave("oidc")).url
   })
   // Everyone else goes on meanwhile.
-  expect((await fresh.browser().post("/auth/google/start")).status).toBe(200)
-  for (const answer of await Promise.all(tries)) expect(answer).toContain("answered 500")
+  expect((await fresh.browser().leave("google")).url).toContain("/o/oauth2/")
+  for (const answer of await Promise.all(tries)) expect(answer).toEndWith("/sign-in?error=sign_in_failed")
   expect(Date.now() - started).toBeLessThan(15_000)
   fresh.providers.silent = false
   const before = fresh.providers.discoveries
-  for (let i = 0; i < 3; i++) expect((await fresh.browser().post("/auth/oidc/start")).status).toBe(200)
+  for (let i = 0; i < 3; i++) expect((await fresh.browser().leave("oidc")).url).toContain("/authorize")
   expect(fresh.providers.discoveries).toBe(before + 1)
 })
 

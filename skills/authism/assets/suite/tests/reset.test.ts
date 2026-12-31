@@ -40,7 +40,7 @@ test("nothing but a finished reset ends the links in the inbox", async () => {
   const { email, browser } = await app.member()
   const { token } = await app.link(app.browser(), "/auth/reset-password", email)
   await app.through(browser, "github", { id: newId(), email: newEmail() }, { link: true })
-  expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+  expect((await browser.delete("/auth/providers/github")).status).toBe(200)
   expect((await browser.post("/auth/password", { password: "a stone in the soup" })).status).toBe(200)
   expect((await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
   expect(await browser.user()).toBeNull()

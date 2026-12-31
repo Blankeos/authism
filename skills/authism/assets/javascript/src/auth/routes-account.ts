@@ -17,7 +17,7 @@ export const accountRoutes = new Hono<Env>()
 
 const notFound = () => new Refusal(404, "not_found", "There is nothing here.")
 
-accountRoutes.get("/session", async (c) => {
+accountRoutes.get("/", async (c) => {
   const current = await currentUser(c)
   if (!current) return c.json({ user: null, session: null })
   return c.json({ user: await showUser(current.user), session: showSession(current.session, current.session.id) })
@@ -141,7 +141,7 @@ accountRoutes.delete("/user", async (c) => {
   return c.json({ ok: true })
 })
 
-accountRoutes.delete("/identities/:provider", async (c) => {
+accountRoutes.delete("/providers/:provider", async (c) => {
   const provider = c.req.param("provider")
   const current = await needFreshUser(c)
   const { user, sendCookie } = await db.transaction().execute(async (tx) => {

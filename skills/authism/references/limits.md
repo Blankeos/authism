@@ -1,6 +1,6 @@
 # Limits
 
-Counted in `auth_limit`, in fixed windows, **before** the work. First look, and refuse without writing when it is full. *Why: one blocked address must not keep the database busy.* Then count, with one statement that adds and reads at once: the look alone would let many through at the same moment. Over the limit is `429` with `Retry-After`. Count in the order of the table and stop at the first that is full. *Why: one blocked guesser must not fill up the wider ones.* For sign-in, look at `sign_in_address` before all: otherwise a blocked address still writes a row for every new email it tries. The answer is the same whether or not the account exists.
+Counted in `auth_limit`, in fixed windows, **before** the work. First look, and refuse without writing when it is full. *Why: one blocked address must not keep the database busy.* Then count, with one statement that adds and reads at once: the look alone would let many through at the same moment. Over the limit is `429` with `Retry-After`, or [the sign-in page](../references/providers.md) for a link to a provider. Count in the order of the table and stop at the first that is full. *Why: one blocked guesser must not fill up the wider ones.* For sign-in, look at `sign_in_address` before all: otherwise a blocked address still writes a row for every new email it tries. The answer is the same whether or not the account exists.
 
 | Key | At most | For |
 |---|---|---|
@@ -14,7 +14,7 @@ Counted in `auth_limit`, in fixed windows, **before** the work. First look, and 
 | `mail:reset_password:<email>` | 5 in 1 hour | mails with a reset link: reset and confirm |
 | `mail:account_exists:<email>` | 5 in 1 hour | "you already have an account" |
 | `set_password:<who>` | 10 in 1 hour | choosing a password: `/auth/password`, where `<who>` is the user's id, and the finish of a sign-up or reset, where it is the hash of the link |
-| `start_address:<address>` | 60 in 15 minutes | `/auth/:provider/start` |
+| `start_address:<address>` | 60 in 15 minutes | going to a provider: `GET /auth/sign-in/:provider` and `POST /auth/providers/:provider`, together |
 
 A correct password deletes the first key, for that email from that address. Only a finished reset deletes the third too, and `mail:reset_password:<email>`, because the other links are gone with it. *Why not both after a correct password: the owner signing in would hand a guesser a new hundred each time. Why both limits: the first stops one guesser without locking the owner out; the third stops thousands of machines guessing at one account. When it is full, a linked provider still works, and so does a password reset, which is why mail counts each purpose by itself. What it costs: someone with twenty networks can fill it again before the owner has typed the new password, and keep an account that has only a password shut for as long as they go on.* An email in a bad form counts against the address only.
 
