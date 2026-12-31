@@ -41,7 +41,7 @@ function el(kind, props = {}, ...children) {
   const [tag, name] = kind.split(".")
   const node = Object.assign(document.createElement(tag), props)
   if (name) node.className = name
-  node.append(...children.filter((child) => child != null))
+  node.append(...children.filter((child) => child != null && child !== false))
   return node
 }
 const show = (...nodes) => main.replaceChildren(...nodes.filter(Boolean))
