@@ -48,7 +48,7 @@ const CAME_BACK = {
 /** What went well, and how far down it went. */
 const WENT = {
   "GET /auth/methods": [WAYS, "Asked which ways in are on.", "Ways in"],
-  "GET /auth/session": [DATABASE, "The cookie names a session, and the session names a person.", "Who is this?"],
+  "GET /auth": [DATABASE, "The cookie names a session, and the session names a person.", "Who is this?"],
   "POST /auth/sign-up": [DATABASE, "Same answer for every email, known or not. The mail goes out after.", "Sign up"],
   "POST /auth/sign-up/finish": [DATABASE, "The link proved the inbox. Now there is an account, and a session.", "Finish signing up"],
   "POST /auth/sign-in": [DATABASE, "Password checked, new session made. Only a hash of its token is kept.", "Sign in"],
@@ -70,12 +70,17 @@ let names = {}
 function meaning(visit) {
   const path = visit.path.split("?")[0]
   const code = visit.got.body?.error?.code
-  const provider = /^\/auth\/([a-z]+)\/(start|callback)$/.exec(path)?.[1]
+  const provider = /^\/auth\/(?:sign-in|providers)\/([a-z]+)(\/callback)?$/.exec(path)?.[1]
   const name = names[provider] ?? provider
   const known = WENT[`${visit.method} ${path}`]
   let title = known?.[2] ?? path
   let good = known
-  if (provider && path.endsWith("/start")) [title, good] = [`Go to ${name}`, [DATABASE, "Only the browser holding this cookie can come back."]]
+  if (provider && visit.method !== "DELETE" && !path.endsWith("/callback")) {
+    title = `Go to ${name}`
+    const error = /\/sign-in\?error=([a-z_]+)/.exec(visit.got.location ?? "")?.[1]
+    if (error) return { title, reach: ROUTES, stopped: true, text: REFUSED[error]?.[1] ?? "The provider can't be reached." }
+    good = [DATABASE, "Only the browser holding this cookie can come back."]
+  }
   if (provider && path.endsWith("/callback")) {
     title = `Back from ${name}`
     const error = /[?&]error=([a-z_]+)/.exec(visit.got.location ?? "")?.[1]
@@ -85,11 +90,11 @@ function meaning(visit) {
   }
   if (path === "/auth/sign-up" && visit.got.body?.user) good = [DATABASE, "An account and a session, for an email nobody has confirmed."]
   if (path.startsWith("/auth/sessions/")) [title, good] = ["End a session", [DATABASE, "That browser is signed out from now on."]]
-  if (path.startsWith("/auth/identities/")) {
-    const which = names[path.split("/").at(-1)] ?? "it"
-    ;[title, good] = [`Unlink ${which}`, [DATABASE, `${which} no longer opens this account.`]]
+  if (visit.method === "DELETE" && provider) {
+    title = `Unlink ${name}`
+    good = [DATABASE, `${name} no longer opens this account.`]
   }
-  if (path === "/auth/session" && visit.status === 200 && !visit.got.body?.user) return { title, reach: SESSIONS, text: "Nobody is signed in." }
+  if (path === "/auth" && visit.status === 200 && !visit.got.body?.user) return { title, reach: SESSIONS, text: "Nobody is signed in." }
   if (code) {
     const [reach, text] = REFUSED[code] ?? [ROUTES, "Something went wrong in the backend."]
     return { title, reach, stopped: true, text: code === "weak_password" && path.endsWith("/finish") ? `${text} The link still works.` : text }
@@ -99,7 +104,7 @@ function meaning(visit) {
 }
 
 /** Asking changes nothing, so it doesn't push what you just did off the panel. */
-const onlyAsks = (visit) => (visit.method === "GET" && !visit.path.includes("/callback")) || visit.path === "/auth/link"
+const onlyAsks = (visit) => (visit.method === "GET" && !visit.path.startsWith("/auth/sign-in/")) || visit.path === "/auth/link"
 
 // ---- The cake --------------------------------------------------------------------------------
 

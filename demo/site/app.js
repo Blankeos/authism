@@ -57,6 +57,7 @@ const COMING_BACK = {
   sign_in_failed: "That didn't work. Try again.",
   account_exists: "That email already has an account. Sign in the way you usually do, then link this one from your account.",
   confirm_email: "Confirm your email first. We sent you a link.",
+  too_many_requests: "Too many tries. Wait a few minutes, then try again.",
   already_linked: "Can't link that one. It belongs to another account, or you have one linked already.",
 }
 
@@ -141,18 +142,11 @@ function form(button, fields, work, ...extra) {
   }, ...fields, extra.length ? el("div.pair", {}, submit, ...extra) : submit, line)
 }
 
-async function leaveFor(provider, body) {
-  const { url } = await call("POST", `/${provider}/start`, body)
-  location.assign(url)
-}
-
 function providerButtons(methods, returnTo = ACCOUNT) {
   if (!methods.providers.length) return null
-  const line = saidLine()
   return el("div.stack", {},
     el("div.or", {}, "or"),
-    ...methods.providers.map(({ id, name }) => el("button", { type: "button", onclick: () => leaveFor(id, { return_to: returnTo }).catch((error) => say(line, explain(error), true)) }, `Continue with ${name}`)),
-    line)
+    ...methods.providers.map(({ id, name }) => el("a.button", { href: `/auth/sign-in/${id}?return_to=${encodeURIComponent(returnTo)}` }, `Continue with ${name}`)))
 }
 
 // ---- Pages ---------------------------------------------------------------------------------
@@ -233,7 +227,7 @@ const finishChangeEmail = () => openLink("change_email", ACCOUNT, async (token, 
     await account("Email saved. Other devices are signed out.")
     history.replaceState(null, "", ACCOUNT)
   }))
-  const { user } = await call("GET", "/session")
+  const { user } = await call("GET", "")
   if (user) confirm()
   else await askToSignIn({ title: "Sign in to finish", why: "Then confirm your new email.", then: confirm, returnTo: `${ACCOUNT}?open-link` })
 })
@@ -256,7 +250,7 @@ function whenUsed(time) {
 
 async function account(message = "") {
   const error = takeError()
-  const { user } = await call("GET", "/session")
+  const { user } = await call("GET", "")
   if (!user) return go("/sign-in")
   const [methods, { sessions }] = await Promise.all([call("GET", "/methods"), call("GET", "/sessions")])
   const showEmail = !user.email ? "None yet" : user.email_confirmed ? user.email : `${user.email} · Not confirmed`
@@ -277,7 +271,7 @@ async function account(message = "") {
       if (error.code !== "sign_in_again") throw error
       await askToSignIn({ title: "Sign in again", why: "It's been a while, and this is a big change.", returnTo: `${ACCOUNT}?again`, links: el("a", { href: ACCOUNT }, "Cancel"), email: user.email, then: async () => {
         // Signed in as someone else? Then it must not happen to their account.
-        const now = await call("GET", "/session")
+        const now = await call("GET", "")
         if (now.user?.id !== user.id) return account("That's another account, so nothing was changed.")
         await work()
       } })
@@ -322,8 +316,8 @@ async function account(message = "") {
         type: "button",
         ariaLabel: `${linked ? "Unlink" : "Link"} ${name}`,
         onclick: act(() => fresh(async () => {
-          if (!linked) return leaveFor(id, { link: true, return_to: ACCOUNT })
-          await call("DELETE", `/identities/${id}`)
+          if (!linked) return location.assign((await call("POST", `/providers/${id}`, { return_to: ACCOUNT })).url)
+          await call("DELETE", `/providers/${id}`)
           await account(`${name} unlinked. Other devices are signed out.`)
         })),
       }, linked ? "Unlink" : "Link"))
@@ -375,7 +369,7 @@ async function account(message = "") {
 }
 
 async function signIn() {
-  const { user } = await call("GET", "/session")
+  const { user } = await call("GET", "")
   if (user && !location.search) return go(ACCOUNT)
   await askToSignIn({ title: "Sign in", links: el("a", { href: "/sign-up" }, "Sign up"), then: () => go(ACCOUNT) })
 }
@@ -410,7 +404,7 @@ function go(path) {
 }
 
 document.addEventListener("click", (event) => {
-  const link = event.target.closest?.('a[href^="/"]')
+  const link = event.target.closest?.('a[href^="/"]:not([href^="/auth/"])')
   if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   event.preventDefault()
   go(link.getAttribute("href"))

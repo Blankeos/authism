@@ -7,7 +7,7 @@ test("nothing that opens anything reaches the panel whole", () => {
   const seen = JSON.stringify([
     shortenBody(JSON.stringify({ token: secret, password: "a quiet river at dawn", deep: [{ note: `see ${secret}` }] })),
     shortenBody(JSON.stringify({ token: jwt, url: `https://x.example/authorize?state=${secret}&nonce=${secret}&code_challenge=${secret}` })),
-    shortenText(`/auth/google/callback?code=ab12cd34&state=${secret}`),
+    shortenText(`/auth/sign-in/google/callback?code=ab12cd34&state=${secret}`),
     shortenText(`https://x.example/sign-up/finish#token=${secret}`),
     shortenCookie(`auth_session=${secret}; Path=/; HttpOnly`),
     shortenBody(`not json ${secret}`),
