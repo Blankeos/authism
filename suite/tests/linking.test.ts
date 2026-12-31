@@ -146,6 +146,20 @@ describe("an email that has an account already", () => {
     }
   })
 
+  test("signing out while a provider is taken out fails neither", async () => {
+    const { browser, id } = await app.member()
+    await app.through(browser, "github", { id: newId(), email: null }, { link: true })
+    const same = app.browser()
+    same.jar = new Map(browser.jar)
+    const both = await app.during((tx) => tx`UPDATE auth_account SET created_at = created_at WHERE user_id = ${id}`, async () => {
+      const unlinked = browser.delete("/auth/providers/github")
+      await Bun.sleep(80)
+      return Promise.all([unlinked, same.post("/auth/sign-out")])
+    })
+    expect(both.map((one) => one.status)).toEqual([200, 200])
+    expect(await identities(id)).toHaveLength(0)
+  })
+
   test("a link to another email, asked for during a reset, does not outlive it", async () => {
     for (let i = 0; i < 30; i++) {
       const { email, browser } = await app.member()
@@ -314,6 +328,20 @@ describe("an email that has an account already", () => {
     expect((await browser.delete("/auth/providers/github")).status).toBe(200)
   })
 
+  test.skipIf(onlyRunning)("a notice names only what still opens the account", async () => {
+    const own = await startApp()
+    const { email, browser } = await own.member()
+    for (const name of ["github", "gitlab", "discord"]) await own.through(browser, name, { id: newId(), email: null }, { link: true })
+    await own.restart({ GITHUB_CLIENT_ID: undefined, GITHUB_CLIENT_SECRET: undefined, GITLAB_DOMAIN: "git.example.com" })
+    const { token } = await own.link(browser, "/auth/reset-password", email)
+    const since = own.mail.mails.length
+    await browser.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
+    expect((await own.mail.wait(email, since)).text).toContain("\nDiscord can still open this account")
+    // They can still be seen, and taken out.
+    expect((await browser.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual(["discord", "github", "gitlab"])
+    expect((await browser.delete("/auth/providers/github")).status).toBe(200)
+  })
+
   test.skipIf(onlyRunning)("one setting turns it off", async () => {
     const strict = await startApp({ AUTH_LINK_BY_EMAIL: "off" })
     const { email } = await strict.member()
@@ -322,6 +350,27 @@ describe("an email that has an account already", () => {
 })
 
 describe("a password for someone who came with a provider", () => {
+  test.skipIf(onlyRunning)("waits for no mail where none can come", async () => {
+    const own = await startApp({ AUTH_CONFIRM_EMAIL: "off", SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_TLS: undefined, SMTP_FROM: undefined, AUTH_CODE_KEY: undefined })
+    const browser = own.browser()
+    await own.through(browser, "github", { id: newId(), email: newEmail() })
+    const answer = await browser.post("/auth/password", { password: PASSWORD })
+    expect([answer.status, answer.body.error.code]).toEqual([404, "method_off"])
+  })
+
+  test("a new one keeps the provider that opened the session, and so does the first reset", async () => {
+    const { email, id, browser } = await app.member()
+    const person = { id: newId(), email: null }
+    await app.through(browser, "github", person, { link: true })
+    await app.through(browser, "github", person)
+    expect((await browser.post("/auth/password", { password: OTHER_PASSWORD })).status).toBe(200)
+    // As for an account from before anyone had to show the inbox.
+    await app.db`UPDATE auth_user SET from_mail = 0 WHERE id = ${id}`
+    const { token } = await app.link(browser, "/auth/reset-password", email)
+    expect((await browser.post("/auth/reset-password/finish", { token, password: PASSWORD })).status).toBe(200)
+    expect((await browser.signIn(email)).body.user.providers).toEqual(["github"])
+  })
+
   test("needs the inbox once, and keeps the provider this browser came in with", async () => {
     const [email, person] = [newEmail(), { id: newId() }]
     const browser = app.browser()

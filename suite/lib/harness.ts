@@ -74,6 +74,7 @@ export class App {
   private secrets = new Set<string>()
   private env: Env = {}
   private process?: Bun.Subprocess<"ignore", "pipe", "pipe">
+  private logs: ReadableStreamDefaultReader<Uint8Array>[] = []
 
   constructor(
     public db: SQL,
@@ -92,13 +93,19 @@ export class App {
     this.process = Bun.spawn(["sh", "-c", `exec ${COMMAND}`], {
       cwd: FOLDER, env: full, stdin: "ignore", stdout: "pipe", stderr: "pipe",
     })
-    for (const stream of [this.process.stdout, this.process.stderr]) void this.collect(stream)
+    this.logs = [this.process.stdout, this.process.stderr].map((stream) => stream.getReader())
+    for (const log of this.logs) void this.collect(log)
     return this.process
   }
 
-  private async collect(stream: ReadableStream<Uint8Array>) {
+  private async collect(log: ReadableStreamDefaultReader<Uint8Array>) {
     const decoder = new TextDecoder()
-    for await (const chunk of stream) this.output += decoder.decode(chunk, { stream: true })
+    for (let part = await log.read(); !part.done; part = await log.read()) this.output += decoder.decode(part.value, { stream: true })
+  }
+
+  /** Nobody reads what it prints any more, as when the program that kept its log ended. */
+  async deafen() {
+    await Promise.all(this.logs.map((log) => log.cancel()))
   }
 
   async ready() {
