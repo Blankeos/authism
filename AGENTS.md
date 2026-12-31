@@ -99,7 +99,7 @@ The app has Authism, and the person wants one more way in. Clone this repo as ab
 <!-- from the docs: providers -->
 1. **Paste its entry**, unchanged, from [`data/providers.json`](data/providers.json) into the `providers.json` in the app's auth folder. Leave the others there alone. Settings for a provider that isn't in there do nothing.
 2. **Add its button** to the sign-in, sign-up and account pages. Pages that draw a button for each one that `/auth/methods` names have it already.
-3. **Name its keys**, `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`, in `.env` and `.env.example`, empty until the person has them. A few providers need more: [the list](docs/provider-list.md#the-list) says which. `AUTH_URL` is needed once they are filled in: until then its line can stay commented out.
+3. **Name its keys**, `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`, in `.env` and `.env.example`, empty until the person has them, and wherever the app's README lists them. A few providers need more: [the list](docs/provider-list.md#the-list) says which. `AUTH_URL` is needed once they are filled in: until then its line can stay commented out.
 4. **Say which callback to register** at the provider: `AUTH_URL/auth/<id>/callback`, such as `https://app.example.com/auth/google/callback`.
 5. **Run the tests** [with the whole list](docs/testing.md#when-your-app-has-only-some-providers), then start the app. `/auth/methods` names the provider once its keys are set, and not before.
 6. **Sign in with it once.** The entries were checked against the providers' docs, not with real keys.
