@@ -6,6 +6,8 @@ namespace authism
 pub shareable extern service Native {
     fn sodium_start() -> i32 = "sodium_init"
     fn random(mut out: [u8]) = "randombytes_buf"
+    fn random_below(most: u32) -> u32 = "randombytes_uniform"
+    fn hmac_sha256(@ptr mut out: [u8], text: [u8], @ptr key: [u8]) -> i32 = "crypto_auth_hmacsha256"
     fn sha256(@ptr mut out: [u8], text: [u8]) -> i32 = "crypto_hash_sha256"
     fn hash_password(@ptr mut out: [u8], password: [u8], passes: u64, memory: std.ffi.CSize, kind: i32) -> i32 = "crypto_pwhash_str_alg"
     fn check_password(@ptr stored: [u8], password: [u8]) -> i32 = "crypto_pwhash_str_verify"
