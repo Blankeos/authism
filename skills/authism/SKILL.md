@@ -53,7 +53,7 @@ Email and password are the default, with no provider. Add one only when:
 
 For the others, add nothing: no entry in `providers.json`, no button, no setting, no line in `.env` or `.env.example`. Don't stop to ask which ones. Finish, then say in one line that Google, GitHub and others can be added by asking.
 
-For a chosen one without keys, put its two names in `.env` and `.env.example`, empty. It stays off, without a button, until both are filled in, and then `AUTH_URL` is needed too. Say where to get them, and which callback to register. If the app has the keys under other names, use the names from [the list](references/provider-list.md#the-list). Never print them.
+For a chosen one without keys, put its two names in `.env` and `.env.example`, empty. It stays off, without a button, until both are filled in. `AUTH_URL` is needed from then on: leave its line beside them, commented out, and say so. Say where to get them, and which callback to register. If the app has the keys under other names, use the names from [the list](references/provider-list.md#the-list). Never print them.
 <!-- end -->
 
 ### Turn a provider on
