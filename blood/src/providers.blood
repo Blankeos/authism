@@ -145,7 +145,7 @@ priv fn back_with(s: Settings, flow: Flow, why: Why) -> str {
     let rest = if place.len() > 1 { "#${place[1]}" } else { "" }
     let halves = std.text.splitn(place[0], "?", 2)
     let kept: Vec<str> = []
-    if halves.len() > 1 { for part in std.text.split(halves[1], "&") { if !part.is_empty() && !is_error(part) { kept.push(part.clone()) } } }
+    if halves.len() > 1 && !halves[1].is_empty() { for part in std.text.split(halves[1], "&") { if !is_error(part) { kept.push(part.clone()) } } }
     kept.push("error=${why.code()}")
     "${s.url}${halves[0]}?${std.text.join(kept, "&")}$rest"
 }
@@ -225,7 +225,7 @@ priv fn enter_new(s: Settings, v: Visit, p: Provider, person: Person) -> Entry n
             let opened = sql"UPDATE auth_user SET updated_at = $time WHERE email = $email AND email_confirmed_at IS NOT NULL AND auto_link = 1 RETURNING *".returning_opt<User>()?
             if opened is .Some(user) {
                 if !add_identity(p, person, user.id)? { fail Lost { why: .AccountExists } }
-                let others = [one.clone() for one in linked_to(user.id)? if one != p.id]
+                let others = [one.clone() for one in ways_in(s, user.id)? if one != p.id]
                 return .Joined { user: user.clone(), others, made: make_session(v, user.id, .Some(p.id.clone()))? }
             }
         }
@@ -264,6 +264,12 @@ priv fn link_person(s: Settings, v: Visit, p: Provider, person: Person, user_id:
 
 @derive(sql.Row) priv struct Identity { provider: str, provider_user_id: str }
 
+/// The linked providers that still open this account today.
+pub fn ways_in(s: Settings, user_id: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let all = sql"SELECT provider, provider_user_id FROM auth_identity WHERE user_id = $user_id ORDER BY provider".query_as<Identity>()?
+    [one.provider.clone() for one in all if opens(s, one.provider, one.provider_user_id)]
+}
+
 /// `DELETE /auth/identities/:provider`
 pub fn unlink(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Later, std.sys.Clock } fails { No, sql.Error } {
     let who = need_fresh_user(s, v, mut cookies)?
@@ -272,9 +278,7 @@ pub fn unlink(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Resp
             let user = need_held(who)?.user
             if sql"DELETE FROM auth_identity WHERE user_id = ${user.id} AND provider = $id".exec()? == 0 { fail No { why: .NotFound } }
             let ways: u64 = if user.password_hash is .Some(_) { 1 } else { 0 }
-            for other in sql"SELECT provider, provider_user_id FROM auth_identity WHERE user_id = ${user.id}".query_as<Identity>()? {
-                if opens(s, other.provider, other.provider_user_id) { ways += 1 }
-            }
+            ways += ways_in(s, user.id)?.len()
             if ways == 0 { fail No { why: .LastWayIn } }
             // Whoever linked it may still be signed in, and would link it again. Or it would link itself.
             let _ = sql"UPDATE auth_user SET auto_link = 0 WHERE id = ${user.id}".exec()?

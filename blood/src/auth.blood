@@ -38,7 +38,7 @@ priv fn route(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response need
         "POST /auth/sign-in" => sign_in(s, v, mut cookies)?,
         "POST /auth/sign-out" => sign_out(s, v, mut cookies)?,
         "POST /auth/reset-password" => reset_password(s, v)?,
-        "POST /auth/reset-password/finish" => finish_reset(v)?,
+        "POST /auth/reset-password/finish" => finish_reset(s, v)?,
         "POST /auth/link" => look_at_link(v)?,
         "GET /auth/sessions" => list_sessions(s, v, mut cookies)?,
         "DELETE /auth/sessions" => end_sessions(s, v, mut cookies)?,

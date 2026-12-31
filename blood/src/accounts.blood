@@ -123,9 +123,17 @@ pub fn sign_in(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response nee
     }
 }
 
-/// `POST /auth/sign-out`
-pub fn sign_out(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native } fails { sql.Error } {
-    end_this(v)?
+/// `POST /auth/sign-out`. Their row first, as in every change to someone's sessions.
+pub fn sign_out(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
+    if v.session is .Some(token) {
+        let _ = sql.tx_write(|mut tx: sql.Tx| -> bool {
+            provide { sql.InTx(tx.id()) } {
+                let _ = sql"UPDATE auth_user SET updated_at = ${now()} WHERE id = (SELECT user_id FROM auth_session WHERE token_hash = ${hash_secret(token)})".exec()?
+                end_this(v)?
+                true
+            }
+        })?
+    }
     cookies.clear_session(s)
     fine()
 }
@@ -140,7 +148,7 @@ pub fn reset_password(s: Settings, v: Visit) -> http.Response needs { sql.Db, La
 }
 
 /// `POST /auth/reset-password/finish`. The cookie stays as it is: it may be another account's.
-pub fn finish_reset(v: Visit) -> http.Response needs { sql.Db, Native, Passwords, Later, std.sys.Clock, std.sys.Stdio } fails { No, sql.Error, Broken } {
+pub fn finish_reset(s: Settings, v: Visit) -> http.Response needs { sql.Db, Native, Passwords, Later, std.sys.Clock, std.sys.Stdio } fails { No, sql.Error, Broken } {
     let token = v.text("token")?
     let password = v.text("password")?
     let link = find_link(token, .Some(.ResetPassword))?
@@ -169,7 +177,7 @@ pub fn finish_reset(v: Visit) -> http.Response needs { sql.Db, Native, Passwords
             end_everything(id, "")?
             // The other links to this inbox. Those to an address they left are not theirs to end.
             let _ = sql"DELETE FROM auth_token WHERE user_id = $id AND email = ${link.email}".exec()?
-            let linked = linked_to(id)?
+            let linked = ways_in(s, id)?
             (move user, move linked, move unlinked)
         }
     })?
@@ -263,7 +271,7 @@ pub fn change_email(s: Settings, v: Visit, mut cookies: Cookies) -> http.Respons
     let email = need_email(typed)?
     count_asker(v.network())?
     count_change(who.user.id, email)?
-    Later.put(.ChangeEmail { user_id: who.user.id.clone(), email })
+    Later.put(.ChangeEmail { who, email })
     fine()
 }
 

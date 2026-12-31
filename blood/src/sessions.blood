@@ -141,10 +141,11 @@ pub fn make_session(v: Visit, user_id: str, provider: Option<str>) -> NewSession
 }
 
 /// The same session under a new token, so that a copy of its cookie opens nothing any more. Everything else
-/// stays: it is no fresher than before.
-pub fn change_token(session_id: str) -> NewSession needs { sql.Db, Native } fails { sql.Error } {
+/// stays: it is no fresher than before. A sign-out may have been quicker.
+pub fn change_token(session_id: str) -> NewSession needs { sql.Db, Native } fails { No, sql.Error } {
     let token = new_secret()
-    let session = sql"UPDATE auth_session SET token_hash = ${hash_secret(token)} WHERE id = $session_id RETURNING *".returning_one<Session>()?
+    let changed = sql"UPDATE auth_session SET token_hash = ${hash_secret(token)} WHERE id = $session_id RETURNING *".returning_opt<Session>()?
+    let .Some(session) = changed else { fail No { why: .SignedOut } }
     NewSession { session, token }
 }
 
