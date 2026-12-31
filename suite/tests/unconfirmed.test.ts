@@ -80,7 +80,7 @@ describe.skipIf(onlyRunning)("with email confirmation off", () => {
     const owner = app.browser()
     const { token } = await app.link(owner, "/auth/reset-password", email)
     expect((await squatter.post("/auth/password", { password: "a stone in the soup" })).status).toBe(200)
-    expect((await squatter.delete("/auth/identities/google")).status).toBe(200)
+    expect((await squatter.delete("/auth/providers/google")).status).toBe(200)
     expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
     expect(await squatter.user()).toBeNull()
   })

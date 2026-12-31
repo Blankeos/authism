@@ -29,7 +29,7 @@ test("an account exists only once its inbox has answered", async () => {
   expect(cookie.attributes).toMatchObject({ path: "/", httponly: "", samesite: "Lax" })
   expect(cookie.attributes).not.toHaveProperty("domain")
   expect(Math.abs(Number(cookie.attributes["max-age"]) - 7 * 86400)).toBeLessThan(5)
-  expect((await browser.get("/auth/session")).body).toEqual({ user, session })
+  expect((await browser.get("/auth")).body).toEqual({ user, session })
 
   const again = await app.browser().post("/auth/sign-up/finish", { token, password: OTHER_PASSWORD })
   expect(again.body.error.code).toBe("invalid_token")
@@ -38,7 +38,7 @@ test("an account exists only once its inbox has answered", async () => {
 test("the database holds nothing that signs anyone in", async () => {
   const { browser, email } = await app.member()
   const { token } = await app.link(app.browser(), "/auth/reset-password", email)
-  await browser.post("/auth/google/start")
+  await browser.leave("google")
   const everything = await app.everything()
   for (const secret of [browser.token!, token, PASSWORD, browser.jar.get("auth_flow")!]) {
     expect(secret.length).toBeGreaterThan(10)

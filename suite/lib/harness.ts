@@ -179,10 +179,10 @@ export class App {
   }
 
   /** Goes through a provider as `person`, and returns the callback's answer. */
-  async through(browser: Browser, provider: string, person: Person = {}, body: object = {}) {
-    const start = await browser.post(`/auth/${provider}/start`, body)
-    if (start.status !== 200) throw new Error(`Start answered ${start.status} ${start.text}`)
-    return browser.visit(this.providers.approve(start.body.url, person))
+  async through(browser: Browser, provider: string, person: Person = {}, options: Leaving = {}) {
+    const { url, status, text } = await browser.leave(provider, options)
+    if (!url || url.startsWith(this.origin)) throw new Error(`Start answered ${status} ${url ?? text}`)
+    return browser.visit(this.providers.approve(url, person))
   }
 
   /** Makes a session older, so it is not fresh any more. */
@@ -194,6 +194,8 @@ export class App {
     return this.db`SELECT * FROM auth_session WHERE user_id = ${userId}`
   }
 }
+
+type Leaving = { link?: boolean; return_to?: string }
 
 /** A browser: keeps cookies, and says where a request comes from like a real one. */
 export class Browser {
@@ -243,7 +245,20 @@ export class Browser {
   }
   /** Follows a link from another site, as when coming back from a provider. */
   visit(url: string) {
-    return this.send("GET", url, { headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" } })
+    return this.send("GET", url, { headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } })
+  }
+  /** Clicks a link on one of the app's own pages. */
+  click(path: string) {
+    return this.send("GET", path, { headers: { "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } })
+  }
+  /** Sets off to a provider: `url` is where it sends this browser. */
+  async leave(provider: string, { link, return_to }: Leaving = {}) {
+    if (link) {
+      const answer = await this.post(`/auth/providers/${provider}`, { return_to })
+      return { ...answer, url: answer.body?.url as string }
+    }
+    const answer = await this.click(`/auth/sign-in/${provider}${return_to === undefined ? "" : `?return_to=${encodeURIComponent(return_to)}`}`)
+    return { ...answer, url: answer.headers.get("location")! }
   }
   post(path: string, json: unknown = {}) {
     return this.send("POST", path, { json })
@@ -256,7 +271,7 @@ export class Browser {
     return this.post("/auth/sign-in", { email, password })
   }
   async user() {
-    return (await this.get("/auth/session")).body.user
+    return (await this.get("/auth")).body.user
   }
   /** The session cookie's value. */
   get token() {
