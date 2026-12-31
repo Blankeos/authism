@@ -81,7 +81,7 @@ const emailField = (label = "Email") => field(label, { type: "email", name: "ema
 function passwordField(label, autocomplete) {
   const input = el("input", { type: "password", name: "password", required: true, autocomplete })
   const box = el("input", { type: "checkbox", onchange: () => (input.type = box.checked ? "text" : "password") })
-  const hint = autocomplete === "new-password" && el("span.quiet", {}, "At least 15 characters. A few unrelated words work well.")
+  const hint = autocomplete === "new-password" && el("span.quiet", {}, "At least 8 characters. A few unrelated words work well.")
   return el("div", { style: "display:grid;gap:8px" }, el("label", {}, label, input), hint || null, el("label.check", {}, box, "Show password"))
 }
 

@@ -21,10 +21,10 @@ export function needEmail(typed: string): string {
 /** Kept exactly as typed: nothing is trimmed or cut. */
 export function needGoodPassword(password: string, email: string) {
   const characters = [...password]
-  if (characters.length < 15) refuse("weak_password", "Use at least 15 characters. A few unrelated words work well.")
+  if (characters.length < 8) refuse("weak_password", "Use at least 8 characters. A few unrelated words work well.")
   if (Buffer.byteLength(password) > 1024) refuse("weak_password", "That password is too long.")
   const lower = password.toLowerCase()
-  if (common.has(lower) || lower === email || new Set(characters).size < 5)
+  if (common.has(lower) || lower === email || lower === email.split("@")[0] || new Set(characters).size < 5)
     refuse("weak_password", "That password is easy to guess. Try a few unrelated words.")
 }
 

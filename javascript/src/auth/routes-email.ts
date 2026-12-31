@@ -2,7 +2,7 @@
 import { Hono } from "hono"
 import { db, now } from "./db"
 import { type Ctx, type Env, Refusal, addressOf, networkOf, readFields } from "./http"
-import { countMail, countSignIn, forgiveSignIn } from "./limits"
+import { countMail, countSignIn, forgiveReset, forgiveSignIn } from "./limits"
 import { invalidToken, readLink, useLink } from "./links"
 import { mailNotice, mailReset, mailSignUp } from "./mail"
 import { checkPassword, hashPassword, isOutdated } from "./password"
@@ -110,7 +110,7 @@ emailRoutes.post("/reset-password/finish", async (c) => {
     await useLink(tx, token, "reset_password")
     await endEverything(tx, user.id)
   })
-  await forgiveSignIn(networkOf(addressOf(c)), link.email)
+  await forgiveReset(networkOf(addressOf(c)), link.email)
   mailNotice(link.email, "Your password was changed.", "reset")
   clearSession(c)
   return c.json({ ok: true })
