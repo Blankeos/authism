@@ -20,7 +20,7 @@ It is only a backend. Pages are the app's own, in whatever it already uses.
 2. **Copy the auth folder**: [`javascript/src/auth`](assets/javascript/src/auth), whole, to `src/auth`. Don't rewrite it. Install the packages it uses; the [language page](references/javascript.md) lists them.
 3. **Make the tables** from [`schema`](assets/schema), with the app's own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
 4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
-5. **Set the environment**: `AUTH_URL` and `DATABASE_URL` to start. [Settings](references/settings.md) has the rest. Behind a proxy, set `AUTH_TRUSTED_PROXIES` to how many there are. Too low and everyone shares one limit; too high and anyone can pretend to be anyone.
+5. **Set the environment**: [Settings](references/settings.md) has every name. No mail server yet? The server refuses to start until someone chooses `AUTH_CONFIRM_EMAIL=off`. Tell them [what that costs](references/unconfirmed.md) and let them choose; never set it quietly. Behind a proxy, set `AUTH_TRUSTED_PROXIES` to how many there are. Too low and everyone shares one limit; too high and anyone can pretend to be anyone.
 6. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
 7. **Bring the pages** in [Your frontend](references/frontend.md), made with whatever the app uses. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
 8. **Run the tests** [against the app](references/testing.md). Say what passed, what failed, and what was not run.
@@ -33,7 +33,7 @@ Read the docs named here from `references/`, and copy the tables and the tests f
 <!-- from the docs: port -->
 1. **Read** [the beliefs](references/beliefs.md) and every page of [the spec](references/spec.md).
 2. **Choose the parts.** No auth libraries. Fine to use: a web framework, a database driver, an Argon2 library, an SMTP client, the language's own crypto.
-3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `limits`, `settings`, `token`.
+3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `limits`, `settings`, `token`, `unconfirmed`.
 4. **Run them on every database you support.** PostgreSQL finds races and deadlocks that SQLite can't.
 5. **Check by hand** every line marked ◦.
 6. **Add one line** to `LANGUAGES` in [`demo/start.ts`](https://github.com/Blankeos/authism/blob/main/demo/start.ts), and go through the demo with it.
@@ -80,6 +80,7 @@ Load only what the step needs.
 - [Sessions and cookies](references/sessions.md): Cookie names and attributes, how long a session lives, and what fresh means.
 - [Settings](references/settings.md): Environment variables, and when the server must refuse to start.
 - [Tables and secrets](references/tables.md): The six tables, and how tokens are made and stored.
+- [Unconfirmed emails](references/unconfirmed.md): Letting people in before they prove their email, what that costs, and how to turn it back on.
 - [Test your app](references/testing.md): Run the shared tests against your own app, and read the result.
 - [JWT add-on](references/tokens.md): Trade a session for a five-minute token that another service can check.
 <!-- end -->

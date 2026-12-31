@@ -10,8 +10,9 @@ Sent after the answer, in the background; a failure is logged without the addres
 | Sign up | the new address | `AUTH_URL/sign-up/finish#token=…` |
 | Already have an account | the known address | `AUTH_URL/sign-in`. No token. |
 | Reset | the account | `AUTH_URL/reset-password/finish#token=…` |
+| Confirm | an [unconfirmed](/spec/unconfirmed) account | The same link, in words that fit: confirm this address by choosing a password. |
 | Change email | the new address | `AUTH_URL/change-email/finish#token=…` |
-| Notice | the account (the old address when the email changed) | What happened: password set or changed, email changed, Google or GitHub linked or unlinked, account deleted. No token. What to do if it wasn't them (below). |
+| Notice | the account, if its email is confirmed (the old address when the email changed) | What happened: password set or changed, email changed, Google or GitHub linked or unlinked, account deleted. No token. What to do if it wasn't them (below). |
 
 **A notice says what really helps:** for a password or an unlink, reset the password. For a link: reset the password, sign in, then unlink it, because a reset leaves linked accounts in place. For a changed email or a deleted account, contact whoever runs the app: a reset from the old address does nothing any more.
 

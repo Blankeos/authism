@@ -37,6 +37,7 @@
         { "label": "Settings", "path": "/spec/settings" },
         { "label": "Tables and secrets", "path": "/spec/tables" },
         { "label": "Emails and passwords", "path": "/spec/passwords" },
+        { "label": "Unconfirmed emails", "path": "/spec/unconfirmed" },
         { "label": "Requests and answers", "path": "/spec/requests" },
         { "label": "Sessions and cookies", "path": "/spec/sessions" },
         { "label": "Endpoints", "path": "/spec/endpoints" },

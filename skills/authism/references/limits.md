@@ -7,6 +7,7 @@ Counted in `auth_limit`, in fixed windows, **before** the work, with one stateme
 | `sign_in:<email>:<address>` | 5 in 15 minutes | `/auth/sign-in` |
 | `sign_in_address:<address>` | 100 in 15 minutes | `/auth/sign-in` |
 | `sign_in_email:<email>` | 100 in 24 hours | `/auth/sign-in` |
+| `sign_up_address:<address>` | 20 in 1 hour | `/auth/sign-up` with confirmation off |
 | `mail_address:<address>` | 20 in 1 hour | sign-up, reset and change email, together |
 | `mail:<purpose>:<email>` | 5 in 1 hour | each of the three by itself: `sign_up`, `reset_password`, `change_email` |
 | `start_address:<address>` | 60 in 15 minutes | `/auth/:provider/start` |

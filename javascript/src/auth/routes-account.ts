@@ -73,7 +73,7 @@ accountRoutes.post("/password", async (c) => {
     return { user, made: await makeSession(tx, c, id) }
   })
   await signIn(c, made)
-  mailNotice(user.email, "Your password was changed.", "reset")
+  mailNotice(user, "Your password was changed.", "reset")
   return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
 })
 
@@ -100,7 +100,7 @@ accountRoutes.post("/email/finish", async (c) => {
       const old = await holdUser(tx, current)
       await useLink(tx, token, "change_email")
       const user = await tx
-        .updateTable("auth_user").set({ email: link.email }).where("id", "=", old.id).returningAll()
+        .updateTable("auth_user").set({ email: link.email, email_confirmed_at: now() }).where("id", "=", old.id).returningAll()
         .executeTakeFirstOrThrow()
       await endEverything(tx, user.id)
       return { old, user, made: await makeSession(tx, c, user.id) }
@@ -109,7 +109,7 @@ accountRoutes.post("/email/finish", async (c) => {
       throw isTaken(error) ? emailTaken() : error
     })
   await signIn(c, made)
-  mailNotice(old.email, "The email address of your account was changed.", "contact")
+  mailNotice(old, "The email address of your account was changed.", "contact")
   return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
 })
 
@@ -121,7 +121,7 @@ accountRoutes.delete("/user", async (c) => {
     return user
   })
   clearSession(c)
-  mailNotice(user.email, "Your account was deleted.", "contact")
+  mailNotice(user, "Your account was deleted.", "contact")
   return c.json({ ok: true })
 })
 
@@ -139,6 +139,6 @@ accountRoutes.delete("/identities/:provider", async (c) => {
     await endEverything(tx, user.id, current.session.id)
     return user
   })
-  mailNotice(user.email, `${provider === "google" ? "Google" : "GitHub"} was unlinked from your account.`, "reset")
+  mailNotice(user, `${provider === "google" ? "Google" : "GitHub"} was unlinked from your account.`, "reset")
   return c.json({ ok: true })
 })

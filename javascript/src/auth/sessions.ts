@@ -85,6 +85,17 @@ export async function holdUser(tx: Tx, { user, session }: Current): Promise<User
 
 const cut = (text: string | undefined, most: number) => (text ? [...text].slice(0, most).join("") : null)
 
+/** Undefined when the email has an account already: the unique column decides between two at once. */
+export function addUser(tx: Tx, user: Omit<UserRow, "id" | "created_at" | "updated_at">) {
+  const time = now()
+  return tx
+    .insertInto("auth_user")
+    .values({ id: newId(), ...user, created_at: time, updated_at: time })
+    .onConflict((clash) => clash.column("email").doNothing())
+    .returningAll()
+    .executeTakeFirst()
+}
+
 /** Always a new token: one that a browser brought along is never taken over. */
 export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSession> {
   const token = newSecret()
@@ -140,6 +151,7 @@ export async function showUser(user: UserRow) {
   return {
     id: user.id,
     email: user.email,
+    email_confirmed: user.email_confirmed_at !== null,
     name: user.name,
     created_at: user.created_at,
     has_password: user.password_hash !== null,

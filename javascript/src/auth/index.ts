@@ -7,7 +7,7 @@ import { accountRoutes } from "./routes-account"
 import { emailRoutes } from "./routes-email"
 import { providerRoutes } from "./routes-providers"
 import { tokenRoutes } from "./routes-token"
-import { mailIsOn } from "./settings"
+import { mailIsOn, mustConfirm } from "./settings"
 
 export { type Env, answerError, sameSiteOnly } from "./http"
 export { currentUser, needUser, needFreshUser } from "./sessions"
@@ -22,12 +22,14 @@ auth.use(sameSiteOnly)
 auth.use(readBody)
 auth.onError(answerError)
 
-auth.get("/methods", (c) => c.json({ email: mailIsOn, google: isOn("google"), github: isOn("github") }))
+auth.get("/methods", (c) => c.json({ confirm_email: mustConfirm, mail: mailIsOn, google: isOn("google"), github: isOn("github") }))
 auth.route("/", emailRoutes)
 auth.route("/", accountRoutes)
 auth.route("/", tokenRoutes)
 auth.route("/", providerRoutes)
 auth.all("/*", (c) => c.json({ error: { code: "not_found", message: "There is nothing here." } }, 404))
+
+if (!mustConfirm) console.log("auth: email confirmation is off (AUTH_CONFIRM_EMAIL=off)")
 
 // Expiry is checked on every read; this only keeps the tables small.
 async function cleanUp() {

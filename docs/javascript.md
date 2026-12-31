@@ -29,7 +29,10 @@ On your machine, a `.env` like this is enough. Keep it out of git.
 ```sh title=".env"
 AUTH_URL=http://localhost:3000
 DATABASE_URL=file:app.db
+AUTH_CONFIRM_EMAIL=terminal
 ```
+
+`terminal` prints each mail where the server runs, links included.
 
 ## Mount it
 

@@ -2,7 +2,8 @@
 
 CREATE TABLE auth_user (
   id            TEXT   PRIMARY KEY,
-  email         TEXT   NOT NULL UNIQUE,      -- normalised, always proven (docs/spec/passwords.md)
+  email         TEXT   NOT NULL UNIQUE,      -- normalised (docs/spec/passwords.md)
+  email_confirmed_at BIGINT,                -- when the inbox was proven, or NULL when it never was
   name          TEXT,                        -- typed by the person or a provider: escape it
   password_hash TEXT,                        -- Argon2id, or NULL when there is no password
   created_at    BIGINT NOT NULL,

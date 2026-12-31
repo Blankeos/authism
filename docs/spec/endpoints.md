@@ -7,9 +7,9 @@ Anyone may call these, unless one says *signed in* or *[fresh](/spec/sessions)*.
 
 | Endpoint | What it does |
 |---|---|
-| `GET /auth/methods` | `{"email": true, "google": true, "github": false}`: what is on. `email` means mail works. |
+| `GET /auth/methods` | `{"confirm_email": true, "mail": true, "google": true, "github": false}`. `mail`: reset and changing an email work. `confirm_email`: which kind of sign-up to show. |
 | `GET /auth/session` | `{"user": …, "session": …}`, or `{"user": null, "session": null}` when signed out. |
-| `POST /auth/sign-up` | `{"email"}` → sends a link. |
+| `POST /auth/sign-up` | `{"email"}` → sends a link. With [confirmation off](/spec/unconfirmed): `{"email", "password", "name"?}` → makes the account, signs in. |
 | `POST /auth/sign-up/finish` | `{"token", "password", "name"?}` → makes the account, signs in. |
 | `POST /auth/sign-in` | `{"email", "password"}` → signs in. |
 | `POST /auth/sign-out` | Ends this session and clears the cookie. Always succeeds. |
@@ -38,11 +38,13 @@ Without a session, *signed in* and *fresh* answer `401 signed_out`. Anything els
 
 `POST /auth/sign-up/finish`, in this order: `invalid_token` if the token is not live, `weak_password` or `invalid_request` (the link still works after), then in one transaction, in this order, create the user, use the token up, delete every other `sign_up` token for that address, and create a session. Answers `{"user": …, "session": …}`. If the address got an account meanwhile: `409 email_taken`.
 
+**With confirmation off**, `POST /auth/sign-up` checks the email, the password and the name, counts the attempt, then creates the user with `email_confirmed_at` `NULL` and a session, in one transaction. Answers `{"user": …, "session": …}`, or `409 email_taken`. Links sent before the switch still work.
+
 *Why the password comes after the link: when it comes first, anybody can register your address with their password, and you activate it for them by clicking.*
 
 ## Sign in
 
-Count the attempt ([limits](/spec/limits)), then look up the user, then verify. When the user does not exist or has no password, verify against a fixed dummy hash made with the same settings, so it takes as long. All three failures are the same `401 invalid_credentials`. An email or password in a bad form is that same failure too, except a wrong type or a missing field. Success answers `{"user": …, "session": …}`.
+Count the attempt ([limits](/spec/limits)), then look up the user, then verify. When the user does not exist or has no password, verify against a fixed dummy hash made with the same settings, so it takes as long. All three failures are the same `401 invalid_credentials`. An email or password in a bad form is that same failure too, except a wrong type or a missing field. Success answers `{"user": …, "session": …}`, except for an [unconfirmed account](/spec/unconfirmed) while confirmation is on.
 
 ## Reset
 

@@ -1,7 +1,7 @@
 // Breaks the code on purpose, one flaw at a time, and checks that the suite notices each.
 // bun breaks.ts [part of a name]     AUTHISM_DATABASE picks the database, as for the suite.
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { availableParallelism, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 type Break = { tests: string; flaw: string; file: string; from: string | RegExp; to: string; onlyOn?: "postgres"; also?: [file: string, from: string, to: string] }
@@ -37,17 +37,17 @@ const BREAKS: Break[] = [
   b("sign-up", "sign-up says when an address is known", "routes-email.ts", "  mailSignUp(email)\n", `  if (await db.selectFrom("auth_user").select("id").where("email", "=", email).executeTakeFirst()) throw emailTaken()\n  mailSignUp(email)\n`),
   b("sign-up", "the answer waits for the mail", "http.ts", "setTimeout(() => work().catch((error) => report(what, error)), 0)", "return work()", undefined,
     ["routes-email.ts", "  mailReset(email)", "  await mailReset(email)"]),
-  b("sign-up", "a known address gets a sign-up link", "mail.ts", "if (await findUser(email)) return send(email, accountExists, { url: `${url}/sign-in` })\n    await send(email, signUp", "await send(email, signUp"),
+  b("sign-up", "a known address gets a sign-up link", "mail.ts", "    if (user) return user.email_confirmed_at ?", "    if (user && !user.email_confirmed_at) return user.email_confirmed_at ?"),
   b("reset", "links come from the Host header", "mail.ts", "`${url}${page}#token", "`${(globalThis as any).base ?? url}${page}#token", undefined,
     ["routes-email.ts", "  mailReset(email)", `  ;(globalThis as any).base = "http://" + c.req.header("x-forwarded-host"); mailReset(email)`]),
   b("sign-up", "a link never expires", "links.ts", /\.where\("expires_at", ">", now\(\)\)/g, ""),
   b("sign-up", "a link works for any purpose", "links.ts", /\.where\("purpose", "=", purpose\)/g, ""),
   b("sign-up reset", "a link works twice", "links.ts", /const link = await tx\n    \.deleteFrom\("auth_token"\)\n([\s\S]*?)\.returningAll\(\)/, `const link = await tx.selectFrom("auth_token").selectAll()\n$1`, undefined,
     ["sessions.ts", `await tx.deleteFrom("auth_token").where("user_id", "=", userId).execute()`, ""]),
-  b("sign-up", "two sign-up links wait for each other forever", "routes-email.ts", "    const time = now()\n", `    const time = now()\n    await useLink(tx, fields.token, "sign_up")\n`, "postgres",
+  b("sign-up", "two sign-up links wait for each other forever", "routes-email.ts", "    // The user first: its unique email makes two links for one address wait here, before either holds a link.\n", `    await useLink(tx, fields.token, "sign_up")\n`, "postgres",
     ["routes-email.ts", `    if (!user) throw emailTaken()\n    await useLink(tx, fields.token, "sign_up")\n`, "    if (!user) throw emailTaken()\n"]),
   b("sign-up", "looking at a link uses it up", "routes-email.ts", "return c.json({ purpose, email })", `await db.deleteFrom("auth_token").execute()\n  return c.json({ purpose, email })`),
-  b("sign-up", "a weak password uses the link up", "routes-email.ts", "  needGoodPassword(fields.password, email)", `  if (fields.password.length < 8) await db.deleteFrom("auth_token").where("email", "=", email).execute()\n  needGoodPassword(fields.password, email)`),
+  b("sign-up", "a weak password uses the link up", "routes-email.ts", /(?<="sign_up"\)\n)  needGoodPassword\(fields\.password, email\)/, `  if (fields.password.length < 8) await db.deleteFrom("auth_token").where("email", "=", email).execute()\n  needGoodPassword(fields.password, email)`),
 
   b("sign-in", "a planted session is adopted", "sessions.ts", "export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSession> {\n  const token = newSecret()", "export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSession> {\n  const token = readSecret(c, SESSION) ?? newSecret()"),
   b("sign-in", "the old session stays", "sessions.ts", "await deleteSession(c)\n  sendSession", "sendSession"),
@@ -67,13 +67,13 @@ const BREAKS: Break[] = [
   b("reset account", "a reset leaves sessions alone", "sessions.ts", `await tx.deleteFrom("auth_session").where("user_id", "=", userId).where("id", "!=", except).execute()`, ""),
   b("reset account", "a reset leaves other links alone", "sessions.ts", `await tx.deleteFrom("auth_token").where("user_id", "=", userId).execute()`, ""),
   b("reset account", "the old password slips in during a reset", "routes-email.ts", `.where("id", "=", found.id).where("password_hash", "=", verified)`, `.where("id", "=", found.id)`),
-  b("reset account", "a reset link opens an address that moved", "routes-email.ts", `.where("email", "=", link.email).returning("id")`, `.returning("id")`),
+  b("reset account", "a reset link opens an address that moved", "routes-email.ts", `.where("email", "=", link.email).returning([`, `.returning([`),
   b("account", "anyone may finish an email change", "routes-account.ts", "if (link.user_id !== current.user.id) throw invalidToken()", ""),
-  b("account", "the notice goes to the new address", "routes-account.ts", "mailNotice(old.email", "mailNotice(user.email"),
+  b("account", "the notice goes to the new address", "routes-account.ts", "mailNotice(old,", "mailNotice(user,"),
   b("reset", "an ended session can still make changes", "sessions.ts", "if (!held || !alive)", "if (!held)"),
   b("account", "taken addresses crash", "routes-account.ts", "throw isTaken(error) ? emailTaken() : error", "throw error"),
 
-  b("providers", "a matching email links by itself", "routes-providers.ts", /const user = await tx\n      \.insertInto\("auth_user"\)/, `const same = await tx.selectFrom("auth_user").select("id").where("email", "=", person.email).executeTakeFirst()\n    if (same) return makeSession(tx, c, same.id)\n    const user = await tx\n      .insertInto("auth_user")`),
+  b("providers", "a matching email links by itself", "routes-providers.ts", "    // Also when nobody", `    const same = await tx.selectFrom("auth_user").selectAll().where("email", "=", person.email).executeTakeFirst()\n    if (same) return { user: same, made: await makeSession(tx, c, same.id) }\n    // Also when nobody`),
   b("providers", "Google's email_verified is ignored", "providers.ts", "claims.email_verified === true ?", "true ?"),
   b("providers", "Google's email_verified may be a word", "providers.ts", "claims.email_verified === true ?", "claims.email_verified ?"),
   b("providers", "the issuer is ignored", "providers.ts", "!google.issuers.includes(claims.iss)", "false"),
@@ -102,6 +102,20 @@ const BREAKS: Break[] = [
   b("providers", "the last way in can go", "routes-account.ts", "!user.password_hash && !linked.some", "false && !linked.some"),
   b("providers", "two ways in can go at once", "sessions.ts", `.updateTable("auth_user").set({ updated_at: now() }).where("id", "=", user.id).returningAll()\n    .executeTakeFirst()\n  const alive`, `.selectFrom("auth_user").selectAll().where("id", "=", user.id)\n    .executeTakeFirst()\n  const alive`, "postgres"),
 
+  b("settings", "missing mail turns confirmation off by itself", "settings.ts", `env("AUTH_CONFIRM_EMAIL") ?? "on"`, `env("AUTH_CONFIRM_EMAIL") ?? (env("SMTP_HOST") ? "on" : "off")`),
+  b("settings", "mails printed in production", "settings.ts", `value === "terminal" && url.startsWith("https:")`, "false"),
+  b("unconfirmed", "confirmation is off and nobody is told", "index.ts", "if (!mustConfirm) console", "if (false) console"),
+  b("unconfirmed", "an unproven address counts as proven", "routes-email.ts", "email_confirmed_at: null", "email_confirmed_at: now()"),
+  b("unconfirmed", "an old unproven account signs in as if proven", "routes-email.ts", "made: mustConfirm && !user.email_confirmed_at ? null :", "made: false ? null :"),
+  b("unconfirmed", "a linked Google skips the confirming", "routes-providers.ts", "made: mustConfirm && !user.email_confirmed_at ? null :", "made: false ? null :"),
+  b("unconfirmed", "a squatter's Google outlives the proof", "routes-email.ts", `await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).execute()`, ""),
+  b("unconfirmed", "a reset proves nothing", "routes-email.ts", "set({ email_confirmed_at: now() })", "set({ updated_at: now() })"),
+  b("unconfirmed", "a changed address stays unproven", "routes-account.ts", ", email_confirmed_at: now() }", " }"),
+  b("unconfirmed", "Google opens an account nobody proved", "routes-providers.ts", "    // Also when nobody", `    const open = await tx.selectFrom("auth_user").selectAll().where("email", "=", person.email).where("email_confirmed_at", "is", null).executeTakeFirst()\n    if (open) return { user: open, made: await makeSession(tx, c, open.id) }\n    // Also when nobody`),
+  b("unconfirmed", "strangers get notices", "mail.ts", "mailIsOn && user.email_confirmed_at", "mailIsOn"),
+  b("unconfirmed", "the real owner is told they have an account", "mail.ts", "user.email_confirmed_at ? send(email, accountExists", "true ? send(email, accountExists"),
+  b("unconfirmed", "endless accounts from one address", "routes-email.ts", "  await countSignUp(networkOf(addressOf(c)))\n", ""),
+  b("unconfirmed", "weak passwords when nobody confirms", "routes-email.ts", /(needEmail\(fields\.email\)\n)  needGoodPassword\(fields\.password, email\)\n/, "$1"),
   b("limits", "guesses are not counted", "limits.ts", "if (row.count > most)", "if (false)"),
   b("limits", "guesses are counted after a look", "limits.ts", "  const time = now()\n", `  const time = now()\n  const before = await db.selectFrom("auth_limit").selectAll().where("key", "=", key).executeTakeFirst()\n`, "postgres",
     ["limits.ts", "ELSE auth_limit.count + 1 END`", "ELSE ${before?.count ?? 0} + 1 END`"]),
@@ -184,11 +198,19 @@ async function tryOne(one: Break): Promise<boolean> {
   }
 }
 
-for (const one of BREAKS) broken(one)
+const stale = BREAKS.flatMap((one) => {
+  try {
+    broken(one)
+    return []
+  } catch (error) {
+    return [(error as Error).message]
+  }
+})
+if (stale.length) throw new Error(stale.join("\n"))
 await mustPass("before")
 const queue = [...chosen]
 let caught = 0
-await Promise.all(Array.from({ length: 4 }, async () => {
+await Promise.all(Array.from({ length: Math.max(2, Math.floor(availableParallelism() * 0.6)) }, async () => {
   for (let one = queue.shift(); one; one = queue.shift()) if (await tryOne(one)) caught++
 }))
 await mustPass("after")

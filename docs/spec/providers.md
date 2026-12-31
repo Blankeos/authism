@@ -38,9 +38,9 @@ Provider tokens are never stored or logged. ◦
 
 | Signing in | |
 |---|---|
-| The identity is known | Sign in its user. The email is not looked at. |
+| The identity is known | Sign in its user. The email is not looked at. While confirmation is on and that user is [unconfirmed](/spec/unconfirmed): `confirm_email`. |
 | Unknown, and no verified email in an acceptable form | `email_not_verified` |
-| Unknown, and the email has an account | `account_exists`. Nothing changes. |
+| Unknown, and the email has an account, confirmed or not | `account_exists`. Nothing changes. |
 | Unknown, and the email is new | Create the user (with the provider's name) and the identity, sign in. |
 
 | Linking | |
@@ -52,6 +52,6 @@ Provider tokens are never stored or logged. ◦
 
 *Why a matching email never links by itself: providers verify an address once. The person may have lost it since, and a company or a new owner has it now. Google says so itself for addresses outside Gmail and Workspace.*
 
-**Errors** go to `AUTH_URL/sign-in?error=<code>`, or for linking to `return_to` with `error=<code>` added to its query. Only the fixed codes: `sign_in_cancelled` `sign_in_expired` `sign_in_failed` `email_not_verified` `account_exists` `already_linked`. Nothing the provider or the address said is repeated.
+**Errors** go to `AUTH_URL/sign-in?error=<code>`, or for linking to `return_to` with `error=<code>` added to its query. Only the fixed codes: `sign_in_cancelled` `sign_in_expired` `sign_in_failed` `email_not_verified` `account_exists` `already_linked` `confirm_email`. Nothing the provider or the address said is repeated.
 
 **Unlink.** `404 not_found` if it is not linked. `409 last_way_in` when no other way would be left: a password, or another linked provider that is on now. In the same transaction, end the user's other sessions and tokens. Send the notice. *Why: whoever linked it may still be signed in, and would link it again.*

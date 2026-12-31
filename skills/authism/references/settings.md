@@ -5,10 +5,11 @@ An empty value counts as not set.
 | Name | What it is |
 |---|---|
 | `DATABASE_URL` | **Needed.** `postgres://…` or `file:path/to/app.db` for SQLite. Support at least one. |
-| `AUTH_URL` | **Needed.** Where people open the app: `https://app.example.com`. An origin only: no path, no trailing slash. |
+| `AUTH_URL` | Where people open the app: `https://app.example.com`. An origin only: no path, no trailing slash. **Needed** once mail, Google or GitHub is set. Until then it is `http://localhost:PORT` (3000). |
+| `AUTH_CONFIRM_EMAIL` | `on` (default), `off`, or `terminal`. See [Unconfirmed emails](../references/unconfirmed.md). |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | *Both or neither.* Turns Google on. Callback to register: `AUTH_URL/auth/google/callback` |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | *Both or neither.* Turns GitHub on (an OAuth App). Callback: `AUTH_URL/auth/github/callback` |
-| `SMTP_HOST`, `SMTP_FROM` | *Both or neither.* Turns mail on. `SMTP_FROM` is `Name <address>` or an address. |
+| `SMTP_HOST`, `SMTP_FROM` | **Needed**, unless `AUTH_CONFIRM_EMAIL` is `off` or `terminal`. Turns mail on. `SMTP_FROM` is `Name <address>` or an address. |
 | `SMTP_PORT` | Default 587, or 465 with `SMTP_TLS=tls`. |
 | `SMTP_TLS` | `starttls` (default, and the server must offer it), `tls`, or `none`. |
 | `SMTP_USER`, `SMTP_PASSWORD` | *Both or neither.* If the mail server asks for them. |
@@ -21,8 +22,12 @@ The server **must not start**, and must exit with an error that names the variab
 
 - a needed one is missing, or `DATABASE_URL` can't be read as an address (a `/`, `?`, `#` or `@` in its password must be percent-encoded);
 - one is set without its partner;
+- `AUTH_CONFIRM_EMAIL` is `on`, set or by default, and there is no `SMTP_HOST`. The error must name `AUTH_CONFIRM_EMAIL=off` as the way out: missing mail settings never turn confirmation off by themselves;
+- `AUTH_CONFIRM_EMAIL` is anything but `on`, `off` or `terminal`, or is `terminal` with an `https:` `AUTH_URL` or with `SMTP_HOST` set;
 - `AUTH_URL` is not an origin, or is `http:` for anything but `localhost`, `127.0.0.1` or `[::1]`;
 - `SMTP_TLS=none` or a test provider address points anywhere but this machine, or a test provider address is set while `AUTH_URL` is `https:`. *Why: a pretend Google lets anyone be anyone, so it must not be possible to leave one on in production;*
 - `AUTH_TRUSTED_PROXIES` is not a whole number from 0 up, or `AUTH_TOKEN_KEY` is not 32 bytes in base64.
 
-**Without mail**, sign-up, reset and changing an email answer `404 method_off`; everything else works. One exception for development: when `AUTH_URL` is `http:` and mail is off, print each mail to the terminal and treat mail as on.
+**`terminal`** is `on` for your own machine: each mail is printed instead of sent.
+
+**Without mail**, which only happens with `off`, reset and changing an email answer `404 method_off`; everything else works. With `off`, say so in one line when starting, and nowhere else.

@@ -26,7 +26,7 @@ Codes are fixed; messages are for people and may be reworded or translated.
 |---|---|
 | 400 | `invalid_request` `invalid_email` `weak_password` `invalid_token` |
 | 401 | `signed_out` `invalid_credentials` |
-| 403 | `cross_site` `sign_in_again` |
+| 403 | `cross_site` `sign_in_again` `confirm_email` |
 | 404 | `not_found` `method_off` |
 | 409 | `email_taken` `last_way_in` |
 | 413, 415 | `too_large`, `not_json` |
@@ -38,7 +38,7 @@ Every answer under `/auth` has `Cache-Control: no-store`, except the public keys
 **The user** and **a session** always look like this:
 
 ```json
-{ "id": "…", "email": "ana@example.com", "name": "Ana", "created_at": 1798700000,
+{ "id": "…", "email": "ana@example.com", "email_confirmed": true, "name": "Ana", "created_at": 1798700000,
   "has_password": true, "providers": ["github", "google"] }
 ```
 ```json

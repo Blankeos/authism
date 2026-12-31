@@ -31,7 +31,9 @@ function readUrl(name: string, value: string) {
 }
 
 function authUrl() {
-  const value = needed("AUTH_URL")
+  // Enough for a first try. Once links and callbacks leave this machine, guessing would send people astray.
+  const away = ["SMTP_HOST", "GOOGLE_CLIENT_ID", "GITHUB_CLIENT_ID"].some(env)
+  const value = env("AUTH_URL") ?? (away ? needed("AUTH_URL") : `http://localhost:${env("PORT") ?? 3000}`)
   const url = readUrl("AUTH_URL", value)
   if (url.origin !== value) refuse("AUTH_URL", "must be an origin only, like https://app.example.com: no path and no slash at the end")
   if (url.protocol !== "https:" && !(url.protocol === "http:" && isThisMachine(url.hostname)))
@@ -91,6 +93,17 @@ function smtp() {
   return { host, from, port, tls, user: user && { user: user[0], pass: user[1] } }
 }
 
+/** Whether an email must be proven before it counts. Never decided by what else is missing. */
+function confirmEmail() {
+  const value = env("AUTH_CONFIRM_EMAIL") ?? "on"
+  if (value !== "on" && value !== "off" && value !== "terminal") refuse("AUTH_CONFIRM_EMAIL", "must be on, off or terminal")
+  if (value === "on" && !env("SMTP_HOST") && !env("SMTP_FROM"))
+    refuse("SMTP_HOST", "is not set, and emails can't be confirmed without it. Set it, or choose AUTH_CONFIRM_EMAIL=off to let people in unconfirmed (AUTH_CONFIRM_EMAIL=terminal prints the mails, on your own machine)")
+  if (value === "terminal" && env("SMTP_HOST")) refuse("AUTH_CONFIRM_EMAIL", "is terminal, but SMTP_HOST is set: choose one")
+  if (value === "terminal" && url.startsWith("https:")) refuse("AUTH_CONFIRM_EMAIL", "may only be terminal on your own machine")
+  return value
+}
+
 function tokenKey() {
   const both = pair("AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE")
   if (!both) return null
@@ -120,8 +133,9 @@ export const settings = {
   google: google(),
   github: github(),
   smtp: smtp(),
+  confirmEmail: confirmEmail(),
   token: tokenKey(),
 }
 
-/** Without mail settings, your own machine prints mail to the terminal. */
-export const mailIsOn = Boolean(settings.smtp) || !settings.https
+export const mailIsOn = settings.smtp !== null || settings.confirmEmail === "terminal"
+export const mustConfirm = settings.confirmEmail !== "off"

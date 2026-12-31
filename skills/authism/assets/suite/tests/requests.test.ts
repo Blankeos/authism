@@ -24,7 +24,7 @@ const SESSION_CHANGES: [string, string, unknown?][] = [
 test("says what is on, and who is signed in", async () => {
   const browser = app.browser()
   const methods = await browser.get("/auth/methods")
-  expect(methods.body).toEqual({ email: true, google: true, github: true })
+  expect(methods.body).toEqual({ confirm_email: true, mail: true, google: true, github: true })
   const session = await browser.get("/auth/session")
   expect(session.body).toEqual({ user: null, session: null })
   expect(session.headers.get("cache-control")).toBe("no-store")
