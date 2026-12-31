@@ -2,6 +2,7 @@
 
 use std::{
     future::Future,
+    io::{Write, stdout},
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -17,15 +18,22 @@ use lettre::{
         extension::ClientId,
     },
 };
-use tokio::{sync::Semaphore, task::JoinSet, time::timeout};
+use tokio::{
+    sync::Semaphore,
+    task::JoinSet,
+    time::{sleep, timeout},
+};
 
 use super::{
     Auth,
+    accounts::{A_PASSWORD, PASSWORD},
     db::{self, User},
     limits,
     links::{self, Purpose},
     refusal::{self, Refusal},
+    sessions::{self, SignedIn},
     settings::{self, SmtpTls},
+    visit::Visit,
 };
 
 pub enum Mailer {
@@ -47,7 +55,10 @@ pub struct Smtp {
 const MOST_CONNECTIONS: usize = 5;
 /// After that the server may have forgotten a connection without a word.
 const LONGEST_IDLE: Duration = Duration::from_secs(30);
-/// For one mail, once its turn has come.
+/// "Not now", said the mail server. So once more at once, for one that takes only a number of mails on a
+/// connection, and then twice more for one that is busy.
+const PAUSES: [Duration; 3] = [Duration::ZERO, Duration::from_secs(1), Duration::from_secs(3)];
+/// For one try, once its turn has come.
 const LONGEST_SEND: Duration = Duration::from_secs(60);
 const LONGEST_CONNECT: Duration = Duration::from_secs(10);
 const LONGEST_GOODBYE: Duration = Duration::from_secs(10);
@@ -77,8 +88,9 @@ impl Mailer {
     async fn send(&self, to: &str, mail: Mail) -> Result<(), String> {
         match self {
             Mailer::Terminal => {
-                println!("\nTo: {to}\nSubject: {}\n\n{}\n", mail.subject, mail.text);
-                Ok(())
+                // Not `println!`: that panics once nobody reads it any more.
+                let printed = writeln!(stdout(), "\nTo: {to}\nSubject: {}\n\n{}\n", mail.subject, mail.text);
+                printed.map_err(|error| error.to_string())
             }
             Mailer::Smtp(smtp) => {
                 let (name, domain) = to.split_once('@').ok_or("not an address")?;
@@ -102,30 +114,43 @@ impl Mailer {
 
 impl Smtp {
     async fn send(&self, envelope: &Envelope, message: &[u8]) -> Result<(), String> {
+        let mut sent = self.try_once(envelope, message, false).await;
+        for pause in PAUSES {
+            if !matches!(sent, Err(Failed { is_for_now: true, .. })) {
+                break;
+            }
+            sleep(pause).await;
+            sent = self.try_once(envelope, message, true).await;
+        }
+        sent.map_err(|failed| failed.why)
+    }
+
+    async fn try_once(&self, envelope: &Envelope, message: &[u8], on_a_new_one: bool) -> Result<(), Failed> {
         let _turn = self.turns.acquire().await.map_err(|error| error.to_string())?;
         let sending = async {
-            let (mut connection, is_used) = match self.idle_connection().await {
-                Some(connection) => (connection, true),
-                None => (self.connect().await?, false),
-            };
-            match connection.send(envelope, message).await {
-                // "Not now", and so not taken: some servers want a new connection after a number of mails.
-                Err(error) if is_used && error.is_transient() => {
-                    connection = self.connect().await?;
-                    connection.send(envelope, message).await?;
+            let idle = self.idle_connection().await;
+            let mut connection = match idle {
+                Some(connection) if !on_a_new_one => connection,
+                // Closed first, or there would be one too many.
+                idle => {
+                    drop(idle);
+                    self.connect().await?
                 }
-                sent => drop(sent?),
-            }
+            };
+            connection.send(envelope, message).await?;
             self.idle.lock().unwrap_or_else(PoisonError::into_inner).push((Instant::now(), connection));
             Ok(())
         };
         let sent: Result<(), smtp::Error> =
-            timeout(LONGEST_SEND, sending).await.map_err(|_| "the mail server took too long")?;
+            timeout(LONGEST_SEND, sending).await.map_err(|_| "the mail server took too long".to_owned())?;
         // Only the number: a mail server's words often repeat the address, and could repeat a link.
-        sent.map_err(|error| match error.status() {
-            Some(code) => format!("the mail server said {code}"),
-            None if error.is_response() => "the mail server's answer can't be read".into(),
-            None => error.to_string(),
+        sent.map_err(|error| Failed {
+            is_for_now: error.is_transient(),
+            why: match error.status() {
+                Some(code) => format!("the mail server said {code}"),
+                None if error.is_response() => "the mail server's answer can't be read".into(),
+                None => error.to_string(),
+            },
         })
     }
 
@@ -156,13 +181,29 @@ impl Smtp {
     }
 }
 
+struct Failed {
+    /// The mail server said to come back later.
+    is_for_now: bool,
+    why: String,
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Self {
+        Failed { is_for_now: false, why }
+    }
+}
+
 /// What happened to an account, for the one who owns it.
 pub enum News {
-    /// With the names of the providers that can still sign in, and of those that were taken out.
+    /// With what people call the providers that can still sign in, and those that were taken out.
     PasswordReset {
         linked: Vec<String>,
         unlinked: Vec<String>,
     },
+    /// By the first code to an address that nobody had proven. With the ways in that were taken out.
+    TakenBack(Vec<String>),
+    /// With a code, where only a provider had proven the address. With what else opens the account.
+    CameWithCode(Vec<String>),
     PasswordChanged,
     EmailChanged,
     Linked(String),
@@ -228,6 +269,9 @@ impl Auth {
     /// For an account from before confirmation was on. It opens a reset, so whoever holds the inbox
     /// chooses the password, not whoever typed the address first.
     pub async fn mail_confirm(&self, address: &str, email: &str, user_id: String) {
+        if self.mailer.is_none() {
+            return;
+        }
         if let Err(full) = limits::count_asker(self.db.pool(), address).await {
             return full.log();
         }
@@ -235,13 +279,52 @@ impl Auth {
         self.later("confirm mail", async move { auth.send_confirm(&email, &user_id).await });
     }
 
-    pub fn mail_change_email(&self, email: String, user_id: String) {
+    /// Eight digits, never a link: they are for the page that is open already.
+    pub fn mail_code(&self, email: String, code: String) {
+        let (first, last) = code.split_at(4);
+        let mail = Mail {
+            subject: format!("Your code for {}", self.site()),
+            text: format!(
+                "Type this code where you asked for it:\n\n{first} {last}\n\n\
+                 It works for 10 minutes, once. Nobody from {} will ever ask you for it.\n\n\
+                 If you didn't ask for this, you can ignore it.",
+                self.site()
+            ),
+        };
+        let auth = self.clone();
+        self.later("code", async move { auth.send(&email, mail).await });
+    }
+
+    /// Names neither the organization nor who invites: anyone can call one what they like, and this server would
+    /// send their words to strangers.
+    pub fn mail_invitation(&self, email: String, token: String) {
+        let url = self.link("/invitation", &token);
+        let mail = Mail {
+            subject: format!("You are invited to {}", self.site()),
+            text: format!(
+                "Someone at {} wants to share an organization with you. Open this link to see which one:\n\n{url}\n\n\
+                 It works for 7 days, once, and only for this address.\n\n\
+                 If you didn't expect this, you can ignore it.",
+                self.site()
+            ),
+        };
+        let auth = self.clone();
+        self.later("invitation", async move { auth.send(&email, mail).await });
+    }
+
+    pub fn mail_change_email(&self, email: String, person: SignedIn, visit: Visit) {
         let auth = self.clone();
         self.later("change-email mail", async move {
             if let Some(user) = db::user_by_email(auth.db.pool(), &email).await? {
                 return auth.send_taken(&user, &email).await;
             }
-            let token = links::create(&mut *auth.db.pool().acquire().await?, Purpose::ChangeEmail, &email, Some(&user_id)).await?;
+            // A reset may have ended their session since the answer, and a link made now would outlive that.
+            let (mut tx, user) = match sessions::begin_change(&visit, &person).await {
+                Err(Refusal::SignedOut) => return Ok(()),
+                other => other?,
+            };
+            let token = links::create(&mut tx, Purpose::ChangeEmail, &email, Some(&user.id)).await?;
+            tx.commit().await?;
             let url = auth.link("/change-email/finish", &token);
             auth.send(&email, Mail {
                 subject: format!("Confirm your new email for {}", auth.site()),
@@ -391,15 +474,15 @@ fn already_have_one(auth: &Auth) -> Mail {
     }
 }
 
-/// Among what else opens an account: whoever had it before may know it.
-pub const PASSWORD: &str = "A password";
-
 /// Says what helps, not just what happened: a reset is no use to someone whose address was changed.
 fn notice(auth: &Auth, news: News) -> Mail {
     let site = auth.site();
     let reset = format!("{}/reset-password", auth.settings.url);
     let ask = format!("If that wasn't you, contact whoever runs {site} right away.");
     let reset_first = format!("If that wasn't you, reset your password: {reset}");
+    let mail_is_read = format!(
+        "If that wasn't you, someone can read your mail. Secure your inbox, then choose a new password: {reset}"
+    );
     let unlink_too = |provider: &str| {
         format!(
             "If that wasn't you: reset your password, sign in, and then unlink {provider} in your settings. \
@@ -410,7 +493,7 @@ fn notice(auth: &Auth, news: News) -> Mail {
         [] => String::new(),
         others => {
             let names = others.join(" and ");
-            let help = if others[0] == PASSWORD {
+            let help = if others[0] == A_PASSWORD {
                 "reset the password, sign in and unlink the rest"
             } else {
                 "sign in and unlink it"
@@ -420,19 +503,28 @@ fn notice(auth: &Auth, news: News) -> Mail {
     };
     let (what, help) = match news {
         News::PasswordReset { linked, unlinked } => {
-            let labels = |names: Vec<String>| names.iter().map(|name| auth.settings.label(name)).collect::<Vec<_>>();
-            let (linked, unlinked) = (labels(linked), labels(unlinked));
             let gone =
                 if unlinked.is_empty() { String::new() } else { format!(", and {} unlinked", unlinked.join(" and ")) };
             (
                 format!("Your password was set with a link from your inbox{gone}. Everyone was signed out."),
-                format!(
-                    "If that wasn't you, someone can read your mail. Secure your inbox, then choose a new password: \
-                     {reset}{}",
-                    still_open(&linked)
-                ),
+                mail_is_read + &still_open(&linked),
             )
         }
+        News::TakenBack(gone) => {
+            let gone = gone.iter().map(|way| if way == PASSWORD { "the old password" } else { way });
+            let gone = gone.collect::<Vec<_>>().join(" and ");
+            (
+                format!(
+                    "Someone signed in with a code from your inbox, for the first time. Everyone else was signed \
+                     out, and {gone} taken out."
+                ),
+                mail_is_read.clone(),
+            )
+        }
+        News::CameWithCode(open) => (
+            "Someone signed in to your account with a code from your inbox.".to_owned(),
+            mail_is_read.clone() + &still_open(&open),
+        ),
         News::PasswordChanged => {
             ("The password of your account was changed. Everyone else was signed out.".to_owned(), reset_first)
         }
