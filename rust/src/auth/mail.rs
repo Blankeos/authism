@@ -1,0 +1,272 @@
+//! The mails, and sending them. Always after the answer, so nobody can tell from it who has an account.
+
+use std::future::Future;
+
+use lettre::{
+    Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    message::{Mailbox, header::ContentType},
+    transport::smtp::authentication::Credentials,
+};
+
+use super::{
+    Auth,
+    db::{self, User},
+    limits,
+    links::{self, Purpose},
+    provider_list::Provider,
+    providers,
+    refusal::Refusal,
+    settings::{self, SmtpTls},
+};
+
+pub enum Mailer {
+    Terminal,
+    Smtp(Box<Smtp>),
+}
+
+pub struct Smtp {
+    transport: AsyncSmtpTransport<Tokio1Executor>,
+    from: Mailbox,
+}
+
+struct Mail {
+    subject: String,
+    text: String,
+}
+
+impl Mailer {
+    pub fn new(settings: &settings::Mail) -> Result<Self, String> {
+        let smtp = match settings {
+            settings::Mail::Terminal => return Ok(Mailer::Terminal),
+            settings::Mail::Smtp(smtp) => smtp,
+        };
+        let from = smtp.from.parse().map_err(|_| "SMTP_FROM must be an address, or Name <address>")?;
+        let builder = match smtp.tls {
+            SmtpTls::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&smtp.host),
+            SmtpTls::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(&smtp.host),
+            SmtpTls::None => Ok(AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&smtp.host)),
+        };
+        let mut builder = builder.map_err(|error| format!("SMTP_HOST can't be used: {error}"))?.port(smtp.port);
+        if let Some((user, password)) = &smtp.login {
+            builder = builder.credentials(Credentials::new(user.clone(), password.clone()));
+        }
+        Ok(Mailer::Smtp(Box::new(Smtp { transport: builder.build(), from })))
+    }
+
+    async fn send(&self, to: &str, mail: Mail) -> Result<(), String> {
+        match self {
+            Mailer::Terminal => {
+                println!("\nTo: {to}\nSubject: {}\n\n{}\n", mail.subject, mail.text);
+                Ok(())
+            }
+            Mailer::Smtp(smtp) => {
+                let (name, domain) = to.split_once('@').ok_or("not an address")?;
+                // Our own rules let it in, and they leave nothing a mail server could misread.
+                let to = Mailbox::new(None, Address::new_dangerous(name, domain));
+                let message = Message::builder()
+                    .from(smtp.from.clone())
+                    .to(to)
+                    .subject(mail.subject)
+                    .header(ContentType::TEXT_PLAIN)
+                    .body(mail.text)
+                    .map_err(|error| error.to_string())?;
+                smtp.transport.send(message).await.map(|_| ()).map_err(|error| error.to_string())
+            }
+        }
+    }
+}
+
+/// What happened to an account, for the one who owns it.
+pub enum News {
+    PasswordReset { linked: Vec<String> },
+    PasswordChanged,
+    EmailChanged,
+    Linked(&'static Provider),
+    Unlinked(&'static Provider),
+    Deleted,
+}
+
+impl Auth {
+    /// Answers a request to sign up: a link for a new address, and a hint for one we know.
+    pub fn mail_sign_up(&self, email: String) {
+        let auth = self.clone();
+        self.later("sign-up mail", async move {
+            match db::user_by_email(auth.db.pool(), &email).await? {
+                Some(user) if user.email_confirmed_at.is_none() && auth.settings.confirm_email => {
+                    // Counted as a reset, and quietly nothing when those are used up.
+                    if limits::count_mail_to(auth.db.pool(), Purpose::ResetPassword, &email).await.is_ok() {
+                        auth.send_confirm(&user).await?;
+                    }
+                    Ok(())
+                }
+                Some(_) => auth.send(&email, already_have_one(&auth)).await,
+                None => {
+                    let token = links::create(auth.db.pool(), Purpose::SignUp, &email, None).await?;
+                    let url = auth.link("/sign-up/finish", &token);
+                    auth.send(&email, Mail {
+                        subject: format!("Finish signing up for {}", auth.site()),
+                        text: format!(
+                            "Open this link to choose a password and finish signing up:\n\n{url}\n\n\
+                             It works for 24 hours, once.\n\n\
+                             If you didn't ask for this, you can ignore it: there is no account until the link is used."
+                        ),
+                    })
+                    .await
+                }
+            }
+        });
+    }
+
+    pub fn mail_reset(&self, email: String) {
+        let auth = self.clone();
+        self.later("reset mail", async move {
+            let Some(user) = db::user_by_email(auth.db.pool(), &email).await? else { return Ok(()) };
+            let token = links::create(auth.db.pool(), Purpose::ResetPassword, &email, Some(&user.id)).await?;
+            let url = auth.link("/reset-password/finish", &token);
+            auth.send(&email, Mail {
+                subject: format!("Choose a new password for {}", auth.site()),
+                text: format!(
+                    "Open this link to choose a new password:\n\n{url}\n\n\
+                     It works for 1 hour, once.\n\n\
+                     If you didn't ask for this, you can ignore it: your password stays as it is."
+                ),
+            })
+            .await
+        });
+    }
+
+    /// For an account from before confirmation was on. It opens a reset, so whoever holds the inbox
+    /// chooses the password, not whoever typed the address first.
+    pub async fn mail_confirm(&self, address: &str, user: User) {
+        if limits::count_mail(self.db.pool(), address, Purpose::ResetPassword, &user.email).await.is_err() {
+            return;
+        }
+        let auth = self.clone();
+        self.later("confirm mail", async move { auth.send_confirm(&user).await });
+    }
+
+    pub fn mail_change_email(&self, email: String, user_id: String) {
+        let auth = self.clone();
+        self.later("change-email mail", async move {
+            if db::user_by_email(auth.db.pool(), &email).await?.is_some() {
+                return auth.send(&email, already_have_one(&auth)).await;
+            }
+            let token = links::create(auth.db.pool(), Purpose::ChangeEmail, &email, Some(&user_id)).await?;
+            let url = auth.link("/change-email/finish", &token);
+            auth.send(&email, Mail {
+                subject: format!("Confirm your new email for {}", auth.site()),
+                text: format!(
+                    "Open this link, in the browser where you are signed in, to use this address from now on:\n\n{url}\n\n\
+                     It works for 1 hour, once.\n\n\
+                     If you didn't ask for this, you can ignore it: nothing changes."
+                ),
+            })
+            .await
+        });
+    }
+
+    /// Tells the owner. An address nobody has proven gets nothing: it may be a stranger's.
+    pub fn notify(&self, user: &User, news: News) {
+        if user.email_confirmed_at.is_none() || self.mailer.is_none() {
+            return;
+        }
+        let (auth, email, mail) = (self.clone(), user.email.clone(), notice(self, news));
+        self.later("notice", async move { auth.send(&email, mail).await });
+    }
+
+    async fn send_confirm(&self, user: &User) -> Result<(), Refusal> {
+        let token = links::create(self.db.pool(), Purpose::ResetPassword, &user.email, Some(&user.id)).await?;
+        let url = self.link("/reset-password/finish", &token);
+        self.send(&user.email, Mail {
+            subject: format!("Confirm your email for {}", self.site()),
+            text: format!(
+                "There is an account with this address, and nobody has confirmed it yet.\n\n\
+                 Open this link to confirm that it is yours by choosing a password:\n\n{url}\n\n\
+                 It works for 1 hour, once. Everyone who is signed in to the account now is signed out then.\n\n\
+                 If you don't know about this, you can ignore it."
+            ),
+        })
+        .await
+    }
+
+    async fn send(&self, to: &str, mail: Mail) -> Result<(), Refusal> {
+        match &self.mailer {
+            Some(mailer) => mailer.send(to, mail).await.map_err(Refusal::Internal),
+            None => Ok(()),
+        }
+    }
+
+    /// Runs after the answer. Nobody waits for it, and a failure only goes to the log.
+    fn later(&self, what: &'static str, work: impl Future<Output = Result<(), Refusal>> + Send + 'static) {
+        tokio::spawn(async move {
+            if let Err(Refusal::Internal(why)) = work.await {
+                eprintln!("auth: {what} not sent: {why}");
+            }
+        });
+    }
+
+    /// The token goes after `#`: browsers never send that part, so it stays out of access logs.
+    fn link(&self, path: &str, token: &str) -> String {
+        format!("{}{path}#token={token}", self.settings.url)
+    }
+
+    fn site(&self) -> &str {
+        self.settings.url.split_once("://").map_or("", |(_, host)| host)
+    }
+}
+
+fn already_have_one(auth: &Auth) -> Mail {
+    let url = &auth.settings.url;
+    Mail {
+        subject: format!("You already have an account at {}", auth.site()),
+        text: format!(
+            "Someone, probably you, wanted to use this address at {}. It already has an account.\n\n\
+             Sign in here: {url}/sign-in\n\n\
+             If that wasn't you, you can ignore this.",
+            auth.site()
+        ),
+    }
+}
+
+/// Says what helps, not just what happened: a reset is no use to someone whose address was changed.
+fn notice(auth: &Auth, news: News) -> Mail {
+    let site = auth.site();
+    let reset = format!("{}/reset-password", auth.settings.url);
+    let ask = format!("If that wasn't you, contact whoever runs {site} right away.");
+    let (what, help) = match news {
+        News::PasswordReset { linked } if linked.is_empty() => (
+            "The password of your account was set with a link from your inbox. Everyone was signed out.".to_owned(),
+            format!("If that wasn't you, someone can read your mail. Secure your inbox, then choose a new password: {reset}"),
+        ),
+        News::PasswordReset { linked } => {
+            let names: Vec<_> = linked.iter().filter_map(|name| providers::named(name)).map(|one| one.label).collect();
+            let names = names.join(" and ");
+            (
+                "The password of your account was set with a link from your inbox. Everyone was signed out.".to_owned(),
+                format!(
+                    "Still linked, and able to sign in: {names}. If you don't know that account, unlink it in your settings.\n\n\
+                     If the new password wasn't you, someone can read your mail. Secure your inbox, then choose a new one: {reset}"
+                ),
+            )
+        }
+        News::PasswordChanged => (
+            "The password of your account was changed. Everyone else was signed out.".to_owned(),
+            format!("If that wasn't you, reset your password: {reset}"),
+        ),
+        News::EmailChanged => ("The email of your account was changed to another address.".to_owned(), ask),
+        News::Linked(provider) => (
+            format!("A {} account was linked to your account, and can sign in to it now.", provider.label),
+            format!(
+                "If that wasn't you: reset your password, sign in, and then unlink {} in your settings. \
+                 A reset alone leaves it linked.\n\n{reset}",
+                provider.label
+            ),
+        ),
+        News::Unlinked(provider) => (
+            format!("{} was unlinked from your account, and can't sign in to it any more.", provider.label),
+            format!("If that wasn't you, reset your password: {reset}"),
+        ),
+        News::Deleted => ("Your account was deleted.".to_owned(), ask),
+    };
+    Mail { subject: format!("About your account at {site}"), text: format!("{what}\n\n{help}") }
+}
