@@ -177,7 +177,7 @@ export class Providers {
           return Response.json({ error: "invalid_grant" }, { status: name === "github" ? 200 : 400 })
         }
       }
-      if (provider.discover && address === this.at(`${ANSWERS[name]!.discovery.issuer}/.well-known/openid-configuration`)) {
+      if (provider.discover && address === this.at(`${provider.issuer}/.well-known/openid-configuration`)) {
         this.discoveries++
         if (this.silent) return new Promise(() => {})
         return Response.json(ANSWERS[name]!.discovery)
