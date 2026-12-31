@@ -4,6 +4,7 @@
 //	settings, err := auth.ReadSettings(os.Getenv)
 //	a, err := auth.New(settings, db)
 //	defer a.Close()
+//	mux.Handle("/auth", a.Handler())
 //	mux.Handle("/auth/", a.Handler())
 //	mux.Handle("POST /api/notes", a.SameSiteOnly(a.RequireUser(notes)))
 package auth
@@ -15,14 +16,19 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
 	"runtime/debug"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 type Auth struct {
 	settings *Settings
 	db       *sql.DB
+	turn     chan struct{} // SQLite only: one transaction at a time, in the order they came
 	common   commonPasswords
 	hasher   *hasher
 	key      ed25519.PrivateKey // nil without the token add-on
@@ -45,6 +51,11 @@ func New(settings *Settings, db *sql.DB) (*Auth, error) {
 	if settings.confirm == "" {
 		return nil, errors.New("the settings must come from ReadSettings")
 	}
+	if strings.HasPrefix(settings.DatabaseURL, "file:") {
+		a.turn = make(chan struct{}, 1)
+	}
+	// Without this, Go ends the program when it writes a line and nobody reads its log any more.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	if settings.token != nil {
 		a.key = ed25519.NewKeyFromSeed(settings.token.seed)
 	}
@@ -135,7 +146,7 @@ func (a *Auth) doJob(job job) {
 	report(job.what, err)
 }
 
-// Handler answers everything under /auth. Mount it at "/auth/".
+// Handler answers everything under /auth. Mount it at "/auth" and at "/auth/": Go's router tells them apart.
 func (a *Auth) Handler() http.Handler {
 	endpoints := http.NewServeMux()
 	on := func(pattern string, h handler) { endpoints.Handle(pattern, a.guard(h)) }
@@ -143,10 +154,13 @@ func (a *Auth) Handler() http.Handler {
 	endpoints.Handle("/", nothing)
 
 	on("GET /auth/methods", a.getMethods)
-	on("GET /auth/session", a.getSession)
+	on("GET /auth", a.getSession)
 	on("POST /auth/sign-up", a.postSignUp)
 	on("POST /auth/sign-up/finish", a.postSignUpFinish)
 	on("POST /auth/sign-in", a.postSignIn)
+	on("POST /auth/sign-in/code", a.postCode)
+	on("POST /auth/sign-in/code/finish", a.postCodeFinish)
+	on("POST /auth/sign-in/token", a.postAppSignIn)
 	on("POST /auth/sign-out", a.postSignOut)
 	on("POST /auth/reset-password", a.postReset)
 	on("POST /auth/reset-password/finish", a.postResetFinish)
@@ -159,11 +173,29 @@ func (a *Auth) Handler() http.Handler {
 	on("POST /auth/email", a.postEmail)
 	on("POST /auth/email/finish", a.postEmailFinish)
 	on("DELETE /auth/user", a.deleteUser)
-	on("DELETE /auth/identities/{provider}", a.deleteIdentity)
 
-	on("POST /auth/{provider}/start", a.postStart)
-	on("GET /auth/{provider}/callback", a.getCallback)
-	endpoints.Handle("POST /auth/{provider}/callback", a.answer(a.postCallback)) // checks for itself
+	on("GET /auth/sign-in/{provider}", a.leaveToSignIn)
+	on("GET /auth/sign-in/{provider}/callback", a.getCallback)
+	endpoints.Handle("POST /auth/sign-in/{provider}/callback", a.answer(a.postCallback)) // checks for itself
+	on("POST /auth/providers/{provider}", a.postProvider)
+	on("GET /auth/providers/{provider}", a.leaveToLink)
+	on("POST /auth/providers/{provider}/finish", a.postAppLink)
+	on("DELETE /auth/providers/{provider}", a.deleteProvider)
+
+	organized := func(pattern string, h handler) { on(pattern, a.organized(h)) }
+	organized("GET /auth/organizations", a.getOrganizations)
+	organized("POST /auth/organizations", a.postOrganizations)
+	organized("GET /auth/organizations/{organization}", a.getOrganization)
+	organized("POST /auth/organizations/{organization}", a.postOrganization)
+	organized("DELETE /auth/organizations/{organization}", a.deleteOrganization)
+	organized("GET /auth/organizations/{organization}/members", a.getMembers)
+	organized("POST /auth/organizations/{organization}/members/{user}", a.postMember)
+	organized("DELETE /auth/organizations/{organization}/members/{user}", a.deleteMember)
+	organized("GET /auth/organizations/{organization}/invitations", a.getInvitations)
+	organized("POST /auth/organizations/{organization}/invitations", a.postInvitations)
+	organized("DELETE /auth/organizations/{organization}/invitations/{invitation}", a.deleteInvitation)
+	organized("POST /auth/invitation", a.postInvitation)
+	organized("POST /auth/invitation/finish", a.postInvitationFinish)
 
 	if a.key != nil {
 		on("POST /auth/token", a.postToken)
@@ -178,7 +210,8 @@ func (a *Auth) Handler() http.Handler {
 	})
 }
 
-// SameSiteOnly refuses changes that another site asks for. Put it on your own endpoints too.
+// SameSiteOnly refuses changes that another site asks for, and pages that pass for a phone app. Put it on
+// your own endpoints too, also on those that change nothing.
 func (a *Auth) SameSiteOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := a.checkSite(r); err != nil {

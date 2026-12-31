@@ -59,6 +59,39 @@ func (a *Auth) forgive(ctx context.Context, keys ...string) {
 	})
 }
 
+// countCode is said openly: every address gets a code, so this tells nothing about an account. The first
+// is by who asks, so that one stranger can't use up the owner's codes.
+func (a *Auth) countCode(ctx context.Context, network, email string) error {
+	if err := count(ctx, a.db, codeKey(network, email), 5, hour); err != nil {
+		return err
+	}
+	return count(ctx, a.db, "mail:sign_in:"+email, 10, hour)
+}
+
+func codeKey(network, email string) string { return "mail:sign_in:" + email + ":" + network }
+
+func (a *Auth) forgiveCode(ctx context.Context, network, email string) {
+	a.forgive(ctx, codeKey(network, email))
+}
+
+// countTry gives each code five tries. After them it is as good as gone, and the address is still counted.
+func (a *Auth) countTry(ctx context.Context, network, browser string) error {
+	if err := look(ctx, a.db, "sign_in_address:"+network, 100); err != nil {
+		return err
+	}
+	inTime, err := fits(ctx, a.db, "code:"+hashSecret(browser), 5, codeLives)
+	if err != nil {
+		return err
+	}
+	if err := count(ctx, a.db, "sign_in_address:"+network, 100, 15*minute); err != nil {
+		return err
+	}
+	if !inTime {
+		return invalidCode()
+	}
+	return nil
+}
+
 // countAsker is for every request that may send a mail.
 func (a *Auth) countAsker(ctx context.Context, network string) error {
 	return count(ctx, a.db, "mail_address:"+network, 20, hour)
@@ -72,7 +105,12 @@ func (a *Auth) countChange(ctx context.Context, userID, email string) error {
 // hasRoom says whether one more mail of this kind may go to this inbox. Ask only when it would really
 // go out: a stranger could use up mails that nobody gets, and the owner would get no link.
 func hasRoom(ctx context.Context, q queryer, kind, email string) (bool, error) {
-	err := count(ctx, q, "mail:"+kind+":"+email, 5, hour)
+	return fits(ctx, q, "mail:"+kind+":"+email, 5, hour)
+}
+
+// fits counts, and says whether it was still within the limit.
+func fits(ctx context.Context, q queryer, key string, most, seconds int64) (bool, error) {
+	err := count(ctx, q, key, most, seconds)
 	if _, full := errors.AsType[*refusal](err); full {
 		return false, nil
 	}
@@ -87,6 +125,22 @@ func (a *Auth) countSignUp(ctx context.Context, network string) error {
 // id, or the hash of a link: nobody else can fill it up.
 func (a *Auth) countPassword(ctx context.Context, who string) error {
 	return count(ctx, a.db, "set_password:"+who, 10, hour)
+}
+
+func (a *Auth) countOrganization(ctx context.Context, userID string) error {
+	return count(ctx, a.db, "organization:"+userID, 20, day)
+}
+
+// countInvitation counts by who invites, whatever organization it is for: otherwise an account is all it
+// takes to fill a stranger's inbox.
+func (a *Auth) countInvitation(ctx context.Context, userID, network, email string) error {
+	if err := count(ctx, a.db, "mail:invitation:"+userID+":"+email, 5, hour); err != nil {
+		return err
+	}
+	if err := count(ctx, a.db, "invite:"+userID, 50, day); err != nil {
+		return err
+	}
+	return count(ctx, a.db, "invite_address:"+network, 100, day)
 }
 
 func (a *Auth) countStart(ctx context.Context, network string) error {

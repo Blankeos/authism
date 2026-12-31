@@ -1,7 +1,7 @@
 // A small app around the auth: its pages, one endpoint of its own, and /auth.
 //
 //	go run .         starts it
-//	go run . setup   makes the tables in DATABASE_URL, once
+//	go run . setup   makes the tables in DATABASE_URL that are not there yet
 package main
 
 import (
@@ -61,6 +61,7 @@ func serve() error {
 	defer a.Close()
 
 	mux := http.NewServeMux()
+	mux.Handle("/auth", a.Handler())
 	mux.Handle("/auth/", a.Handler())
 	// Your own endpoints use the same two checks.
 	mux.Handle("/api/hello", a.SameSiteOnly(a.RequireUser(http.HandlerFunc(hello))))
@@ -155,11 +156,30 @@ func setup() error {
 		return err
 	}
 	defer db.Close()
-	file := "../schema/postgres.sql"
-	if strings.HasPrefix(settings.DatabaseURL, "file:") {
-		file = "../schema/sqlite.sql"
+	if err := db.Ping(); err != nil {
+		return err
 	}
-	schema, err := os.ReadFile(file)
+	kind := "postgres"
+	if strings.HasPrefix(settings.DatabaseURL, "file:") {
+		kind = "sqlite"
+	}
+	if err := makeLevel(db, kind, "1-sign-in", "auth_account"); err != nil {
+		return err
+	}
+	if settings.Organizations() {
+		return makeLevel(db, kind, "2-organizations", "auth_organization")
+	}
+	return nil
+}
+
+// makeLevel runs one file of the schema, unless its tables are there.
+func makeLevel(db *sql.DB, kind, level, table string) error {
+	if rows, err := db.Query("SELECT 1 FROM " + table + " WHERE 1 = 0"); err == nil {
+		rows.Close()
+		fmt.Println(level + ": already there.")
+		return nil
+	}
+	schema, err := os.ReadFile(filepath.Join("../schema", kind, level+".sql"))
 	if err != nil {
 		return err
 	}
@@ -174,7 +194,7 @@ func setup() error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	fmt.Println("The tables are ready.")
+	fmt.Println(level + ": ready.")
 	return nil
 }
 

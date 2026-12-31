@@ -30,7 +30,9 @@ type person struct {
 	picture *string
 }
 
-func (a *Auth) callbackURL(p *provider) string { return a.settings.URL + "/auth/" + p.id + "/callback" }
+func (a *Auth) callbackURL(p *provider) string {
+	return a.settings.URL + "/auth/sign-in/" + p.id + "/callback"
+}
 
 // at is the address itself, or the same one at the server that plays every provider in a test.
 func (a *Auth) at(address string) string {
@@ -52,8 +54,7 @@ func (a *Auth) goTo(ctx context.Context, p *provider, state, verifier, nonce str
 		q["scope"] = p.Scope
 	}
 	if p.PKCE {
-		challenge := sha256.Sum256([]byte(verifier))
-		q["code_challenge"], q["code_challenge_method"] = base64.RawURLEncoding.EncodeToString(challenge[:]), "S256"
+		q["code_challenge"], q["code_challenge_method"] = challengeOf(verifier), "S256"
 	}
 	if p.Nonce {
 		q["nonce"] = nonce
@@ -90,12 +91,13 @@ func (a *Auth) ask(ctx context.Context, p *provider, code, verifier, nonce strin
 	if t["token"], err = a.tradeCode(ctx, p, code, verifier, callback); err != nil {
 		return nil, err
 	}
+	if t.text("token.access_token") == "" {
+		return nil, errors.New("no access token") // some refuse a code with status 200
+	}
 	if p.Issuer != nil {
 		if t["claims"], err = p.readIDToken(t.text("token.id_token"), nonce); err != nil {
 			return nil, err
 		}
-	} else if t.text("token.access_token") == "" {
-		return nil, errors.New("no access token") // some refuse a code with status 200
 	}
 	for _, request := range p.Requests {
 		if t[request.name], err = a.request(ctx, p, &request.value, t); err != nil {
