@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -66,7 +67,7 @@ func (a *Auth) deleteSessions(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	err = a.inTx(ctx, func(tx *sql.Tx) error {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if _, err := hold(ctx, tx, who); err != nil {
 			return err
 		}
@@ -89,7 +90,7 @@ func (a *Auth) deleteSession(w http.ResponseWriter, r *http.Request) error {
 	if !isPrintable(id) {
 		return notFound()
 	}
-	err = a.inTx(ctx, func(tx *sql.Tx) error {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if _, err := hold(ctx, tx, who); err != nil {
 			return err
 		}
@@ -97,10 +98,11 @@ func (a *Auth) deleteSession(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if n, err := done.RowsAffected(); n == 0 {
-			return errors.Join(err, notFound())
+		n, err := done.RowsAffected()
+		if err == nil && n == 0 {
+			return notFound()
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return err
@@ -140,7 +142,7 @@ func (a *Auth) postPassword(w http.ResponseWriter, r *http.Request) error {
 
 	var user *userRow
 	var made *newSession
-	err = a.inTx(ctx, func(tx *sql.Tx) (err error) {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		if user, err = hold(ctx, tx, who); err != nil {
 			return err
 		}
@@ -205,7 +207,7 @@ func (a *Auth) postEmailFinish(w http.ResponseWriter, r *http.Request) error {
 
 	var old, user *userRow
 	var made *newSession
-	err = a.inTx(ctx, func(tx *sql.Tx) (err error) {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		if old, err = hold(ctx, tx, who); err != nil {
 			return err
 		}
@@ -241,7 +243,7 @@ func (a *Auth) deleteUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var user *userRow
-	err = a.inTx(ctx, func(tx *sql.Tx) (err error) {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		if user, err = hold(ctx, tx, who); err != nil {
 			return err
 		}
@@ -266,7 +268,7 @@ func (a *Auth) deleteIdentity(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var user *userRow
-	err = a.inTx(ctx, func(tx *sql.Tx) (err error) {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		if user, err = hold(ctx, tx, who); err != nil {
 			return err
 		}

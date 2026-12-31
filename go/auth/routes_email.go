@@ -87,7 +87,7 @@ func (a *Auth) signUpNow(w http.ResponseWriter, r *http.Request) error {
 
 	var user *userRow
 	var made *newSession
-	err = a.inTx(ctx, func(tx *sql.Tx) (err error) {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		if user, err = addUser(ctx, tx, email, nil, name, &hash); err != nil {
 			return err
 		}
@@ -131,7 +131,7 @@ func (a *Auth) postSignUpFinish(w http.ResponseWriter, r *http.Request) error {
 
 	var user *userRow
 	var made *newSession
-	err = a.inTx(ctx, func(tx *sql.Tx) (err error) {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		// The user first: its unique email makes two links for one address wait here, before
 		// either holds a link the other needs.
 		confirmed := now()
@@ -183,6 +183,9 @@ func (a *Auth) postSignIn(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if user == nil { // the hash changed both times
+		return wrongPassword()
+	}
 	if err := a.forgiveSignIn(ctx, network, email); err != nil {
 		return err
 	}
@@ -222,7 +225,7 @@ func (a *Auth) tryPassword(ctx context.Context, r *http.Request, email, password
 
 	var user *userRow
 	var made *newSession
-	err = a.inTx(ctx, func(tx *sql.Tx) (err error) {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		// Only while the hash is still the one just checked: a reset may have come in between.
 		user, err = scanUser(tx.QueryRowContext(ctx, `
 			UPDATE auth_user SET password_hash = $1, updated_at = $2 WHERE id = $3 AND password_hash = $4
@@ -278,7 +281,7 @@ func (a *Auth) postResetFinish(w http.ResponseWriter, r *http.Request) error {
 
 	var user *userRow
 	var linked []string
-	err = a.inTx(ctx, func(tx *sql.Tx) (err error) {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		// The address must still be the account's: a link to an old inbox opens nothing.
 		user, err = scanUser(tx.QueryRowContext(ctx, `
 			UPDATE auth_user SET password_hash = $1, updated_at = $2 WHERE id = $3 AND email = $4
@@ -312,13 +315,12 @@ func (a *Auth) postResetFinish(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := a.forgiveReset(ctx, networkOf(a.addressOf(r)), user.email); err != nil {
-		return err
-	}
 	for i, name := range linked {
 		linked[i] = labelOf(name)
 	}
 	a.mailNotice(user, "Your password was changed.", emails.AdviceReset, linked...)
+	// Done already, so a failure here must not look like one.
+	report("the count of wrong passwords stays", a.forgiveReset(ctx, networkOf(a.addressOf(r)), user.email))
 	a.clearSession(w)
 	return answerOK(w)
 }

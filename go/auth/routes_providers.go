@@ -207,7 +207,7 @@ func addIdentity(ctx context.Context, tx *sql.Tx, p *provider, who *person, user
 // comeIn knows people by the provider's permanent id, never by email: a matching address proves
 // nothing about who owns the account. No session comes back when the account must confirm first.
 func (a *Auth) comeIn(ctx context.Context, r *http.Request, p *provider, who *person) (user *userRow, made *newSession, err error) {
-	err = a.inTx(ctx, func(tx *sql.Tx) error {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		owner, err := identityOwner(ctx, tx, p, who)
 		if err != nil {
 			return err
@@ -239,8 +239,12 @@ func (a *Auth) comeIn(ctx context.Context, r *http.Request, p *provider, who *pe
 			if user == nil {
 				return accountExists
 			}
-			if added, err := addIdentity(ctx, tx, p, who, user.id); err != nil || !added {
-				return errors.Join(err, accountExists)
+			added, err := addIdentity(ctx, tx, p, who, user.id)
+			if err != nil {
+				return err
+			}
+			if !added {
+				return accountExists
 			}
 		}
 		made, err = a.makeSession(ctx, tx, r, user.id)
@@ -260,7 +264,7 @@ func (a *Auth) linkTo(w http.ResponseWriter, r *http.Request, p *provider, who *
 	}
 	var user *userRow
 	added := false
-	err = a.inTx(ctx, func(tx *sql.Tx) (err error) {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		if user, err = hold(ctx, tx, person); err != nil {
 			return err
 		}

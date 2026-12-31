@@ -16,13 +16,17 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func (a *Auth) inTx(ctx context.Context, work func(tx *sql.Tx) error) error {
+// inTx finishes what it starts, also when the browser leaves: a commit cut off halfway could change
+// a password while we think it failed, and tell nobody.
+func (a *Auth) inTx(ctx context.Context, work func(ctx context.Context, tx *sql.Tx) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() // does nothing after a commit
-	if err := work(tx); err != nil {
+	if err := work(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()
