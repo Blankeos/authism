@@ -194,7 +194,6 @@ const BREAKS: Break[] = [
     ["limits", `forgive(["sign_in:$email:$network"])`, `forgive(["sign_in:$email:$network"])?`], ["limits", `"mail:reset_password:$email"])`, `"mail:reset_password:$email"])?`],
     ["accounts", "forgive_sign_in(v.network(), who)", "forgive_sign_in(v.network(), who)?"], ["accounts", "forgive_reset(v.network(), link.email)", "forgive_reset(v.network(), link.email)?"]),
   b("trouble", "an address in the log", ["mail", "the mail server said $said", "the mail server said $said to $to"]),
-  b("trouble", "ten mails at once", ["main", "MAILS_AT_ONCE: u64 = 4", "MAILS_AT_ONCE: u64 = 10"]),
   b("trouble", "waiting mails are lost on the way out", ["links", "now() > at + LAST_MAILS", "now() >= at"]),
   b("settings", "spaces belong to a setting", ["settings", "let value = std.text.trim(raw)", "let value = raw.clone()"]),
   b("settings", "mail settings without a server", ["settings", `if setting("SMTP_HOST") is .None {`, "if false {"]),
