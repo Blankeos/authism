@@ -32,6 +32,13 @@ func (a *Auth) inTx(ctx context.Context, work func(ctx context.Context, tx *sql.
 	return tx.Commit()
 }
 
+// afterwards is for what follows a change that is saved: trouble here is logged, and undoes nothing.
+func (a *Auth) afterwards(ctx context.Context, trouble string, work func(ctx context.Context) error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	report(trouble, work(ctx))
+}
+
 type userRow struct {
 	id           string
 	email        string // "" for none
@@ -89,21 +96,32 @@ func touchUser(ctx context.Context, tx *sql.Tx, id string) (*userRow, error) {
 		"UPDATE auth_user SET updated_at = $1 WHERE id = $2 RETURNING "+userColumns, now(), id))
 }
 
-func linkedProviders(ctx context.Context, q queryer, userID string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, "SELECT provider FROM auth_identity WHERE user_id = $1 ORDER BY provider", userID)
+type identity struct{ provider, id string }
+
+func identitiesOf(ctx context.Context, q queryer, userID string) ([]identity, error) {
+	rows, err := q.QueryContext(ctx, "SELECT provider, provider_user_id FROM auth_identity WHERE user_id = $1 ORDER BY provider", userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	names := []string{}
+	var found []identity
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+		var one identity
+		if err := rows.Scan(&one.provider, &one.id); err != nil {
 			return nil, err
 		}
-		names = append(names, name)
+		found = append(found, one)
 	}
-	return names, rows.Err()
+	return found, rows.Err()
+}
+
+func linkedProviders(ctx context.Context, q queryer, userID string) ([]string, error) {
+	identities, err := identitiesOf(ctx, q, userID)
+	names := []string{}
+	for _, one := range identities {
+		names = append(names, one.provider)
+	}
+	return names, err
 }
 
 // isTaken recognises a unique key that was violated, without importing a driver.

@@ -17,16 +17,43 @@ type link struct {
 }
 
 // makeLink stores a token's hash and returns the token, for a mail only.
-func (a *Auth) makeLink(ctx context.Context, purpose, email string, userID *string) (string, error) {
+func makeLink(ctx context.Context, q queryer, purpose, email string, userID *string) (string, error) {
 	lasts := int64(hour)
 	if purpose == signUp {
 		lasts = day
 	}
 	token, time := newSecret(), now()
-	_, err := a.db.ExecContext(ctx, `
+	_, err := q.ExecContext(ctx, `
 		INSERT INTO auth_token (token_hash, purpose, email, user_id, created_at, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6)`, hashSecret(token), purpose, email, userID, time, time+lasts)
 	return token, err
+}
+
+// makeCountedLink returns "" when this inbox got enough of them. The count and the link are saved
+// together or not at all: a count without its link would shut the owner out. When the account is deleted
+// meanwhile, the link belongs to the address alone, like the ones that were there before.
+func (a *Auth) makeCountedLink(ctx context.Context, purpose, email string, userID *string) (token string, err error) {
+	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if userID != nil {
+			user, err := touchUser(ctx, tx, *userID)
+			if err != nil {
+				return err
+			}
+			if user == nil {
+				userID = nil
+			}
+		}
+		room, err := hasRoom(ctx, tx, purpose, email)
+		if err != nil || !room {
+			return err
+		}
+		token, err = makeLink(ctx, tx, purpose, email, userID)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return token, nil
 }
 
 // findLink looks at a link without using it up.

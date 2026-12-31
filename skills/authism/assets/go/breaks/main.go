@@ -6,6 +6,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -25,13 +26,18 @@ func main() {
 	onPostgres := database != "" && database != "sqlite"
 
 	var chosen []flaw
+	var stale error
 	for _, f := range flaws {
 		if _, err := broken(f); err != nil {
-			log.Fatal(err)
+			stale = errors.Join(stale, err)
 		}
 		if strings.Contains(f.name, part) && (onPostgres || !f.postgres) {
 			chosen = append(chosen, f)
 		}
+	}
+
+	if stale != nil {
+		log.Fatal(stale)
 	}
 
 	// Without this, a broken machine would look like a very good suite.

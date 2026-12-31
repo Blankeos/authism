@@ -52,9 +52,6 @@ func (a *Auth) postStart(w http.ResponseWriter, r *http.Request) error {
 	if !isPathHere(returnTo) {
 		return badRequest()
 	}
-	if err := a.countStart(ctx, networkOf(a.addressOf(r))); err != nil {
-		return err
-	}
 	var userID *string
 	if body.Link != nil && *body.Link {
 		who, err := a.needFreshUser(w, r)
@@ -64,6 +61,9 @@ func (a *Auth) postStart(w http.ResponseWriter, r *http.Request) error {
 		userID = &who.user.id
 	}
 
+	if err := a.countStart(ctx, networkOf(a.addressOf(r))); err != nil {
+		return err
+	}
 	state, verifier, nonce, browser := newSecret(), newSecret(), newSecret(), newSecret()
 	address, err := a.goTo(ctx, p, state, verifier, nonce)
 	if err != nil {
@@ -74,6 +74,11 @@ func (a *Auth) postStart(w http.ResponseWriter, r *http.Request) error {
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		hashSecret(state), hashSecret(browser), p.id, verifier, nonce, returnTo, userID, now()+10*minute)
 	if err != nil {
+		if userID != nil { // the account may have been deleted a moment ago
+			if _, gone := a.needUser(w, r); gone != nil {
+				return gone
+			}
+		}
 		return err
 	}
 	a.setCookie(w, a.flowCookie(), browser, 10*minute)
@@ -92,9 +97,13 @@ type flow struct {
 }
 
 func (a *Auth) getCallback(w http.ResponseWriter, r *http.Request) error {
-	p, _ := a.provider(r.PathValue("provider"))
-	if p == nil {
+	p, known := a.provider(r.PathValue("provider"))
+	// A look with HEAD, as some previews and scanners do, must not use the visit up.
+	if !known || r.Method == http.MethodHead {
 		return notFound()
+	}
+	if p == nil {
+		return methodOff()
 	}
 	visit, err := a.useFlow(r, p)
 	a.setCookie(w, a.flowCookie(), "", -1)
@@ -126,17 +135,27 @@ func (a *Auth) getCallback(w http.ResponseWriter, r *http.Request) error {
 func withError(path string, code failed) string {
 	path, fragment, hasFragment := strings.Cut(path, "#")
 	path, query, _ := strings.Cut(path, "?")
-	kept := ""
-	for part := range strings.SplitSeq(query, "&") {
-		if name, _, _ := strings.Cut(part, "="); part != "" && name != "error" {
-			kept += part + "&"
-		}
-	}
-	path += "?" + kept + "error=" + string(code)
+	path += "?" + without(query, func(name string) bool { return name == "error" }) + "error=" + string(code)
 	if hasFragment {
 		path += "#" + fragment
 	}
 	return path
+}
+
+// without leaves the fields that drop picks out of a query. The others stay as they were written, each
+// with an & after it, ready for more.
+func without(query string, drop func(name string) bool) string {
+	kept := ""
+	for part := range strings.SplitSeq(query, "&") {
+		name, _, _ := strings.Cut(part, "=")
+		if plain, err := url.QueryUnescape(name); err == nil {
+			name = plain
+		}
+		if part != "" && !drop(name) {
+			kept += part + "&"
+		}
+	}
+	return kept
 }
 
 // useFlow finds the visit this browser started, and uses it up. Another browser doesn't.
@@ -159,7 +178,7 @@ func (a *Auth) useFlow(r *http.Request, p *provider) (*flow, error) {
 func (a *Auth) finishVisit(w http.ResponseWriter, r *http.Request, p *provider, visit *flow) error {
 	ctx, query := r.Context(), r.URL.Query()
 	if query.Has("error") {
-		if query.Get("error") == "access_denied" {
+		if said := query.Get("error"); said == "access_denied" || slices.Contains(p.Cancelled, said) {
 			return cancelled
 		}
 		return wentWrong
@@ -189,7 +208,7 @@ func (a *Auth) finishVisit(w http.ResponseWriter, r *http.Request, p *provider, 
 		}
 		return mustConfirmFirst
 	}
-	a.sendSession(w, made)
+	a.signIn(w, r, made)
 	return nil
 }
 
@@ -232,7 +251,6 @@ func (a *Auth) comeIn(ctx context.Context, r *http.Request, p *provider, who *pe
 
 func (a *Auth) comeInOnce(ctx context.Context, r *http.Request, p *provider, who *person) (user *userRow, made *newSession, err error) {
 	joined := false
-	var others []string
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		owner, err := identityOwner(ctx, tx, p, who)
 		if err != nil {
@@ -264,19 +282,20 @@ func (a *Auth) comeInOnce(ctx context.Context, r *http.Request, p *provider, who
 			if !added { // known by now, or the account has another one of this provider
 				return accountExists
 			}
-			if others, err = linkedProviders(ctx, tx, user.id); err != nil {
-				return err
-			}
 		}
-		made, err = a.makeSession(ctx, tx, r, user.id)
+		made, err = a.makeSession(ctx, tx, r, user.id, &p.id)
 		return err
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	if joined {
-		others = slices.DeleteFunc(others, func(id string) bool { return id == p.id })
-		a.mailNotice(user, p.Name+" was linked to your account, because it has the same email.", emails.AdviceUnlink, a.namesOf(others)...)
+		others := slices.DeleteFunc(slices.Clone(made.providers), func(id string) bool { return id == p.id })
+		names := a.namesOf(others)
+		if user.passwordHash != nil { // whoever had the account before may know it
+			names = slices.Insert(names, 0, emails.Password)
+		}
+		a.mailNotice(user, p.Name+" was linked to your account, because it has the same email.", emails.AdviceUnlink, names...)
 	}
 	return user, made, nil
 }
@@ -353,13 +372,20 @@ func (a *Auth) linkTo(w http.ResponseWriter, r *http.Request, p *provider, who *
 // postCallback is for a provider that comes back with a form, as another site's POST. That brings no
 // cookies, so it only turns into the usual visit, which does all the checking.
 func (a *Auth) postCallback(w http.ResponseWriter, r *http.Request) error {
-	p, _ := a.provider(r.PathValue("provider"))
+	p, known := a.provider(r.PathValue("provider"))
 	if p == nil || !p.FormPost {
-		return a.checked(func(http.ResponseWriter, *http.Request) error { return notFound() })(w, r)
+		no := notFound()
+		if known && p == nil {
+			no = methodOff()
+		}
+		return a.checked(func(http.ResponseWriter, *http.Request) error { return no })(w, r)
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, largestBody+1))
-	if err != nil || len(body) > largestBody {
+	if err != nil {
 		return badRequest()
+	}
+	if len(body) > largestBody {
+		return tooLarge()
 	}
 	form, _ := url.ParseQuery(string(body)) // what can be read of it is enough
 	next := map[string]string{}

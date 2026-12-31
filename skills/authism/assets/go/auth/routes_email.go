@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"authism/auth/emails"
@@ -32,7 +33,7 @@ func (a *Auth) postSignUp(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := a.countMail(r.Context(), networkOf(a.addressOf(r)), signUp, email); err != nil {
+	if err := a.countAsker(r.Context(), networkOf(a.addressOf(r))); err != nil {
 		return err
 	}
 	return answerFirst(w, func() { a.mailSignUp(email) })
@@ -101,7 +102,7 @@ func (a *Auth) signUpNow(w http.ResponseWriter, r *http.Request) error {
 		if user == nil {
 			return emailTaken()
 		}
-		made, err = a.makeSession(ctx, tx, r, user.id)
+		made, err = a.makeSession(ctx, tx, r, user.id, nil)
 		return err
 	})
 	if err != nil {
@@ -131,6 +132,9 @@ func (a *Auth) postSignUpFinish(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := a.countPassword(ctx, hashSecret(*body.Token)); err != nil {
+		return err
+	}
 	hash, err := a.hasher.hash(ctx, *body.Password)
 	if err != nil {
 		return err
@@ -154,7 +158,7 @@ func (a *Auth) postSignUpFinish(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM auth_token WHERE purpose = $1 AND email = $2", signUp, link.email); err != nil {
 			return err
 		}
-		made, err = a.makeSession(ctx, tx, r, user.id)
+		made, err = a.makeSession(ctx, tx, r, user.id, nil)
 		return err
 	})
 	if err != nil {
@@ -193,9 +197,7 @@ func (a *Auth) postSignIn(w http.ResponseWriter, r *http.Request) error {
 	if user == nil { // the hash changed both times
 		return wrongPassword()
 	}
-	if err := a.forgiveSignIn(ctx, network, email); err != nil {
-		return err
-	}
+	a.forgiveSignIn(ctx, network, email)
 	if made == nil {
 		if err := a.askToConfirm(ctx, network, user); err != nil {
 			return err
@@ -240,7 +242,7 @@ func (a *Auth) tryPassword(ctx context.Context, r *http.Request, email, password
 		if err != nil || user == nil || a.mustConfirm(user) {
 			return err
 		}
-		made, err = a.makeSession(ctx, tx, r, user.id)
+		made, err = a.makeSession(ctx, tx, r, user.id, nil)
 		return err
 	})
 	return user, made, err
@@ -252,6 +254,12 @@ func (a *Auth) mustConfirm(user *userRow) bool {
 	return a.settings.MustConfirm() && user.email != "" && user.confirmedAt == nil
 }
 
+// mustShowInbox is true while only a provider proved the address. An earlier holder of it may have come
+// first, so a password and another email wait for the inbox: with either they would keep the account.
+func (u *userRow) mustShowInbox() bool {
+	return u.email != "" && u.confirmedAt != nil && u.fromMail == 0
+}
+
 func (a *Auth) postReset(w http.ResponseWriter, r *http.Request) error {
 	if !a.settings.hasMail() {
 		return methodOff()
@@ -260,7 +268,7 @@ func (a *Auth) postReset(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := a.countMail(r.Context(), networkOf(a.addressOf(r)), resetPassword, email); err != nil {
+	if err := a.countAsker(r.Context(), networkOf(a.addressOf(r))); err != nil {
 		return err
 	}
 	return answerFirst(w, func() { a.mailReset(email) })
@@ -282,6 +290,9 @@ func (a *Auth) postResetFinish(w http.ResponseWriter, r *http.Request) error {
 	if a.common.isWeak(*body.Password, link.email) {
 		return weakPassword()
 	}
+	if err := a.countPassword(ctx, hashSecret(*body.Token)); err != nil {
+		return err
+	}
 	hash, err := a.hasher.hash(ctx, *body.Password)
 	if err != nil {
 		return err
@@ -290,10 +301,12 @@ func (a *Auth) postResetFinish(w http.ResponseWriter, r *http.Request) error {
 	var user *userRow
 	var linked, unlinked []string
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
-		// The address must still be the account's: a link to an old inbox opens nothing.
+		// The address must still be the account's: a link to an old inbox opens nothing. While nobody has
+		// shown that inbox, any account that has it will do: whoever took the address may have deleted the
+		// one the link was made for, and made another.
 		user, err = scanUser(tx.QueryRowContext(ctx, `
-			UPDATE auth_user SET password_hash = $1, updated_at = $2 WHERE id = $3 AND email = $4
-			RETURNING `+userColumns, hash, now(), link.userID, link.email))
+			UPDATE auth_user SET password_hash = $1, updated_at = $2 WHERE email = $3 AND (id = $4 OR from_mail = 0)
+			RETURNING `+userColumns, hash, now(), link.email, link.userID))
 		if err != nil {
 			return err
 		}
@@ -305,12 +318,21 @@ func (a *Auth) postResetFinish(w http.ResponseWriter, r *http.Request) error {
 		}
 		if user.fromMail == 0 {
 			// Nobody has shown this account an inbox yet, so whoever used it may have been someone else, such
-			// as an earlier holder of the address: their providers go, and none links itself again.
-			if unlinked, err = takeOver(ctx, tx, user); err != nil {
+			// as an earlier holder of the address: their providers go, and none links itself again. The one
+			// that this browser came in with is this person's own.
+			own, err := a.cameWith(ctx, tx, r, user.id)
+			if err != nil {
+				return err
+			}
+			if unlinked, err = takeOver(ctx, tx, user, own); err != nil {
 				return err
 			}
 		}
-		if err := endEverything(ctx, tx, user, ""); err != nil {
+		if err := endEverything(ctx, tx, user.id, ""); err != nil {
+			return err
+		}
+		// Not the links to an address the account has left: they are for whoever has that inbox.
+		if _, err := tx.ExecContext(ctx, "DELETE FROM auth_token WHERE user_id = $1 AND email = $2", user.id, link.email); err != nil {
 			return err
 		}
 		linked, err = linkedProviders(ctx, tx, user.id)
@@ -324,18 +346,17 @@ func (a *Auth) postResetFinish(w http.ResponseWriter, r *http.Request) error {
 		what = "Your password was changed, and " + strings.Join(a.namesOf(unlinked), " and ") + " unlinked."
 	}
 	a.mailNotice(user, what, emails.AdviceReset, a.namesOf(linked)...)
-	// Done already, so a failure here must not look like one.
-	report("the count of wrong passwords stays", a.forgiveReset(ctx, networkOf(a.addressOf(r)), user.email))
-	a.clearSession(w)
-	return answerOK(w)
+	a.forgiveReset(ctx, networkOf(a.addressOf(r)), user.email)
+	return answerOK(w) // the cookie stays: it may be another account's
 }
 
-// takeOver takes every provider out of an account whose inbox is shown for the first time.
-func takeOver(ctx context.Context, tx *sql.Tx, user *userRow) (unlinked []string, err error) {
+// takeOver takes every provider but this one out of an account whose inbox is shown for the first time.
+func takeOver(ctx context.Context, tx *sql.Tx, user *userRow, keep string) (unlinked []string, err error) {
 	if unlinked, err = linkedProviders(ctx, tx, user.id); err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM auth_identity WHERE user_id = $1", user.id); err != nil {
+	unlinked = slices.DeleteFunc(unlinked, func(provider string) bool { return provider == keep })
+	if _, err := tx.ExecContext(ctx, "DELETE FROM auth_identity WHERE user_id = $1 AND provider <> $2", user.id, keep); err != nil {
 		return nil, err
 	}
 	proven := now()

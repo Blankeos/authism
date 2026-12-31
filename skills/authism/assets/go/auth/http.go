@@ -53,6 +53,9 @@ func signInAgain() error {
 func confirmFirst() error {
 	return &refusal{status: 403, code: "confirm_email", message: "Confirm your email first. We sent you a link."}
 }
+func tooLarge() error {
+	return &refusal{status: 413, code: "too_large", message: "This request is too large."}
+}
 func notFound() error {
 	return &refusal{status: 404, code: "not_found", message: "There is nothing here."}
 }
@@ -184,7 +187,7 @@ func readBody(r *http.Request) (*http.Request, error) {
 		return nil, &refusal{status: 415, code: "not_json", message: "Send JSON."}
 	}
 	if len(body) > largestBody {
-		return nil, &refusal{status: 413, code: "too_large", message: "This request is too large."}
+		return nil, tooLarge()
 	}
 	var object struct{}
 	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !utf8.Valid(body) || json.Unmarshal(body, &object, halfEmoji) != nil {

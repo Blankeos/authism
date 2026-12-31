@@ -55,7 +55,8 @@ func New(settings *Settings, db *sql.DB) (*Auth, error) {
 	}
 	a.hasher = newHasher()
 
-	for range 8 {
+	// Mail servers turn away someone who opens many connections at once.
+	for range 5 {
 		a.work.Go(a.doJobs)
 	}
 	a.work.Go(a.cleanUpHourly)
