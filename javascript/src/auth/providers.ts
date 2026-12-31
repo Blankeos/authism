@@ -176,7 +176,8 @@ async function tradeCode(name: string, client: Client, code: string, verifier: s
   const answer = client.token_style === "query"
     ? await fetchJson(`${atProvider(client.token)}?${new URLSearchParams(fields)}`, { headers }, late)
     : await fetchJson(atProvider(client.token), { method: "POST", headers, body: client.token_style === "json" ? JSON.stringify(fields) : new URLSearchParams(fields) }, late)
-  if (typeof answer !== "object" || answer === null) throw new Error("unexpected answer")
+  // Every provider gives one, also when only the ID token is read. Some report a refusal with status 200.
+  if (typeof answer?.access_token !== "string" || !answer.access_token) throw new Error("no access token")
   return answer
 }
 
@@ -191,8 +192,7 @@ function signSecret({ id, values, signed_secret }: Client) {
 }
 
 async function ask(client: Client, request: Request, told: Told, late: AbortSignal) {
-  const token = told.token.access_token
-  if (typeof token !== "string" || !token) throw new Error("no access token")
+  const token: string = told.token.access_token
   const values = { ...told, access_token: token, client_id: client.id }
   const headers: Record<string, string> = { ...request.headers }
   for (const [header, value] of Object.entries(headers)) headers[header] = fill(value, values)
