@@ -2,7 +2,7 @@
 //   bun breaks.ts [part of a name]
 // AUTHISM_DATABASES: what to try each on, separated by spaces. Default: sqlite. Another is an address
 // like the suite's AUTHISM_DATABASE. Built files go to CARGO_TARGET_DIR, a few hundred MB per lane.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -255,7 +255,8 @@ const lanes = Array.from({ length: Math.min(chosen.length, Math.max(1, Math.floo
 await mustPass("before", lanes[0]!)
 // The dependencies are compiled once and copied: only our own code differs between lanes.
 for (const crate of lanes.slice(1)) {
-  if (!existsSync(join(crate, "target"))) await Bun.$`cp -Rp ${join(lanes[0]!, "target")} ${join(crate, "target")}`
+  rmSync(join(crate, "target"), { recursive: true, force: true })
+  await Bun.$`cp -Rp ${join(lanes[0]!, "target")} ${join(crate, "target")}`
 }
 const queue = [...chosen]
 await Promise.all(lanes.map(async (crate) => {
