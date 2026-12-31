@@ -160,21 +160,20 @@ async fn create(
     Ok((token, session))
 }
 
-/// After the user's row is locked: a stolen session must not change things just after it was ended.
-pub async fn must_still_be_open(db: &mut AnyConnection, session: &Session) -> Result<(), Refusal> {
-    let open: Option<String> = sqlx::query_scalar("SELECT id FROM auth_session WHERE id = $1 AND expires_at > $2")
-        .bind(&session.id)
-        .bind(now())
-        .fetch_optional(db)
-        .await?;
-    open.map(|_| ()).ok_or(Refusal::SignedOut)
-}
-
-/// Starts a change by someone who is signed in: locks their row, then looks whether they still are.
+/// Starts a change by someone who is signed in: locks their row, then looks whether this very cookie still
+/// opens their session. A stolen one must not change things just after a reset or an unlink put it out.
 pub async fn begin_change(visit: &Visit, person: &SignedIn) -> Result<(Transaction<'static, Any>, User), Refusal> {
     let mut tx = visit.auth().db.begin().await?;
     let user = db::lock_user(&mut tx, &person.user.id).await?.ok_or(Refusal::SignedOut)?;
-    must_still_be_open(&mut tx, &person.session).await?;
+    let token = visit.cookie(Cookie::Session).ok_or(Refusal::SignedOut)?;
+    let open: Option<String> =
+        sqlx::query_scalar("SELECT id FROM auth_session WHERE id = $1 AND token_hash = $2 AND expires_at > $3")
+            .bind(&person.session.id)
+            .bind(secrets::hash(token))
+            .bind(now())
+            .fetch_optional(&mut *tx)
+            .await?;
+    open.ok_or(Refusal::SignedOut)?;
     Ok((tx, user))
 }
 
