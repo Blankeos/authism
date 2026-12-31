@@ -1,4 +1,4 @@
-//! Sign-up, sign-in and everything around them. Mount [`routes`] at `/auth`, on the same origin as
+//! Sign-up, sign-in and everything around them. Merge [`routes`] into your app, on the same origin as
 //! your pages, and put [`guard`] around your own endpoints.
 //!
 //! What it does and why is in SPEC.md; each file says which part it holds.
@@ -21,16 +21,21 @@ mod settings;
 mod visit;
 mod words;
 
-use std::{ops::Deref, sync::Arc, time::Duration};
+use std::{
+    ops::Deref,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::{
     Json, Router,
     http::{HeaderValue, header::CACHE_CONTROL},
     middleware::{from_fn, from_fn_with_state, map_response},
     response::Response,
-    routing::{delete, get, post},
+    routing::{any, delete, get, post},
 };
 use serde_json::{Value, json};
+use tokio::task::JoinSet;
 
 pub use refusal::Refusal;
 #[allow(unused_imports)] // for your own endpoints
@@ -49,6 +54,8 @@ pub struct Inside {
     mailer: Option<mail::Mailer>,
     http: reqwest::Client,
     signer: Option<jwt::Signer>,
+    /// Mails on their way.
+    jobs: Mutex<JoinSet<()>>,
 }
 
 impl Deref for Auth {
@@ -75,7 +82,7 @@ impl Auth {
         if !settings.confirm_email {
             println!("AUTH_CONFIRM_EMAIL is off: people get in without proving their email.");
         }
-        let auth = Auth(Arc::new(Inside { settings, db, passwords, mailer, http, signer }));
+        let auth = Auth(Arc::new(Inside { settings, db, passwords, mailer, http, signer, jobs: Mutex::default() }));
         tokio::spawn(auth.clone().clean_up());
         Ok(auth)
     }
@@ -84,7 +91,7 @@ impl Auth {
         loop {
             tokio::time::sleep(Duration::from_secs(60 * 60)).await;
             if let Err(error) = self.db.delete_expired().await {
-                eprintln!("auth: cleanup: {error}");
+                refusal::log(format_args!("cleanup: {error}"));
             }
         }
     }
@@ -102,11 +109,11 @@ fn ok() -> Json<Value> {
     Json(json!({ "ok": true }))
 }
 
-/// Everything under `/auth`: `Router::new().nest("/auth", auth::routes(auth))`.
+/// Everything under `/auth`: `Router::new().merge(auth::routes(auth))`.
 pub fn routes<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
     use {routes_account as account, routes_email as email, routes_providers as providers};
 
-    Router::new()
+    let inside = Router::new()
         .route("/methods", get(account::methods))
         .route("/session", get(account::session))
         .route("/sign-up", post(email::sign_up))
@@ -128,7 +135,10 @@ pub fn routes<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
         .route("/token", post(account::token))
         .route("/keys", get(account::keys))
         .fallback(not_found)
-        .method_not_allowed_fallback(not_found)
+        .method_not_allowed_fallback(not_found);
+    Router::new()
+        .nest("/auth", inside)
+        .route("/auth/", any(not_found)) // `nest` leaves this one out
         .layer(from_fn(visit::read_body))
         .layer(from_fn_with_state(auth, guard))
         .layer(map_response(never_stored))

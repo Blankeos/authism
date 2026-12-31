@@ -21,8 +21,9 @@ cargo run               # http://localhost:3000
 ```rust
 let auth = Auth::from_env().await?;
 let api = Router::new().route("/hello", get(hello)).layer(from_fn_with_state(auth.clone(), auth::guard));
-let app = Router::new().nest("/auth", auth::routes(auth)).nest("/api", api);
+let app = Router::new().merge(auth::routes(auth.clone())).nest("/api", api);
 axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
+auth.finish().await; // mails on their way; main.rs shows how to stop
 
 async fn hello(person: SignedIn) -> String {
     format!("Hello, {}", person.user.email)

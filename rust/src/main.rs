@@ -2,7 +2,7 @@
 
 mod auth;
 
-use std::{env, error::Error, net::SocketAddr};
+use std::{env, error::Error, net::SocketAddr, sync::Arc, time::Duration};
 
 use auth::{Auth, SignedIn};
 use axum::{
@@ -13,7 +13,7 @@ use axum::{
     routing::get,
 };
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Notify, time::sleep};
 
 #[tokio::main]
 async fn main() {
@@ -33,14 +33,36 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     // Your own endpoints use the same guard, and ask for `SignedIn` or `Fresh`.
     let api = Router::new().route("/hello", get(hello)).layer(from_fn_with_state(auth.clone(), auth::guard));
-    let app = Router::new().nest("/auth", auth::routes(auth)).nest("/api", api).fallback(get(page));
+    let app = Router::new().merge(auth::routes(auth.clone())).nest("/api", api).fallback(get(page));
 
     let host = env::var("HOST").ok().filter(|host| !host.is_empty()).unwrap_or("127.0.0.1".into());
     let listener = TcpListener::bind((host.as_str(), auth::port()?)).await?;
     println!("Listening on http://{}", listener.local_addr()?);
     // The connection's address goes along: without it everyone would share one limit.
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
+    let server = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>());
+    let stop = Arc::new(Notify::new());
+    let stopping = stop.clone();
+    tokio::select! {
+        ended = server.with_graceful_shutdown(async move { stopping.notified().await }) => ended?,
+        () = async {
+            asked_to_stop().await;
+            stop.notify_one();
+            sleep(Duration::from_secs(10)).await; // for requests that are under way
+        } => {}
+    }
+    auth.finish().await;
     Ok(())
+}
+
+/// Ctrl-C, or what a host sends before a new version.
+async fn asked_to_stop() {
+    use tokio::signal::{ctrl_c, unix};
+
+    let mut terminate = unix::signal(unix::SignalKind::terminate()).expect("no signals on this system");
+    tokio::select! {
+        _ = ctrl_c() => {}
+        _ = terminate.recv() => {}
+    }
 }
 
 async fn hello(person: SignedIn) -> Json<Value> {

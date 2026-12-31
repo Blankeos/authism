@@ -1,12 +1,14 @@
 //! The mails, and sending them. Always after the answer, so nobody can tell from it who has an account.
 
-use std::future::Future;
+use std::{future::Future, sync::PoisonError, time::Duration};
 
 use lettre::{
     Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
     message::{Mailbox, header::ContentType},
+    address::Envelope,
     transport::smtp::authentication::Credentials,
 };
+use tokio::time::timeout;
 
 use super::{
     Auth,
@@ -15,7 +17,7 @@ use super::{
     links::{self, Purpose},
     provider_list::Provider,
     providers,
-    refusal::Refusal,
+    refusal::{self, Refusal},
     settings::{self, SmtpTls},
 };
 
@@ -61,11 +63,14 @@ impl Mailer {
             }
             Mailer::Smtp(smtp) => {
                 let (name, domain) = to.split_once('@').ok_or("not an address")?;
-                // Our own rules let it in, and they leave nothing a mail server could misread.
-                let to = Mailbox::new(None, Address::new_dangerous(name, domain));
+                // Our rules let more in than lettre's, like two dots in a row, and leave nothing a mail
+                // server could misread. The envelope is given, or lettre would check the address again.
+                let to = Address::new_dangerous(name, domain);
+                let envelope = Envelope::new(Some(smtp.from.email.clone()), vec![to.clone()]);
                 let message = Message::builder()
                     .from(smtp.from.clone())
-                    .to(to)
+                    .to(Mailbox::new(None, to))
+                    .envelope(envelope.map_err(|error| error.to_string())?)
                     .subject(mail.subject)
                     .header(ContentType::TEXT_PLAIN)
                     .body(mail.text)
@@ -198,11 +203,19 @@ impl Auth {
 
     /// Runs after the answer. Nobody waits for it, and a failure only goes to the log.
     fn later(&self, what: &'static str, work: impl Future<Output = Result<(), Refusal>> + Send + 'static) {
-        tokio::spawn(async move {
+        let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        while jobs.try_join_next().is_some() {}
+        jobs.spawn(async move {
             if let Err(Refusal::Internal(why)) = work.await {
-                eprintln!("auth: {what} not sent: {why}");
+                refusal::log(format_args!("{what} not sent: {why}"));
             }
         });
+    }
+
+    /// Waits for the mails that were promised, but not for ever. For just before the program ends.
+    pub async fn finish(&self) {
+        let mut jobs = std::mem::take(&mut *self.jobs.lock().unwrap_or_else(PoisonError::into_inner));
+        let _ = timeout(Duration::from_secs(10), async { while jobs.join_next().await.is_some() {} }).await;
     }
 
     /// The token goes after `#`: browsers never send that part, so it stays out of access logs.

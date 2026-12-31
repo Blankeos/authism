@@ -1,5 +1,10 @@
 //! Every way a request can be refused, and what the answer looks like.
 
+use std::{
+    fmt::Display,
+    io::{Write, stderr},
+};
+
 use axum::{
     Json,
     http::{HeaderValue, StatusCode, header::RETRY_AFTER},
@@ -59,9 +64,14 @@ impl Refusal {
     /// Writes down what broke. The other refusals are nobody's fault.
     pub fn log(&self) {
         if let Refusal::Internal(what) = self {
-            eprintln!("auth: {what}");
+            log(what);
         }
     }
+}
+
+/// Not `eprintln!`: that panics once nobody reads the log any more.
+pub fn log(what: impl Display) {
+    let _ = writeln!(stderr(), "auth: {what}");
 }
 
 impl IntoResponse for Refusal {
