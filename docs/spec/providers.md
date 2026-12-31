@@ -35,7 +35,7 @@ Provider tokens are never stored or logged, not even inside a JSON parser's erro
 
 ## Who comes in
 
-An email is **proven** when every check in `verified` holds, and that is asked only of [providers whose word is good enough](/spec/provider-data#add-one) to open an account. Everything else is only claimed, also when the provider calls it verified. An address in a form this app would not accept is no email at all. `identity` = provider + permanent id.
+An email is **proven** when every check in `verified` holds, and that is asked only of [providers whose word is good enough](/spec/provider-data#add-one) to open an account. Everything else is only claimed, also when the provider calls it verified. An address in a form this app would not accept is no email at all. An *identity* is a provider and the permanent id there: one row of `auth_account`.
 
 | Signing in | |
 |---|---|
@@ -49,9 +49,9 @@ An email is **proven** when every check in `verified` holds, and that is asked o
 
 **`auto_link`** starts as 1. It becomes 0 when an identity is taken out of the account, by unlinking or by a reset, and stays 0: what was taken out must not come back by itself. Linking by hand still works.
 
-**The inbox wins.** `from_mail` is 1 once a mailed link made the account or took it back: a finished sign-up, a finished reset, or a changed email. While it is 0:
+**The inbox wins.** `from_mail` is 1 once a mail made the account or took it back: a finished sign-up, a finished reset, a changed email, or a [code](/spec/codes) that made the account or was the first proof. While it is 0:
 
-- **A reset that finishes** sets it to 1 and, in the same transaction, deletes the account's identities. Only one stays: when the browser that finishes is signed in to this very account, the provider that opened that session (`auth_session.provider`). The notice names what was taken out.
+- **A reset that finishes** sets it to 1 and, in the same transaction, deletes the account's identities and the old password. Only one stays: when the browser that finishes is signed in to this very account, the provider that opened that session (`auth_session.provider`). The notice names what was taken out.
 - **No password and no other email without the inbox.** When a provider confirmed the email, `POST /auth/password` and `POST /auth/email` answer `403 confirm_email` and send the confirm mail, whose link chooses the password.
 - **A reset link opens it**, also one made for [an earlier account with the address](/spec/unconfirmed#what-proves-it).
 
@@ -78,4 +78,4 @@ An email is **proven** when every check in `verified` holds, and that is asked o
 
 **Errors** go to `AUTH_URL/sign-in?error=<code>`, or for linking to `return_to` with `error=<code>` at the end of its query, before any `#`. It takes the place of an `error` that was there; the rest stays as it was written. Only the fixed codes: `sign_in_cancelled` `sign_in_expired` `sign_in_failed` `account_exists` `already_linked` `confirm_email` `too_many_requests`. Nothing the provider or the address said is repeated.
 
-**Unlink.** `DELETE /auth/providers/:provider`: `404 not_found` if it is not linked. `409 last_way_in` when no other way would be left: a password, or another linked provider that is on now, at the server or tenant that is set now: a part of the id that is a setting, or its `claim`, must be today's value, unless that is one of `any`. In the same transaction, set `auto_link` to 0, set `provider` to `NULL` on the user's sessions that this provider opened, end the user's other sessions and `change_email` tokens, and give this session a new `token_hash` and the browser its new cookie. Everything else about the session stays, so it is no fresher than before. Send the notice. *Why: whoever linked it may still be signed in, perhaps with a copy of this very cookie, and would link it again. Why the `NULL`: another account at the same provider could be linked in its place, and a [first reset](#who-comes-in) would keep that one.*
+**Unlink.** `DELETE /auth/providers/:provider`: `404 not_found` if it is not linked. `409 last_way_in` when no other way would be left: a password, [a code](/spec/codes#whose-account-it-opens), or another linked provider that is on now, at the server or tenant that is set now: a part of the id that is a setting, or its `claim`, must be today's value, unless that is one of `any`. In the same transaction, set `auto_link` to 0, set `provider` to `NULL` on the user's sessions that this provider opened, end the user's other sessions and `change_email` tokens, and give this session a new `token_hash` and the browser its new cookie. Everything else about the session stays, so it is no fresher than before. Send the notice. *Why: whoever linked it may still be signed in, perhaps with a copy of this very cookie, and would link it again. Why the `NULL`: another account at the same provider could be linked in its place, and a [first reset](#who-comes-in) would keep that one.*
