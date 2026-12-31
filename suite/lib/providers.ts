@@ -100,7 +100,7 @@ export class Providers {
   discoveries = 0
   silent = false
   /** What the token endpoints do: the usual, or trouble. */
-  trouble: "none" | "broken" | "huge" | "redirect" | "bare" = "none"
+  trouble: "none" | "broken" | "huge" | "redirect" | "bare" | "shapeless" = "none"
   /** Whether someone followed a redirect, which would carry the secret along. */
   followed = false
   /** Everything handed out that a server must never print. */
@@ -246,6 +246,8 @@ export class Providers {
     for (const [key, value] of new URL(request.url).searchParams) if (query.get(key) !== fill(value)) throw new Error(key)
     for (const [key, value] of Object.entries(request.form ?? {})) if (form[key] !== fill(value)) throw new Error(key)
     if (request.json && JSON.stringify(await req.json()) !== JSON.stringify(request.json)) throw new Error("body")
+    // As GitHub's emails when the token may not read them, but with status 200.
+    if (request.pick && this.trouble === "shapeless") return { message: "Something else" }
     return answers[part]
   }
 

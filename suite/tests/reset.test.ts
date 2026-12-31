@@ -35,6 +35,25 @@ test("a reset leaves what the owner linked, and names it", async () => {
   expect((await app.browser().signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual(["github"])
 })
 
+test("nothing but a finished reset ends the links in the inbox", async () => {
+  // An earlier holder who signed up by mail is still in. Whoever has the inbox now must always get in.
+  const { email, browser } = await app.member()
+  const { token } = await app.link(app.browser(), "/auth/reset-password", email)
+  await app.through(browser, "github", { id: newId(), email: newEmail() }, { link: true })
+  expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+  expect((await browser.post("/auth/password", { password: "a stone in the soup" })).status).toBe(200)
+  expect((await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
+  expect(await browser.user()).toBeNull()
+})
+
+test("a reset leaves another account's session in this browser alone", async () => {
+  const { email } = await app.member()
+  const other = await app.member()
+  const { token } = await app.link(other.browser, "/auth/reset-password", email)
+  await other.browser.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
+  expect((await other.browser.user()).id).toBe(other.id)
+})
+
 test("an unknown address gets no mail", async () => {
   const email = newEmail()
   await app.browser().post("/auth/reset-password", { email })
@@ -102,8 +121,10 @@ test("whoever holds a stolen session cannot change the password just after a res
     const { token } = await app.link(app.browser(), "/auth/reset-password", email)
     const reset = app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
     await Bun.sleep(round)
-    const [owner, change] = await Promise.all([reset, thief.post("/auth/password", { password: "the thief picks this one" })])
-    // Whichever came first ended the other's link or session.
-    expect([owner.status, change.status].filter((s) => s === 200)).toHaveLength(1)
+    const [owner] = await Promise.all([reset, thief.post("/auth/password", { password: "the thief picks this one" })])
+    // If the thief was first, the reset still comes after it.
+    expect(owner.status).toBe(200)
+    expect(await thief.user()).toBeNull()
+    expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(200)
   }
 })

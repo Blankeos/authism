@@ -170,6 +170,21 @@ test.each(["google", "github"])("%s in trouble is a sign-in that failed, nothing
   expect(app.providers.followed).toBe(false)
 })
 
+test("a list that is no list is trouble, not an account without an email", async () => {
+  const email = newEmail()
+  const browser = app.browser()
+  const start = await browser.post("/auth/github/start")
+  app.providers.trouble = "shapeless"
+  const answer = await browser.visit(app.providers.approve(start.body.url, { id: newId(), email }))
+  app.providers.trouble = "none"
+  expect(errorOf(answer)).toBe("sign_in_failed")
+})
+
+test("the times in an ID token may have a fraction", async () => {
+  const set = { "claims.exp": now() + 3600.5, "claims.iat": now() - 0.25 }
+  expect(errorOf(await app.through(app.browser(), "google", { id: newId(), email: newEmail(), set }))).toBeNull()
+})
+
 test("coming back never leaves the app", async () => {
   const browser = app.browser()
   for (const return_to of ["", "inbox", "https://evil.example", "//evil.example", "/\\evil.example", "\\/evil.example", "/\t/evil.example", " /inbox", "/a\r\nset-cookie: x=1", "javascript:alert(1)", "/é", "/a\\b", `/${"a".repeat(600)}`]) {
@@ -225,7 +240,7 @@ test("an id made of two parts can't be split another way", async () => {
 })
 
 test("ids that only a rounded number would mix up stay apart", async () => {
-  const pairs = [["9007199254740992", "9007199254740993"].map((id) => (JSON as any).rawJSON(id)), ["9007199254740992", "9007199254740993"], ["\ud83d", "\ud83e"]]
+  const pairs = [["9007199254740992", "9007199254740993"].map((id) => (JSON as any).rawJSON(id)), ["9007199254740992", "9007199254740993"], ["\ud83d", "\ud83e"], ["a\ufffd", "a\ufffd"]]
   for (const ids of pairs) {
     const who = []
     for (const id of ids) {
@@ -235,6 +250,8 @@ test("ids that only a rounded number would mix up stay apart", async () => {
       expect([null, "sign_in_failed"]).toContain(error)
       if (!error) who.push((await browser.user()).id)
     }
+    // What was replaced already can't be told apart any more.
+    if (ids[0] === ids[1]) expect(who).toEqual([])
     expect(new Set(who).size).toBe(who.length)
   }
 })
