@@ -18,7 +18,15 @@ pub fn find_link(token: str, purpose: Option<Purpose>) -> Link needs { sql.Db, N
     let found = sql"SELECT purpose, email, user_id FROM auth_token WHERE token_hash = ${hash_secret(token)} AND expires_at > ${now()}".query_opt<Link>()?
     let .Some(link) = found else { fail No { why: .InvalidToken } }
     if purpose is .Some(p) { if link.purpose != p.name() { fail No { why: .InvalidToken } } }
+    // Said before anyone chooses a password. What decides is the same condition where the reset finishes.
+    if link.purpose == Purpose.ResetPassword.name() && opens_account(link)? is .None { fail No { why: .InvalidToken } }
     link
+}
+
+/// The account a reset link opens: the one that has the address now, if the link was made for it or nobody
+/// has shown its inbox yet.
+priv fn opens_account(link: Link) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id FROM auth_user WHERE email = ${link.email} AND (id = ${link.user_id ?? ""} OR from_mail = 0)".scalar_opt<str>()?
 }
 
 /// Uses it up. The same link pressed twice finds nothing the second time.
@@ -45,6 +53,15 @@ priv fn make_counted_link(purpose: Purpose, email: str, user_id: Option<str>, se
     })?
 }
 
+/// `None` when their session ended before this: a reset meanwhile ends such links, also this one.
+priv fn make_change_link(who: Current, email: str) -> Option<str> needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> Option<str> {
+        provide { sql.InTx(tx.id()) } {
+            if hold(who)? is .None { .None } else { .Some(make_link(.ChangeEmail, email, .Some(who.user.id.clone()), HOUR)?) }
+        }
+    })?
+}
+
 /// What a notice tells someone about their account.
 pub enum News {
     PasswordSet,
@@ -64,7 +81,7 @@ pub enum Job {
     Reset { email: str },
     /// For an account whose inbox nobody has shown.
     Confirm { user_id: str, email: str },
-    ChangeEmail { user_id: str, email: str },
+    ChangeEmail { who: Current, email: str },
     Notice { email: str, news: News },
     /// Look up again where a provider is: what we know of it is a day old.
     Discover { provider: Provider },
@@ -149,8 +166,8 @@ priv fn do_job(s: Settings, job: Job) needs { sql.Db, Native, Web, std.sys.Clock
             }
         },
         .Confirm { user_id, email } => send_confirm(s, user_id, email)?,
-        .ChangeEmail { user_id, email } => match user_by_email(email)? {
-            .None => send(s, email, change_mail(s, make_link(.ChangeEmail, email, .Some(user_id.clone()), HOUR)?))?,
+        .ChangeEmail { who, email } => match user_by_email(email)? {
+            .None => if make_change_link(who, email)? is .Some(token) { send(s, email, change_mail(s, token))? },
             .Some(user) => send_taken(s, user, email)?,
         },
         .Discover { provider } => {
