@@ -3,7 +3,7 @@
 /** Enough to recognise it by, far too little to use. */
 const cut = (secret: string) => (secret ? `${secret.slice(0, 4)}…` : "")
 
-const SECRET_PARAMS = ["token", "code", "state", "nonce", "code_challenge"]
+const SECRET_PARAMS = ["token", "code", "state", "nonce", "code_challenge", "password", "new_password"]
 
 /** Every long run of random-looking characters, wherever it is, and secrets by name in addresses. */
 export function shortenText(text: string): string {
@@ -16,8 +16,8 @@ export function shortenJson(value: unknown, name = ""): unknown {
   if (Array.isArray(value)) return value.map((one) => shortenJson(one))
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, shortenJson(one, key)]))
   if (typeof value !== "string") return value
-  if (name === "password") return "••••••••"
-  return name === "token" ? cut(value) : shortenText(value)
+  if (/password/i.test(name)) return "••••••••"
+  return /token|secret/i.test(name) ? cut(value) : shortenText(value)
 }
 
 /** A body as JSON when it is, shortened. */

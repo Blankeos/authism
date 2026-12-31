@@ -13,6 +13,8 @@ Open http://localhost:4420/sign-up. Ctrl+C stops it and deletes everything.
 | `start.ts` | Starts one backend with an empty database and stands in front of it |
 | `live` | The panel beside the page, and the pretend Google and GitHub |
 
+The cake shows how deep a request went. When something says no, it shows which layer did.
+
 ## Things to try
 
 - Sign up, open the mail beside the page, and try `password123` before a good password.

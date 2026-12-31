@@ -153,7 +153,7 @@ function providerButtons(methods, returnTo = "/") {
 // ---- Pages ---------------------------------------------------------------------------------
 
 /** Signs in, then does `then`: the page itself, and whenever something needs a fresh sign-in. */
-async function askToSignIn({ title, why, then, again = false, email = "" }) {
+async function askToSignIn({ title, why, then, returnTo = "/", links = null, email = "" }) {
   const error = takeError()
   const methods = await call("GET", "/methods")
   show(title,
@@ -163,17 +163,15 @@ async function askToSignIn({ title, why, then, again = false, email = "" }) {
       await call("POST", "/sign-in", typed)
       await then()
     }),
-    // Leaving the page forgets what they were doing, so say so when they come back.
-    providerButtons(methods, again ? "/?again" : "/"),
-    el("p.links", {}, !again && el("a", { href: "/sign-up" }, "Sign up"), methods.mail && el("a", { href: "/reset-password" }, "Forgot password")))
+    providerButtons(methods, returnTo),
+    el("p.links", {}, links, methods.mail && el("a", { href: "/reset-password" }, "Forgot password")))
 }
 
-function askForEmail(title, lead, path) {
+function askForEmail(title, lead, path, sent) {
   const ask = () => show(title, el("p.lead", {}, lead), takeError(), form("Send me a link", [emailField()], async ({ email }) => {
     await call("POST", path, { email })
-    // The same words whether or not the address has an account.
     show("Check your inbox",
-      el("p.lead", {}, `We sent a mail to ${email}. It can take a minute.`),
+      el("p.lead", {}, `${sent(email)} It can take a minute.`),
       el("p.links", {}, el("a", { href: location.pathname, onclick: (event) => { event.preventDefault(); ask() } }, "Use another email"), el("a", { href: "/sign-in" }, "Sign in")))
   }))
   ask()
@@ -181,7 +179,7 @@ function askForEmail(title, lead, path) {
 
 async function signUp() {
   const methods = await call("GET", "/methods")
-  if (methods.confirm_email) askForEmail("Sign up", "We send a link first. You choose a password after you open it.", "/sign-up")
+  if (methods.confirm_email) askForEmail("Sign up", "We send a link first. You choose a password after you open it.", "/sign-up", (email) => `We sent a mail to ${email}.`)
   else show("Sign up", form("Create account", [emailField(), nameField(), passwordField("Password", "new-password")], async ({ email, password, name }) => {
     await call("POST", "/sign-up", { email, password, name: name.trim() || null })
     go("/")
@@ -195,6 +193,8 @@ async function signUp() {
 async function openLink(purpose, again, then) {
   const token = new URLSearchParams(location.hash.slice(1)).get("token") ?? ""
   history.replaceState(null, "", location.pathname)
+  // Reloaded: the token is gone from the address, but the link itself may be fine.
+  if (!token) return show("Open the link again", el("p.lead", {}, "It's in the mail we sent you."), el("p.links", {}, el("a", { href: again }, "Get a new one")))
   try {
     const link = await call("POST", "/link", { token })
     if (link.purpose === purpose) return await then(token, link.email)
@@ -219,7 +219,7 @@ const finishSignUp = () => openLink("sign_up", "/sign-up", (token, email) =>
 const finishReset = () => openLink("reset_password", "/reset-password", (token, email) =>
   show("Choose a new password", form("Save password", [emailShown(email), passwordField("New password", "new-password")], async ({ password }) => {
     await call("POST", "/reset-password/finish", { token, password })
-    await askToSignIn({ title: "Password saved", why: "You're signed out everywhere. Sign in with the new one.", then: () => go("/"), again: true })
+    await askToSignIn({ title: "Password saved", why: "You're signed out everywhere. Sign in with the new one.", then: () => go("/") })
   })))
 
 const finishChangeEmail = () => openLink("change_email", "/", async (token, email) => {
@@ -230,7 +230,7 @@ const finishChangeEmail = () => openLink("change_email", "/", async (token, emai
   }))
   const { user } = await call("GET", "/session")
   if (user) confirm()
-  else await askToSignIn({ title: "Sign in to finish", why: "Then confirm your new email.", then: confirm, again: true })
+  else await askToSignIn({ title: "Sign in to finish", why: "Then confirm your new email.", then: confirm, returnTo: "/?open-link" })
 })
 
 /** "Chrome on macOS", or as much of it as the browser says. */
@@ -256,9 +256,11 @@ async function account(message = "") {
   const [methods, { sessions }] = await Promise.all([call("GET", "/methods"), call("GET", "/sessions")])
   const showEmail = user.email_confirmed ? user.email : `${user.email} · Not confirmed`
   const line = saidLine()
-  if (new URLSearchParams(location.search).has("again")) {
+  // Going to a provider and back forgets what they were doing, so say what is left to do.
+  const back = { "?again": "Signed in again. Now make your change.", "?open-link": "Signed in. Now open the link in your mail again." }[location.search]
+  if (back) {
     history.replaceState(null, "", "/")
-    message ||= "Signed in again. Now make your change."
+    message ||= back
   }
   say(line, message)
 
@@ -268,7 +270,7 @@ async function account(message = "") {
       await work()
     } catch (error) {
       if (error.code !== "sign_in_again") throw error
-      await askToSignIn({ title: "Sign in again", why: "It's been a while, and this is a big change.", again: true, email: user.email, then: async () => {
+      await askToSignIn({ title: "Sign in again", why: "It's been a while, and this is a big change.", returnTo: "/?again", links: el("a", { href: "/" }, "Cancel"), email: user.email, then: async () => {
         // Signed in as someone else? Then it must not happen to their account.
         const now = await call("GET", "/session")
         if (now.user?.id !== user.id) return account("That's another account, so nothing was changed.")
@@ -369,7 +371,7 @@ async function account(message = "") {
 async function signIn() {
   const { user } = await call("GET", "/session")
   if (user && !location.search) return go("/")
-  await askToSignIn({ title: "Sign in", then: () => go("/") })
+  await askToSignIn({ title: "Sign in", links: el("a", { href: "/sign-up" }, "Sign up"), then: () => go("/") })
 }
 
 // ---- Going from page to page ---------------------------------------------------------------
@@ -379,7 +381,7 @@ const PAGES = {
   "/sign-in": signIn,
   "/sign-up": signUp,
   "/sign-up/finish": finishSignUp,
-  "/reset-password": async () => askForEmail("Forgot your password?", "We send you a link to choose a new one.", "/reset-password"),
+  "/reset-password": async () => askForEmail("Forgot your password?", "We send you a link to choose a new one.", "/reset-password", (email) => `If ${email} has an account, a mail is on its way.`),
   "/reset-password/finish": finishReset,
   "/change-email/finish": finishChangeEmail,
 }

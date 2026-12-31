@@ -7,8 +7,10 @@
 #live h3 { margin: 0; font-size: 14px; color: var(--quiet) }
 #live button { background: var(--page) }
 #live button:hover { background: var(--hairline) }
-#live .top { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-top: 24px }
+#live .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; padding-top: 24px }
 #live .top b { font-size: 14px }
+#live .top p { flex-basis: 100% }
+#live .top p:empty { display: none }
 
 #live .letter { display: flex; align-items: center; gap: 16px; justify-content: space-between; width: 100%; min-height: 64px; padding: 10px 20px; border-radius: 16px; background: var(--page); text-align: left }
 #live .letter span { display: grid; min-width: 0; overflow-wrap: anywhere }
@@ -34,8 +36,8 @@
 #live .past-list:not(.reads) .read { display: none }
 #live label.reads { display: flex; align-items: center; gap: 8px; min-height: 32px; font-weight: 400; font-size: 14px; color: var(--quiet); cursor: pointer }
 #live label.reads input { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--jam) }
+#live .past-list small { flex: none; margin-left: auto; color: var(--quiet) }
 #live .past-list code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-#live .foot { display: grid; gap: 12px; justify-items: start }
 
 #letter { width: min(560px, calc(100vw - 32px)); height: min(460px, calc(100dvh - 64px)); padding: 0; border: 0; border-radius: 20px; background: #fff; color: #2b1a14; overflow: hidden }
 #letter[open] { display: grid; grid-template-rows: auto 1fr }
