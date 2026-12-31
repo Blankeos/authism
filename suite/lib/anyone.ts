@@ -23,7 +23,18 @@ export async function who(app: App, browser: Browser, emails: string[] = []): Pr
 
 /** What names the person in what the app says about them. */
 export const ids = async (browser: Browser) =>
-  [...(await browser.get("/auth")).text.matchAll(/"(?:id|user_?id|_id|uid|sub|username)":\s*("?)([^",}]+)\1/gi)].map(([, , value]) => value!)
+  [...(await browser.get("/auth")).text.matchAll(/"(?:id|user_?id|_id|uid|uuid|nr|number|sub|username)":\s*("?)([^",}]+)\1/gi)].map(([, , value]) => value!)
+
+/** The values that differ in what the app says about two people: each one's id, whatever it is called. */
+export async function apart(one: Browser, two: Browser) {
+  const pairs: [string, string][] = []
+  const look = (a: unknown, b: unknown) => {
+    if (typeof a === "object" && typeof b === "object" && a && b) for (const key of Object.keys(a)) look((a as any)[key], (b as any)[key])
+    else if (["string", "number"].includes(typeof a) && a !== b && a !== "" && b !== undefined && b !== null) pairs.push([String(a), String(b)])
+  }
+  look((await one.get("/auth")).body, (await two.get("/auth")).body)
+  return pairs
+}
 
 /** Whether two browsers are signed in to the same account. */
 export async function same(app: App, one: Browser, two: Browser) {

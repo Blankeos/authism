@@ -1,5 +1,5 @@
 import { describe, expect, test } from "../lib/check"
-import { type Answer, PASSWORD, newEmail, newId, now, onlyRunning, startApp } from "../lib/harness"
+import { type Answer, PASSWORD, at, newEmail, newId, now, onlyRunning, startApp } from "../lib/harness"
 import { ANSWERS, ANY, ONE, PROVIDERS, TWO, clientOf, moved, need } from "../lib/providers"
 
 const app = await startApp()
@@ -23,7 +23,7 @@ describe("every provider", () => {
     const q = Object.fromEntries(url.searchParams)
     expect(url.origin + url.pathname).toBe(app.providers.at((discovery?.authorization_endpoint ?? provider.authorize)).split("?")[0]!)
     expect(q).toMatchObject({
-      response_type: "code", [provider.client_params?.[0] ?? "client_id"]: clientOf(name).id, redirect_uri: `${app.origin}/auth/sign-in/${name}/callback`,
+      response_type: "code", [provider.client_params?.[0] ?? "client_id"]: clientOf(name).id, redirect_uri: app.origin + at(`/auth/sign-in/${name}/callback`),
       ...(provider.scope && { scope: provider.scope }), ...(provider.pkce && { code_challenge_method: "S256" }), ...provider.params,
     })
     for (const key of ["state", ...(provider.pkce ? ["code_challenge"] : []), ...(provider.nonce ? ["nonce"] : [])]) expect(q[key]).toMatch(/^[A-Za-z0-9_-]{43}$/)
@@ -161,7 +161,7 @@ test("an old, invented or misplaced callback is refused", async () => {
     change(url)
     return errorOf(await browser.visit(url.toString()))
   }
-  expect(await go((u) => (u.pathname = `/auth/sign-in/${ONE}/callback`))).toBe("sign_in_expired")
+  expect(await go((u) => (u.pathname = at(`/auth/sign-in/${ONE}/callback`)))).toBe("sign_in_expired")
   expect(await go((u) => u.searchParams.set("state", "a".repeat(43)))).toBe("sign_in_expired")
   expect(await go((u) => u.searchParams.delete("state"))).toBe("sign_in_expired")
   expect(await go((u) => u.searchParams.delete("code"))).toBe("sign_in_failed")
@@ -329,7 +329,7 @@ test("Apple's form brings no cookies, and only leads to the usual visit", async 
   const posted = await send("/auth/sign-in/apple/callback", { code: q.get("code")!, state: q.get("state")!, user })
   expect([posted.status, posted.cookies]).toEqual([303, []])
   const next = posted.headers.get("location")!
-  expect(next).toStartWith(`${app.origin}/auth/sign-in/apple/callback?`)
+  expect(next).toStartWith(`${app.origin}${at("/auth/sign-in/apple/callback")}?`)
   expect(next).not.toContain("someone-else")
   expect(errorOf(await app.browser().visit(next))).toBe("sign_in_expired")
   expect(errorOf(await browser.visit(next))).toBeNull()

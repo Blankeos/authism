@@ -104,12 +104,12 @@ export class App {
     this.env = env
     this.origin = env.AUTH_URL ?? `http://localhost:${env.PORT}`
     this.base = `http://127.0.0.1:${env.PORT}`
-    const full: Env = { ...keep(process.env, ["PATH", "HOME", "TMPDIR", "SystemRoot"]), ...env }
+    const full: Env = { ...(AUTHISM ? keep(process.env, ["PATH", "HOME", "TMPDIR", "SystemRoot"]) : notOurs(process.env)), ...env }
     // Empty counts as not set, and keeps the app's own .env from filling it in.
     if (HAS_ENV_FILE) for (const name of SETTINGS) full[name] ??= ""
     // A single command takes the shell's place, so that it hears SIGTERM itself.
     const single = !/[;&|\n]/.test(COMMAND!)
-    this.process = Bun.spawn(["sh", "-c", single ? `exec ${COMMAND}` : COMMAND!], {
+    this.process = Bun.spawn(["sh", "-c", single ? `exec env ${COMMAND}` : COMMAND!], {
       cwd: FOLDER, env: full, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true,
     })
     running.add(this.process.pid)
@@ -461,6 +461,7 @@ function kill(pid: number) {
 process.on("exit", () => running.forEach(kill))
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(130))
 
+const notOurs = (from: Env) => Object.fromEntries(Object.entries(from).filter(([name]) => !name.startsWith("AUTHISM_")))
 const keep = (from: Env, names: string[]) => Object.fromEntries(names.filter((n) => from[n]).map((n) => [n, from[n]]))
 
 const freePort = () =>
@@ -511,6 +512,9 @@ async function newDatabase(levels: string[]) {
   }
   return { url, db, drop, folder }
 }
+
+/** Where this app has one of our paths. */
+export const at = (path: string) => translate("GET", path).path
 
 /** A server that runs, for whoever stops it. */
 export async function open(changes: Env = {}, anything = false): Promise<App> {

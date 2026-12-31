@@ -158,7 +158,7 @@ async function news(version: string) {
 }
 
 /** The same words each time: no invented addresses, ports or ids in them. */
-const steady = (text: string) => text.replace(/\b([a-z]+)\.[a-z0-9]{4,}@example\.com/gi, "$1@example.com").replace(/(localhost|127\.0\.0\.1):\d+/g, "$1").replace(/authism-[A-Za-z0-9]{6}\b/g, "authism-…")
+const steady = (text: string) => text.replace(/\b([a-z]+)\.[a-z0-9]{4,}@example\.com/gi, "$1@example.com").replace(/(localhost|127\.0\.0\.1):\d+/g, "$1").replace(/authism-[A-Za-z0-9]{6}\b/g, "authism-…").replace(/\b(?=[\w-]*\d)[\w-]{24,}\b/g, "…")
 const indent = (text: string, by: string) => text.split("\n").map((line, i) => (i ? by + line : line)).join("\n")
 
 async function test(argv: string[]) {
@@ -189,17 +189,18 @@ async function test(argv: string[]) {
     const [does, page] = MEANS[file] ?? ["", "/spec"]
     return { test: name, stranger_could: stranger ?? does, look_at: look ?? `${SITE}${page}`, seen: steady(why), file: `suite/tests/${file}.test.ts` }
   })
-  const skipped = [...Map.groupBy(all.filter((one) => one.result === "not checked"), (one) => steady(one.why ?? ""))].map(([why, some]) => ({ what: some.map((one) => one.name), why }))
-  const list = (ids: string[]) => (ids.length > 6 ? `${ids.slice(0, 5).join(", ")} and ${ids.length - 5} more` : ids.join(", "))
+  // A test of a provider the app never chose is nothing the app lacks.
+  const [others, unchecked] = [true, false].map((yes) => all.filter((one) => one.result === "not checked" && /^needs (a |.*which this app doesn't have)|^the app has no providers/.test(one.why ?? "") === yes)) as [Result[], Result[]]
+  const skipped = [...Map.groupBy(unchecked, (one) => steady(one.why ?? ""))].map(([why, some]) => ({ what: some.map((one) => one.name), why }))
   const parts = [
-    ...(mine.length ? [] : [{ what: ["providers"], why: `none in ${FILE}` }]),
-    ...(more.length ? [{ what: more.map((id) => `provider ${id}`), why: `the app has ${list(more)}, and "providers" in ${FILE} doesn't name ${more.length > 1 ? "them" : "it"}` }] : []),
+    ...(more.length ? [{ what: more.map((id) => `signing in with ${id}`), why: `the app offers it, but "providers" in ${FILE} doesn't name it` }] : []),
     ...(ours && !config.organizations ? [{ what: ["organizations"], why: `off. Set "organizations": true if the app has them` }] : []),
     ...(ours && !config.app_url ? [{ what: ["phone apps"], why: `no "app_url" in ${FILE}` }] : []),
     ...(ours ? [] : [{ what: ["Authism's exact answers and tables"], why: `this app says it isn't Authism` }, { what: ["organizations", "phone apps", "other ways in, such as magic links or passkeys"], why: "the tests don't know how this app does them" }]),
     { what: ["https"], why: "everything ran over http, so nobody looked at whether the real site marks its cookie Secure" },
   ]
-  const totals = count(all)
+  const { passed, failed } = count(all)
+  const totals = { passed, failed, not_checked: unchecked.length }
   const version = config.version ?? null
   const differs = ours && version && version !== VERSION
     ? older(version, VERSION)
@@ -212,18 +213,18 @@ async function test(argv: string[]) {
 
   if (json) {
     console.log(JSON.stringify({
-      result: totals.failed ? "failed" : nothing ? "not tested" : "nothing failed", ...totals, app: config.url ?? config.start, authism: ours,
-      tests_version: VERSION, app_version: version, version_note: differs, providers_checked: mine, failures, not_checked: [...parts, ...skipped], recipe: behind,
+      result: totals.failed ? "failed" : nothing ? "not tested" : "nothing failed", counts: totals, app: config.url ?? config.start, authism: ours,
+      tests_version: VERSION, app_version: version, version_note: differs, providers_checked: mine, tests_for_other_providers: others.length, failures, not_checked: [...parts, ...skipped], recipe: behind,
     }, null, 2))
     return code
   }
   say(`\n${totals.passed} passed, ${totals.failed} failed, ${totals.not_checked} not checked. ${Math.round((Date.now() - started) / 1000)} seconds, tests of ${VERSION}.`)
-  if (mine.length) say(`Providers checked: ${mine.join(", ")}.`)
+  say(mine.length ? `Providers checked: ${mine.join(", ")}.` : more.length ? "No providers checked." : "This app has no providers, so none were checked.")
   if (failures.length) say(`\nFAILED`)
   for (const one of failures) say(`\n✗ ${one.test}\n    A stranger could: ${one.stranger_could}\n    Look at: ${one.look_at}\n    Seen: ${indent(one.seen, "      ")}`)
   say(`\nNOT CHECKED`)
-  for (const { what, why } of parts) say(`- ${what.length > 6 ? `${what.length} things` : what.join(", ")}: ${why}`)
-  for (const { what, why } of skipped) say(`- ${what.length > 2 ? `${what.length} tests` : what.map((one) => `"${one}"`).join(" and ")}: ${why}`)
+  for (const { what, why } of parts) say(`- ${what.length > 6 ? `${what.slice(0, 3).join(", ")} and ${what.length - 3} more` : what.join(", ")}: ${why}`)
+  for (const { what, why } of skipped) say(`- ${what.length > 4 ? `${what.length} tests` : what.map((one) => `"${one}"`).join(", ")}: ${why}`)
   say(`\nThis says which checks passed, not that the app is safe. What no test here can see: ${SITE}/not-covered`)
   if (ours && !version) say(`${found ? `${FILE} has no "version"` : `There is no ${FILE}`}, so the app was taken to be made from ${VERSION}. \`authism init\` writes it down.`)
   if (differs) say(`\n! ${differs}`)

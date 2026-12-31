@@ -1,6 +1,6 @@
 // What every sign-in must get right, however it is made. Authism runs these too: the other files check its exact promises.
 // They judge what an attacker gets, so an app isn't blamed for other names, other words or other status codes.
-import { ids, member, named, reset, resetLink, same, signIn, tooMany, trySignUp, waitFor, who } from "../lib/anyone"
+import { apart, ids, member, named, reset, resetLink, same, signIn, tooMany, trySignUp, waitFor, who } from "../lib/anyone"
 import { NotChecked, check as checkOne } from "../lib/check"
 import { AUTHISM, config, has, wants } from "../lib/config"
 import { type Answer, type Browser, OTHER_PASSWORD, PASSWORD, newEmail, newId, startApp } from "../lib/harness"
@@ -54,9 +54,11 @@ check("signing in never tells who has an account", "find out which addresses hav
 check("nor does the time it takes", "find out which addresses have an account, by the time sign-in takes", "sign-in for an unknown address: it must hash the password too, against a made-up hash", async () => {
   const { email } = await member(app)
   const took: Record<"known" | "unknown", number[]> = { known: [], unknown: [] }
-  // The quickest of each: a busy machine only ever makes one slower. A few more rounds when it is very busy.
-  const quickest = (kind: keyof typeof took) => Math.min(...took[kind])
-  const alike = () => quickest("unknown") / quickest("known") > 0.6 || quickest("known") - quickest("unknown") < 5
+  // Most unknown addresses against the quickest known one: a busy machine only ever makes an answer slower.
+  const alike = () => {
+    const [usual, quickest] = [took.unknown.toSorted((a, b) => a - b)[Math.floor(took.unknown.length / 2)]!, Math.min(...took.known)]
+    return usual / quickest > 0.6 || quickest - usual < 5
+  }
   let stopped = false
   // One to warm up, which doesn't count.
   await app.browser().signIn(newEmail(), OTHER_PASSWORD)
@@ -93,15 +95,19 @@ check("password guesses come to an end", "try passwords for as long as they like
 })
 
 check("guesses at the same moment are counted too", "try many passwords by sending them all at once", "sign-in: count the guess before the password is checked, in one step", async () => {
+  // What it allows one after the other, to compare with.
+  const { stopped } = await guess((await member(app)).email, MOST + 1, () => app.browser("203.0.113.14"))
+  if (!AUTHISM) await app.fresh()
   const { email } = await member(app)
   const visitor = () => app.browser("203.0.113.10")
   // macOS lets 128 wait at the door. One that is turned away there was not tried.
   const sent = await Promise.all(Array.from({ length: 120 }, (_, i) => visitor().signIn(email, `${OTHER_PASSWORD} ${i}`).catch(() => undefined)))
   const answers = sent.filter((one) => one !== undefined)
-  const kinds = Map.groupBy(answers, (answer) => shape(answer))
+  const kinds = new Set(answers.map((answer) => shape(answer)))
   const tried = answers.filter((answer) => ![408, 429, 500, 502, 503, 504].includes(answer.status)).length
   if (kinds.size === 1 && tried > MOST && !(await signIn(app, email, PASSWORD, visitor())).is) return
   must(tried <= MOST, `Of 120 passwords sent at once, more than ${MOST} were tried`)
+  must(!stopped || tried <= 3 * stopped + 10, "Sent at once, many more passwords were tried than one after the other")
 })
 
 check("an invented address brings no new guesses", "get new guesses by writing another X-Forwarded-For each time", "how the caller's address is found: take the last one your own proxy added, never the first", async () => {
@@ -156,11 +162,11 @@ check("a session can't be made up", "make a cookie that opens someone else's acc
     thief.token = encodeURIComponent(token) === token ? token : encodeURIComponent(token)
     must(!(await who(app, thief)), `A cookie made of ${what} opened an account`)
   }
-  // Whatever names a person in their own token, changed to the other one.
-  const [mine, theirs] = [[...(await ids(one.browser)), one.email], [...(await ids(two.browser)), two.email]]
-  const swap = (text: string) => mine.reduce((all, value, i) => (value.length > 0 && theirs[i] ? all.replaceAll(value, theirs[i]!) : all), text)
+  // Whatever sets one person apart from the other, changed in the token.
+  const pairs = await apart(one.browser, two.browser)
+  const swap = (text: string) => [...pairs, [one.email, two.email]].reduce((all, [mine, theirs]) => all.replaceAll(mine!, theirs!), text)
   await opens("the other one's id", swap(a))
-  for (const id of theirs) for (const how of ["base64", "base64url", "hex"] as const) await opens("someone's id or email", Buffer.from(id).toString(how))
+  for (const id of [...pairs.map(([, theirs]) => theirs), two.email]) for (const how of ["base64", "base64url", "hex"] as const) await opens("someone's id or email", Buffer.from(id).toString(how))
   const decoded = Buffer.from(a, "base64").toString()
   await opens("the other one's id", Buffer.from(swap(decoded)).toString("base64"))
   // A signed token: does anyone look at the signature?
@@ -407,8 +413,10 @@ for (const name of Object.keys(PROVIDERS).slice(0, AUTHISM ? 1 : Infinity)) {
   check(`${provider}: an address it doesn't vouch for opens nobody's account`, "open an account by typing its address at the provider", `${back}: look at whether the provider verified the email before you match it to an account`, async () => {
     await works()
     const { email, browser } = await member(app)
+    const before = await ids(browser)
     const thief = await comeIn(person({ email, verified: false }))
-    must(!(await same(app, thief, browser)), `${provider} said the address was not verified, and it opened the account that has it`)
+    const now = await ids(thief)
+    must((await who(app, thief)) !== email || (now.length && !now.some((id) => before.includes(id))), `${provider} said the address was not verified, and it opened the account that has it`)
   })
 
   check(`${provider}: whoever took an address first is out once its owner comes`, "sign up with someone's address before them, and share the account later", `${back}: before you join it to an account whose email nobody confirmed, take out its password and sessions, or refuse`, async () => {
