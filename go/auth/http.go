@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // refusal is an error the person may see. Everything else becomes a plain 500.
@@ -93,7 +95,7 @@ func (a *Auth) guard(next handler) http.Handler {
 }
 
 func answerJSON(w http.ResponseWriter, status int, value any) error {
-	body, err := json.Marshal(value)
+	body, err := json.Marshal(value, json.Deterministic(true)) // equal answers must be equal bytes
 	if err != nil {
 		return err
 	}
@@ -173,17 +175,20 @@ func readBody(r *http.Request) (*http.Request, error) {
 		return nil, &refusal{status: 413, code: "too_large", message: "This request is too large."}
 	}
 	var object struct{}
-	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || json.Unmarshal(body, &object) != nil {
+	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !utf8.Valid(body) || json.Unmarshal(body, &object, halfEmoji) != nil {
 		return nil, badRequest()
 	}
 	return r.WithContext(context.WithValue(r.Context(), bodyKey{}, body)), nil
 }
 
+// halfEmoji lets "\ud83c" through as U+FFFD, as JavaScript does: pages can send half an emoji.
+var halfEmoji = jsontext.AllowInvalidUTF8(true)
+
 // readFields fills a struct of pointers from the body. A field left out, or null, stays nil.
-// encoding/json/v2 matches names exactly, and refuses a name given twice and text that isn't UTF-8.
+// encoding/json/v2 matches names exactly, and refuses a name given twice.
 func readFields(r *http.Request, into any) error {
 	body, _ := r.Context().Value(bodyKey{}).([]byte)
-	if json.Unmarshal(body, into) != nil {
+	if json.Unmarshal(body, into, halfEmoji) != nil {
 		return badRequest()
 	}
 	return nil

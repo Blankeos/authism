@@ -1,0 +1,189 @@
+// Package auth is a small auth backend to copy into your app and keep. SPEC.md says what it does
+// and why; this is one way to do it.
+//
+//	settings, err := auth.ReadSettings(os.Getenv)
+//	a, err := auth.New(settings, db, commonPasswords)
+//	defer a.Close()
+//	mux.Handle("/auth/", a.Handler())
+//	mux.Handle("POST /api/notes", a.SameSiteOnly(a.RequireUser(notes)))
+package auth
+
+import (
+	"context"
+	"crypto/ed25519"
+	"database/sql"
+	"errors"
+	"log"
+	"net/http"
+	"sync"
+	"time"
+)
+
+type Auth struct {
+	settings *Settings
+	db       *sql.DB
+	common   commonPasswords
+	hasher   *hasher
+	key      ed25519.PrivateKey // nil without the token add-on
+
+	jobs chan job // what happens after an answer
+	stop context.CancelFunc
+	work sync.WaitGroup
+}
+
+// New needs the tables to exist, and the list in data/common-passwords.txt.
+//
+// The database must hold a SQLite transaction's lock from its start, and check foreign keys:
+// see how main.go opens it.
+func New(settings *Settings, db *sql.DB, commonPasswords []byte) (*Auth, error) {
+	a := &Auth{settings: settings, db: db, common: readCommonPasswords(commonPasswords), jobs: make(chan job, 1000)}
+	if len(a.common) == 0 {
+		return nil, errors.New("the list of common passwords is empty")
+	}
+	if settings.token != nil {
+		a.key = ed25519.NewKeyFromSeed(settings.token.seed)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	a.stop = stop
+	if err := a.cleanUp(ctx); err != nil {
+		stop()
+		return nil, err
+	}
+	a.hasher = newHasher()
+
+	for range 8 {
+		a.work.Go(a.doJobs)
+	}
+	a.work.Go(func() { a.cleanUpHourly(ctx) })
+	if !settings.MustConfirm() {
+		log.Print("auth: AUTH_CONFIRM_EMAIL=off: anyone can sign up with an address that isn't theirs")
+	}
+	return a, nil
+}
+
+// Close sends the mails that are still waiting. Stop the server first.
+func (a *Auth) Close() {
+	a.stop()
+	close(a.jobs)
+	a.work.Wait()
+}
+
+func (a *Auth) cleanUpHourly(ctx context.Context) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			report("expired rows were not deleted", a.cleanUp(ctx))
+		}
+	}
+}
+
+type job struct {
+	what string
+	work func(ctx context.Context) error
+}
+
+// later does something after the answer, so nobody can time it.
+func (a *Auth) later(what string, work func(ctx context.Context) error) {
+	select {
+	case a.jobs <- job{what, work}:
+	default:
+		log.Printf("auth: %s: too many are waiting", what)
+	}
+}
+
+func (a *Auth) doJobs() {
+	for job := range a.jobs {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		report(job.what, job.work(ctx))
+		cancel()
+	}
+}
+
+// Handler answers everything under /auth. Mount it at "/auth/".
+func (a *Auth) Handler() http.Handler {
+	endpoints := http.NewServeMux()
+	on := func(pattern string, h handler) { endpoints.Handle(pattern, a.guard(h)) }
+	nothing := a.guard(func(http.ResponseWriter, *http.Request) error { return notFound() })
+	endpoints.Handle("/", nothing)
+
+	on("GET /auth/methods", a.getMethods)
+	on("GET /auth/session", a.getSession)
+	on("POST /auth/sign-up", a.postSignUp)
+	on("POST /auth/sign-up/finish", a.postSignUpFinish)
+	on("POST /auth/sign-in", a.postSignIn)
+	on("POST /auth/sign-out", a.postSignOut)
+	on("POST /auth/reset-password", a.postReset)
+	on("POST /auth/reset-password/finish", a.postResetFinish)
+	on("POST /auth/link", a.postLink)
+
+	on("GET /auth/sessions", a.getSessions)
+	on("DELETE /auth/sessions", a.deleteSessions)
+	on("DELETE /auth/sessions/{id}", a.deleteSession)
+	on("POST /auth/password", a.postPassword)
+	on("POST /auth/email", a.postEmail)
+	on("POST /auth/email/finish", a.postEmailFinish)
+	on("DELETE /auth/user", a.deleteUser)
+	on("DELETE /auth/identities/{provider}", a.deleteIdentity)
+
+	on("POST /auth/{provider}/start", a.postStart)
+	on("GET /auth/{provider}/callback", a.getCallback)
+
+	if a.key != nil {
+		on("POST /auth/token", a.postToken)
+		on("GET /auth/keys", a.getKeys)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isCleanPath(r.URL.Path) {
+			nothing.ServeHTTP(w, r)
+			return
+		}
+		endpoints.ServeHTTP(w, r)
+	})
+}
+
+// SameSiteOnly refuses changes that another site asks for. Put it on your own endpoints too.
+func (a *Auth) SameSiteOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := a.checkSite(r); err != nil {
+			answerError(w, err)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type userKey struct{}
+
+// RequireUser lets only people who are signed in through. The next handler finds them with UserFrom.
+func (a *Auth) RequireUser(next http.Handler) http.Handler { return a.require(a.needUser, next) }
+
+// RequireFreshUser is for the dangerous endpoints: it wants a sign-in from the last 10 minutes.
+func (a *Auth) RequireFreshUser(next http.Handler) http.Handler {
+	return a.require(a.needFreshUser, next)
+}
+
+func (a *Auth) require(find func(http.ResponseWriter, *http.Request) (*signedIn, error), next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		who, err := find(w, r)
+		var user *User
+		if err == nil {
+			user, err = a.show(r.Context(), who.user)
+		}
+		if err != nil {
+			report("a request failed", err)
+			answerError(w, err)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, user)))
+	})
+}
+
+// UserFrom returns who RequireUser let through, or nil without it.
+func UserFrom(ctx context.Context) *User {
+	user, _ := ctx.Value(userKey{}).(*User)
+	return user
+}
