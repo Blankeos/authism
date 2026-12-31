@@ -3,7 +3,7 @@ title: Limits
 description: What is counted, how much is allowed, and how to find the caller's address.
 ---
 
-Counted in `auth_limit`, in fixed windows, **before** the work, with one statement that adds and reads at once. Over the limit is `429` with `Retry-After`. Count in the order of the table and stop at the first that is full. *Why: one blocked guesser must not fill up the wider ones.* For sign-in, first look at `sign_in_address` without counting and stop if it is full: otherwise a blocked address still writes a row for every new email it tries. The answer is the same whether or not the account exists.
+Counted in `auth_limit`, in fixed windows, **before** the work. First look, and refuse without writing when it is full. *Why: one blocked address must not keep the database busy.* Then count, with one statement that adds and reads at once: the look alone would let many through at the same moment. Over the limit is `429` with `Retry-After`. Count in the order of the table and stop at the first that is full. *Why: one blocked guesser must not fill up the wider ones.* For sign-in, look at `sign_in_address` before all: otherwise a blocked address still writes a row for every new email it tries. The answer is the same whether or not the account exists.
 
 | Key | At most | For |
 |---|---|---|
