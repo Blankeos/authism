@@ -58,34 +58,71 @@ const BREAKS: Break[] = [
   b("reset", "the old password slips in during a reset", ["accounts", "WHERE id = ${user.id} AND password_hash = $checked", "WHERE id = ${user.id}"]),
   b("reset", "a reset link opens an address that moved", ["accounts", "WHERE id = $id AND email = ${link.email} RETURNING", "WHERE id = $id RETURNING"]),
   b("reset", "an ended session can still make changes", ["sessions", "if alive is .Some(_) { held } else { .None }", "held"]),
-  b("reset", "nobody hears what is still linked", ["mail", "if names.is_empty()", "if true"]),
+  b("reset", "nobody hears what is still linked", ["mail", "$gone.${still(s, linked)}", "$gone."]),
   b("account", "anyone may finish an email change", ["accounts", "if link.user_id != .Some(who.user.id.clone())", "if false"]),
   b("account", "the notice goes to the new address", ["accounts", "notify(old,", "notify(user,"]),
   b("account", "a taken address crashes", ["accounts", "sql.Error.UniqueViolation => fail No { why: .EmailTaken }", "sql.Error.UniqueViolation => fail sql.Error.Internal"]),
 
-  b("providers", "a matching email lets people in", ["providers", "    let .Some(user) = created else { fail Lost { why: .AccountExists } }", "    if created is .None { created = user_by_email(email)? }\n    let .Some(user) = created else { fail Lost { why: .AccountExists } }"]),
-  b("providers", "email_verified is ignored", ["providers", `if is_true(claims, "email_verified")`, "if true"]),
-  b("providers", "the issuer is ignored", ["providers", `if !issuers.contains(text_in(claims, "iss") ?? "")`, "if false"]),
-  b("providers", "the audience is ignored", ["providers", "if !is_for(claims, p.client_id)", "if false"]),
-  b("providers", "one of many audiences is enough", ["providers", "if aud.len() != 1 { return false }", ""]),
-  b("providers", "an old ID token is fine", ["providers", "ends <= time - 60", "false"]),
-  b("providers", "the nonce is ignored", ["providers", `if text_in(claims, "nonce") != .Some(nonce.clone())`, "if false"]),
-  b("providers", "an unverified list entry is fine", ["providers", ` && is_true(entry, "verified")`, ""]),
-  b("providers", "a second address is fine", ["providers", `is_true(entry, "primary") && `, ""]),
-  b("providers", "no PKCE", ["providers", `    add(mut query, "code_challenge", std.enc.base64_str(sha256(verifier), .UrlNoPad))\n`, ""]),
+  b("providers linking", "any email links by itself", ["exchange", "email: if sure { email.clone() } else { .None }", "email: email.clone()"]),
+  b("providers linking", "one doubt is not enough", ["exchange", "let sure = !checks.is_empty()\n    for check in checks { if !holds(all, check) { sure = false } }", "let sure = false\n    for check in checks { if holds(all, check) { sure = true } }"]),
+  b("providers linking", "every reason is needed", ["exchange", "for one in items(any) { if holds(told, one) { return true } }\n        return false", "for one in items(any) { if !holds(told, one) { return false } }\n        return true"]),
+  b("providers linking", "a word counts as true", ["exchange", "return items(wanted).contains(value)", `for one in items(wanted) { if one == value || value.as_str() == .Some(one.encode()) { return true } }\n        return false`]),
+  b("linking", "gmail.com anywhere at the end", ["exchange", "ends_with(end)", `ends_with(std.text.replace(end, "@", ""))`]),
+  b("linking", "linking can't be turned off", ["providers", "if s.link_by_email {", "if true {"]),
+  b("linking", "matching emails never link", ["providers", "if s.link_by_email {", "if false {"]),
+  b("linking", "what was unlinked links itself again", ["providers", `let _ = sql"UPDATE auth_user SET auto_link = 0 WHERE id = \${user.id}".exec()?`, ""]),
+  b("linking", "an account that says no is linked", ["providers", " AND auto_link = 1 RETURNING", " RETURNING"]),
+  b("unconfirmed", "Google opens an account nobody proved", ["providers", " AND email_confirmed_at IS NOT NULL AND auto_link = 1", ""]),
+  b("linking", "nobody is told about a link", ["providers", "notify(user, .Joined { provider: p.id.clone(), others })", ""]),
+  b("linking", "nobody hears who else is linked", ["mail", "because it has the same email.${still(s, others)}", "because it has the same email."]),
+  b("linking", "an address nobody proved is kept", ["providers", "VALUES ($id, ${person.email}, $proven,", "VALUES ($id, ${if person.email is .Some(_) { person.email.clone() } else { person.claimed.clone() }}, $proven,"]),
+  b("linking", "nobody hears why they got a second account", ["providers", "if user_by_email(email)? is .Some(_) { fail Lost { why: .AccountExists } }", ""]),
+  b("linking", "a password without an email", ["accounts", "let .Some(email) = who.user.email else { fail No { why: .NoEmail } }", `let email = who.user.email ?? ""`]),
+  b("linking", "an earlier holder's provider outlives the reset", ["accounts", "if user.from_mail == 0 {", "if false {"]),
+  b("linking", "a reset lets them link themselves again", ["accounts", "auto_link = CASE WHEN ${unlinked.len().to_i64()} > 0 THEN 0 ELSE auto_link END", "auto_link = CASE WHEN ${unlinked.len().to_i64()} > 0 THEN auto_link ELSE auto_link END"]),
+  b("linking", "a reset forgets what was unlinked", ["accounts", "SET password_hash = $hash, updated_at", "SET auto_link = 1, password_hash = $hash, updated_at"]),
+  b("linking reset", "every reset unlinks everything", ["accounts", "if user.from_mail == 0 {", "if true {"]),
+  b("linking", "nobody hears what a reset unlinked", ["mail", `", and \${named(s, unlinked)} unlinked"`, `""`]),
+  b("linking", "a new email forgets what was unlinked", ["accounts", "SET from_mail = CASE", "SET auto_link = 1, from_mail = CASE"]),
+  b("linking", "a new email hides who came first", ["accounts", "CASE WHEN email IS NULL THEN 1 ELSE from_mail END", "1"]),
+  b("linking", "adding an email leaves the account up for grabs", ["accounts", "CASE WHEN email IS NULL THEN 1 ELSE from_mail END", "from_mail"]),
+  b("linking", "whoever came first kills the owner's reset links", ["sessions", "if user.from_mail != 0 {", "if user.from_mail != 0 || user.email_confirmed_at is .Some(_) {"]),
+  b("linking", "a link ends in whoever is signed in", ["providers", "if who.user.id != user_id { fail Lost { why: .Expired } }", "user_id = who.user.id.clone()"], ["providers", "person: Person, user_id: str, mut cookies", "person: Person, move user_id: str, mut cookies"], ["providers", "person, user_id, mut cookies", "person, user_id.clone(), mut cookies"]),
+  b("linking", "someone else's identity looks linked", ["providers", "if owner != user_id { fail Lost { why: .AlreadyLinked } }", ""]),
+  b("linking", "anyone's own GitLab is as good as gitlab.com", ["../native/providers.json", `"gitlab.com"\n        ]`, `"gitlab.com", "git.example.com"\n        ]`]),
+  b("linking", "Google is sure of every address", ["../native/providers.json", `"ends": "@gmail.com"`, `"ends": "@"`]),
+  b("linking", "unlinking leaves the others signed in", ["providers", "end_everything(user, who.session.id)?", ""]),
+  pg("linking", "the slower of two first visits is sent away", ["providers", "if why != .AccountExists || owner_of(p, person)? is .None {", "if true {"]),
+  pg("linking", "an identity removed a moment ago still opens", ["providers", "if owner_of(p, person)? != .Some(owner.clone())", "if false"]),
+
+  b("providers", "the issuer is ignored", ["exchange", "if fill(issuer, told, false)? == from", "if true"]),
+  b("providers", "another Microsoft tenant comes in", ["exchange", "if look_text(told, claim) != .Some(given)", "if false"]),
+  b("providers", "the audience is ignored", ["exchange", "if !is_for(claims, p.client_id)", "if false"]),
+  b("providers", "one of many audiences is enough", ["exchange", "if aud.len() != 1 { return false }", ""]),
+  b("providers", "an old ID token is fine", ["exchange", `(look_number(claims, "exp") ?? 0) <= time - 60`, "false"]),
+  b("providers", "the nonce is ignored", ["exchange", `look_text(claims, "nonce") != .Some(nonce.clone())`, "false"]),
+  b("providers", "a missing id becomes a word", ["exchange", `look_text(told, path) ?? ""`, `look_text(told, path) ?? "undefined"`]),
+  b("providers", "ids run into each other", ["exchange", ` || (paths.len() > 1 && part.contains(":"))`, ""]),
+  b("providers", "two people in one sign-in", ["exchange", `if look(all, "claims.sub") != .Some(sub)`, "if false"]),
+  b("providers", "anyone's discovery document", ["exchange", `if look_text(found, "issuer") != .Some(issuer)`, "if false"]),
+  b("providers", "discovery may name any address", ["exchange", "if !is_safe_address(address, !s.https)", "if address.is_empty()"]),
+  b("providers", "a picture may be a script", ["words", `if url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty() { return .None }`, ""], ["words", "let .Ok(url) = (try std.url.parse(given)) else { return .None }\n", ""], ["words", ".Some(url.text.clone())", ".Some(given.clone())"]),
+  b("providers", "half an address is a picture", ["exchange", `(try fill(picture, all, true)).ok() ?? ""`, `(try fill(picture, all, true)).ok() ?? "https://cdn.example.com/half"`]),
+  b("providers", "a token in the log", ["exchange", `fail Broken { what: "it did not answer in JSON" }`, "fail Broken { what: std.text.from_utf8_lossy(body) }"]),
+  b("providers", "any provider may post back", ["auth", `p.flag("form_post") && path`, "path"]),
+  b("providers", "Apple's email lands in the address", ["providers", `= ["state", "code", "error"]`, `= ["state", "code", "error", "user"]`]),
+  b("providers", "no PKCE", ["providers", `        add(mut query, "code_challenge", std.enc.base64_str(sha256(verifier), .UrlNoPad))\n`, ""]),
   b("providers", "another browser may finish", ["providers", "AND browser_hash = ${hash_secret(browser)}", ""], ["providers", "let .Some(browser) = v.flow else { return .None }", ""]),
   b("providers", "a visit never expires", ["providers", " AND expires_at > ${now()} RETURNING verifier", " RETURNING verifier"]),
   b("providers", "one provider's visit ends at the other", ["providers", "AND provider = ${p.id} AND expires_at", "AND expires_at"]),
+  b("providers", "a visit works twice", ["providers", `sql"DELETE FROM auth_flow WHERE`, `sql"UPDATE auth_flow SET verifier = verifier WHERE`]),
   b("providers", "coming back may leave the app", ["providers", "if !is_path_here(return_to)", "if false"]),
   b("providers", "// may follow", ["words", "path.len() > 1 && path.byte(1) == '/'", "false"]),
+  b("providers", "a backslash may follow", ["words", `b >= 127 || b == '\\\\' {`, "b >= 127 {"]),
   b("providers", "the id alone names a person", ["providers", "WHERE provider = ${p.id} AND provider_user_id", "WHERE provider_user_id"]),
-  b("providers", "a link ends in whoever is signed in", ["providers", "if who.user.id != user_id { fail Lost { why: .Expired } }", "user_id = who.user.id.clone()"], ["providers", "person: Person, user_id: str, mut cookies", "person: Person, move user_id: str, mut cookies"], ["providers", "person, user_id, mut cookies", "person, user_id.clone(), mut cookies"]),
-  b("providers", "someone else's identity looks linked", ["providers", "if owner != user_id { fail Lost { why: .AlreadyLinked } }", ""]),
   b("providers", "the last way in can go", ["providers", "if ways == 0", "if false"]),
-  b("providers", "unlinking leaves the others signed in", ["providers", "end_everything(user, who.session.id)?", ""]),
   b("account", "linking needs no fresh sign-in", ["providers", ".Some(need_fresh_user(s, v, mut cookies)?.user.id)", ".Some(need_user(s, v, mut cookies)?.user.id)"]),
   b("providers", "redirects are followed with the secret", ["../native/authism.c", "CURLOPT_FOLLOWLOCATION, 0L", "CURLOPT_FOLLOWLOCATION, 1L"]),
-  pg("providers", "an identity removed a moment ago still opens", ["providers", "if owner_of(p, person)? != .Some(owner)", "if false"]),
   pg("providers reset", "changes don't wait for each other", ["sessions", "UPDATE auth_user SET updated_at = $time WHERE id = ${who.user.id} RETURNING *", "SELECT * FROM auth_user WHERE id = ${who.user.id} AND $time > 0"]),
   pg("sign-up", "two sign-up links wait for each other forever", ["accounts", "            let user = create_user(link.email, name, hash, true)?\n            use_link(token, .SignUp)?", "            use_link(token, .SignUp)?\n            let user = create_user(link.email, name, hash, true)?"]),
 
@@ -93,17 +130,25 @@ const BREAKS: Break[] = [
   b("limits", "limits never end", ["limits", "WHEN auth_limit.resets_at <= $time", "WHEN 1 = 0 AND auth_limit.resets_at <= $time"], ["limits", "AND count >= $most AND resets_at > $time", "AND count >= $most AND $time > 0"]),
   b("limits", "no limit per account from everywhere", ["limits", `    if email is .Some(who) { count("sign_in_email:$who", 100, DAY)? }\n`, ""]),
   b("limits", "the owner signing in hands out new guesses", ["accounts", "forgive_sign_in(v.network(), who)?\n            start", "forgive_reset(v.network(), who)?\n            start"]),
-  b("limits", "a reset leaves the account paused", ["accounts", "forgive_reset(v.network(), user.email)?", ""]),
+  b("limits", "a reset leaves the account paused", ["accounts", "forgive_reset(v.network(), link.email)?", ""]),
   b("limits", "a blocked address still writes a row per email", ["limits", "if full is .Some(row) {", "if full is .Some(row) && row.resets_at < 0 {"]),
   b("limits", "sign-up mails use up the resets", ["limits", "mail:${purpose.name()}:$email", "mail:$email"]),
 
   b("unconfirmed", "an unproven address counts as proven", ["accounts", "create_user(email, name, hash, false)", "create_user(email, name, hash, true)"]),
-  b("unconfirmed", "an unproven account signs in", ["accounts", "if s.must_confirm() && same.email_confirmed_at is .None", "if false"]),
-  b("unconfirmed", "a linked provider skips the confirming", ["providers", "if s.must_confirm() && user.email_confirmed_at is .None", "if false"]),
-  b("unconfirmed", "an old session renews itself for ever", ["accounts", "if s.must_confirm() && who.user.email_confirmed_at is .None", "if false"]),
+  b("unconfirmed", "an unproven account signs in", ["accounts", "if same.must_prove(s) is .Some(_)", "if false"]),
+  b("unconfirmed", "a linked provider skips the confirming", ["providers", "if user.must_prove(s) is .Some(email) { return .MustConfirm { email } }", ""]),
+  b("unconfirmed", "an old session renews itself for ever", ["accounts", "if who.user.must_prove(s) is .Some(_)", "if false"]),
   b("unconfirmed", "a squatter's Google outlives the proof", ["accounts", `let _ = sql"DELETE FROM auth_identity WHERE user_id = $id".exec()?`, ""]),
   b("unconfirmed", "a squatter kills the owner's links", ["sessions", " AND purpose <> 'reset_password'", ""]),
-  b("unconfirmed", "strangers get notices", ["links", "if user.email_confirmed_at is .Some(_) { Later.put(.Notice", "if true { Later.put(.Notice"]),
+  b("unconfirmed", "strangers get notices", ["links", "if user.email_confirmed_at is .Some(_) { if user.email", "if true { if user.email"]),
+  b("unconfirmed", "a reset proves nothing", ["accounts", "SET email_confirmed_at = ${now()}, from_mail = 1", "SET from_mail = 1"]),
+  b("unconfirmed", "a changed address stays unproven", ["accounts", "email = ${link.email}, email_confirmed_at = $time WHERE", "email = ${link.email} WHERE $time > 0 AND"]),
+  b("unconfirmed", "the real owner is told they have an account", ["links", "{ send(s, email, already_mail(s))? } else { send_reset(s, user, email)? }", "{ send(s, email, already_mail(s))? } else { send(s, email, already_mail(s))? }"]),
+  b("unconfirmed", "endless accounts from one address", ["accounts", "    count_sign_up(v.network())?\n", ""]),
+  b("reset", "a used-up reset leaves the other links", ["sessions", "if user.from_mail != 0 {", "if false {"]),
+  b("settings", "a tenant's name that can never match", ["catalog", "if !words.contains(value) && !is_uuid(value)", "if false"]),
+  b("settings", "a pretend provider in production", ["settings", "if https { fail bad(name,", "if false { fail bad(name,"]),
+  b("settings", "mails printed in production", ["settings", "if https && confirm == .Terminal", "if false"]),
   b("settings", "missing mail turns confirmation off", ["settings", `setting("AUTH_CONFIRM_EMAIL") ?? "on"`, `setting("AUTH_CONFIRM_EMAIL") ?? (if setting("SMTP_HOST") is .Some(_) { "on" } else { "off" })`]),
   b("settings", "plain http in production", ["settings", "if !https && !is_this_machine(read.host)", "if false"]),
   b("settings", "a pretend provider anywhere", ["settings", "if !is_this_machine(read_url(name, value)?.host)", "if false"]),
@@ -150,7 +195,7 @@ async function tryOne(one: Break | null): Promise<boolean> {
   try {
     mkdirSync(join(root, "blood"))
     for (const part of ["src", "native", "package.blood", "package.lock"]) cpSync(join(here, part), join(root, "blood", part), { recursive: true })
-    for (const shared of ["data", "example"]) symlinkSync(resolve(here, "..", shared), join(root, shared))
+    for (const shared of ["demo"]) symlinkSync(resolve(here, "..", shared), join(root, shared))
     if (one) for (const [path, text] of Object.entries(broken(one))) writeFileSync(join(root, "blood", path), text)
     const program = join(root, "authism")
     await build(join(root, "blood"), program)
@@ -173,7 +218,15 @@ async function tryOne(one: Break | null): Promise<boolean> {
   }
 }
 
-for (const one of BREAKS) broken(one)
+const stale = BREAKS.flatMap((one) => {
+  try {
+    broken(one)
+    return []
+  } catch (error) {
+    return [(error as Error).message]
+  }
+})
+if (stale.length) throw new Error(stale.join("\n"))
 await tryOne(null)
 const queue = [...chosen]
 let caught = 0
