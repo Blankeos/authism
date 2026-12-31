@@ -5,17 +5,17 @@ import { generateKeyPairSync, verify } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-type Check = { path: string; is?: unknown[]; ends?: string }
+type Check = { any?: Check[]; path?: string; is?: unknown[]; ends?: string }
 type Request = {
   url: string; method?: string; headers?: Record<string, string>; bearer?: false
   json?: unknown; form?: Record<string, string>; pick?: Record<string, unknown>
 }
 export type Provider = {
-  name: string; settings?: Record<string, { default?: string }>; authorize: string; params?: Record<string, string>; scope?: string; fragment?: string
+  name: string; settings?: Record<string, { default?: string; claim?: string; any?: string[] }>; authorize: string; params?: Record<string, string>; scope?: string; fragment?: string
   client_params?: [string, string]; pkce: boolean; form_post?: boolean; callback?: string[]
   token: string; token_auth?: string; token_style?: string; token_headers?: Record<string, string>; token_extras?: string[]; signed_secret?: string
   issuer?: string | string[]; nonce?: boolean; discover?: boolean; requests?: Record<string, Request>
-  user_id: string | string[]; display_name?: string | string[]; email?: string; verified?: boolean | Check[]; vouched?: boolean | Check[]
+  user_id: string | string[]; display_name?: string | string[]; email?: string; verified?: Check[]
 }
 type Json = Record<string, any>
 type Answers = { settings?: Record<string, string>; callback?: Record<string, string>; token?: Json; claims?: Json; expect: { id: string; email: string | null; name: string | null; picture: string | null } } & Json
@@ -37,6 +37,15 @@ export const PROVIDERS: Record<string, Provider> = Object.fromEntries(
   Object.entries(here("../../data/providers.json") as Record<string, Provider>).map(([name, provider]) => [name, discovered(filled(name, provider), ANSWERS[name]?.discovery)]),
 )
 export const clientOf = (name: string) => ({ id: `${name}-client`, secret: `${name}-secret-0123456789` })
+
+/** While `work` runs, this provider lives somewhere else, as a server with other settings sees it. */
+export async function moved(name: string, from: string, to: string, work: () => Promise<void>) {
+  const [provider, answers] = [PROVIDERS[name]!, ANSWERS[name]!]
+  const move = <T>(what: T): T => JSON.parse(JSON.stringify(what).replaceAll(from, to))
+  PROVIDERS[name] = move(provider)
+  ANSWERS[name] = { ...answers, claims: move(answers.claims) }
+  await work().finally(() => Object.assign(PROVIDERS, { [name]: provider }) && Object.assign(ANSWERS, { [name]: answers }))
+}
 
 /** The variables that turn every provider on, and make this server play them. */
 export function providerSettings(url: string): Record<string, string> {
@@ -88,9 +97,11 @@ const read = (answers: Json, path: string): unknown => {
 export class Providers {
   url = ""
   /** What the token endpoints do: the usual, or trouble. */
-  trouble: "none" | "broken" | "huge" | "redirect" = "none"
+  trouble: "none" | "broken" | "huge" | "redirect" | "bare" = "none"
   /** Whether someone followed a redirect, which would carry the secret along. */
   followed = false
+  /** Everything handed out that a server must never print. */
+  secrets = new Set<string>(Object.keys(PROVIDERS).map((name) => clientOf(name).secret))
   /** Why the last request was refused, for whoever has to find out. */
   refused = ""
   /** What a browser sees at the provider. The suite needs none: it calls `approve`. */
@@ -126,6 +137,7 @@ export class Providers {
     if (!provider) throw new Error(`No provider at ${authorizeUrl}`)
     const query = Object.fromEntries(new URL(authorizeUrl).searchParams)
     const code = crypto.randomUUID()
+    this.secrets.add(code)
     this.codes.set(code, { provider, person, query })
     const back = new URL(query.redirect_uri ?? "")
     for (const [name, value] of Object.entries({ ...ANSWERS[provider]?.callback, ...(PROVIDERS[provider]!.callback?.includes("name") && person.name && { name: person.name }), code, state: query.state ?? "" })) back.searchParams.set(name, value)
@@ -141,6 +153,11 @@ export class Providers {
       if (address === this.at(provider.token)) {
         if (this.trouble === "broken") return new Response("<h1>Oops</h1>", { status: 502 })
         if (this.trouble === "redirect") return Response.redirect(`${this.url}/elsewhere`, 307)
+        if (this.trouble === "bare") {
+          const token = crypto.randomUUID()
+          this.secrets.add(token)
+          return new Response(token)
+        }
         if (this.trouble === "huge") return new Response(`{"x":"${"a".repeat(3 << 20)}"}`)
         try {
           return Response.json(await this.trade(req, name, provider))
@@ -195,6 +212,7 @@ export class Providers {
     for (const extra of provider.token_extras ?? []) need(form[extra] === (extra === "state" ? query.state : ANSWERS[name]?.callback?.[extra]), extra)
 
     const token = crypto.randomUUID()
+    this.secrets.add(token)
     this.tokens.set(token, grant!)
     const answers = this.answersOf(name, grant!)
     return { token_type: "bearer", ...answers.token, access_token: token, ...(provider.issuer && { id_token: idToken(answers.claims) }) }
@@ -239,8 +257,8 @@ export class Providers {
       if (provider.issuer && answers.user?.sub !== undefined) answers.claims.sub = answers.user.sub = person.id
     }
     if (person.email !== undefined && provider.email) put(answers, provider.email, person.email ?? undefined)
-    if (Array.isArray(provider.verified) && person.verified !== undefined)
-      for (const check of provider.verified) if (check.is) put(answers, check.path, person.verified ? check.is[0] : false)
+    if (person.verified !== undefined)
+      for (const check of provider.verified ?? []) if (check.path && check.is) put(answers, check.path, person.verified ? check.is[0] : false)
     if (person.name !== undefined) put(answers, [provider.display_name].flat()[0]!, person.name)
     for (const [path, value] of Object.entries(person.set ?? {})) put(answers, path, value)
     for (const [part, list] of lists) if (!Array.isArray(answers[part])) answers[part] = [...list.slice(1), answers[part]]

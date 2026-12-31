@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { type Answer, PASSWORD, newEmail, newId, now, startApp } from "../lib/harness"
-import { ANSWERS, PROVIDERS, clientOf } from "../lib/providers"
+import { type Answer, PASSWORD, newEmail, newId, now, onlyRunning, startApp } from "../lib/harness"
+import { ANSWERS, PROVIDERS, clientOf, moved } from "../lib/providers"
 
 const app = await startApp()
 const errorOf = (answer: Pick<Answer, "status" | "headers">) => {
@@ -123,7 +123,7 @@ test("a code stolen from another visit is worth nothing here", async () => {
 })
 
 test.each(["google", "github"])("%s in trouble is a sign-in that failed, nothing worse", async (provider) => {
-  for (const trouble of ["broken", "huge", "redirect"] as const) {
+  for (const trouble of ["broken", "huge", "redirect", "bare"] as const) {
     const browser = app.browser()
     const start = await browser.post(`/auth/${provider}/start`)
     app.providers.trouble = trouble
@@ -161,9 +161,26 @@ test("Microsoft's issuer has to be the tenant the token names", async () => {
   expect(errorOf(await app.through(app.browser(), "microsoft", { id, set: { "claims.tid": undefined } }))).toBe("sign_in_failed")
 })
 
+test.skipIf(onlyRunning)("one Microsoft tenant is that one only", async () => {
+  const tenant = "11111111-2222-3333-4444-555555555555"
+  const own = await startApp({ MICROSOFT_TENANT: tenant })
+  await moved("microsoft", "/common/", `/${tenant}/`, async () => {
+    const other = "99999999-2222-3333-4444-555555555555"
+    const errorOf = (answer: Answer) => new URL(answer.headers.get("location")!, own.origin).searchParams.get("error")
+    const set = { "claims.tid": other, "claims.iss": `https://login.microsoftonline.com/${other}/v2.0` }
+    expect(errorOf(await own.through(own.browser(), "microsoft", { id: newId(), email: newEmail(), set }))).toBe("sign_in_failed")
+    expect(errorOf(await own.through(own.browser(), "microsoft", { id: newId(), email: newEmail() }))).toBeNull()
+  })
+})
+
 test("an answer without a permanent id signs nobody in", async () => {
   for (const id of [undefined, null, "", { a: 1 }, true, 1.5])
     expect([id, errorOf(await app.through(app.browser(), "github", { email: newEmail(), set: { "user.id": id } }))]).toEqual([id, "sign_in_failed"])
+})
+
+test("an id made of two parts can't be split another way", async () => {
+  const set = { "user.https://slack.com/team_id": "T1:U1", "user.https://slack.com/user_id": "U2" }
+  expect(errorOf(await app.through(app.browser(), "slack", { set }))).toBe("sign_in_failed")
 })
 
 test("Apple's form brings no cookies, and only leads to the usual visit", async () => {

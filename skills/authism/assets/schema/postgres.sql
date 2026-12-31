@@ -4,7 +4,8 @@ CREATE TABLE auth_user (
   id            TEXT   PRIMARY KEY,
   email         TEXT   UNIQUE,               -- normalised (references/passwords.md), or NULL when nobody proved one
   email_confirmed_at BIGINT,                -- when it was proven, or NULL when it never was
-  auto_link     BIGINT NOT NULL DEFAULT 0, -- 1 while a provider that vouches for this email may link itself
+  email_confirmed_by TEXT,                  -- 'mail' for the inbox, or the provider that proved it
+  auto_link     BIGINT NOT NULL DEFAULT 1, -- 0 once a provider was taken out: none may link itself any more
   name          TEXT,                        -- typed by the person or a provider: escape it
   picture       TEXT,                        -- an https address, from a provider
   password_hash TEXT,                        -- Argon2id, or NULL when there is no password

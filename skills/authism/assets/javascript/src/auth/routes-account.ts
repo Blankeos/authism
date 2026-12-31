@@ -107,7 +107,7 @@ accountRoutes.post("/email/finish", async (c) => {
       const old = await holdUser(tx, current)
       await useLink(tx, token, "change_email")
       const user = await tx
-        .updateTable("auth_user").set({ email: link.email, email_confirmed_at: now(), auto_link: 1 }).where("id", "=", old.id).returningAll()
+        .updateTable("auth_user").set({ email: link.email, email_confirmed_at: now(), email_confirmed_by: "mail" }).where("id", "=", old.id).returningAll()
         .executeTakeFirstOrThrow()
       await endEverything(tx, user.id)
       return { old, user, made: await makeSession(tx, c, user.id) }

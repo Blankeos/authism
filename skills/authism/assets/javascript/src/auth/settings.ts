@@ -61,7 +61,7 @@ function proxies() {
 export type Provider = {
   name: string
   /** What the developer fills in besides the client: each is {name} in the addresses. */
-  settings?: Record<string, { default?: string }>
+  settings?: Record<string, { default?: string; claim?: string; any?: string[] }>
   authorize: string
   params?: Record<string, string>
   scope?: string
@@ -84,10 +84,9 @@ export type Provider = {
   display_name?: string | string[]
   picture?: string
   email?: string
-  verified?: boolean | Check[]
-  vouched?: boolean | Check[]
+  verified?: Check[]
 }
-export type Check = { path: string; is?: unknown[]; ends?: string }
+export type Check = { any: Check[] } | { path: string; is?: unknown[]; ends?: string }
 export type Request = {
   url: string; method?: "GET" | "POST"; headers?: Record<string, string>; bearer?: false
   json?: unknown; form?: Record<string, string>; pick?: Record<string, unknown>
@@ -161,7 +160,7 @@ function confirmEmail() {
   return value
 }
 
-/** Whether a provider that vouches for an email may open the account that has it. */
+/** Whether a provider that proves an email may open the account that has it. */
 function linkByEmail() {
   const value = env("AUTH_LINK_BY_EMAIL") ?? "on"
   if (value !== "on" && value !== "off") refuse("AUTH_LINK_BY_EMAIL", "must be on or off")

@@ -7,7 +7,7 @@
 | Field | |
 |---|---|
 | `name` | What people see. |
-| `settings` | What the developer fills in besides the client, as `<ID>_<PART>`. With a `default` it may be left out. `{part}` stands for it anywhere in the entry. |
+| `settings` | What the developer fills in besides the client, as `<ID>_<PART>`. With a `default` it may be left out. `{part}` stands for it anywhere in the entry. With a `claim`, the ID token must say the same there, unless the value is one of `any`. |
 | `authorize`, `params`, `scope`, `fragment` | The address, fixed extra parameters, the scope as this provider writes it, and what goes after `#`. |
 | `client_params` | What it calls the client id and secret. Default `client_id` and `client_secret`. |
 | `pkce` | Whether to send `code_challenge` and `code_verifier`. `false` only when its docs don't offer it for a web server. |
@@ -34,18 +34,17 @@
 | `requests` | Asked in order with the access token as `Bearer`: `url`, `method`, `headers`, a `json` or `form` body. `bearer: false`: the token is in the address or form instead. `pick`: of a list, the entry with these values. |
 | `user_id` | The permanent id. Several, joined with `:`, when one alone is unique only inside a team. |
 | `display_name`, `picture`, `email` | Where they are. Several names are joined with a space. A picture may be an address with `{user.id}` in it. |
-| `verified` | When its email is **proven**: every check must hold. `true` when it never tells an unproven one. Left out: never. |
-| `vouched` | When a proven email is also good enough to **open an account that has it**: one check must hold. Left out: never. |
+| `verified` | When its word proves the email, well enough to **open an account that has it**: every check must hold. Left out: never. |
 
 A path starts with where it was said: `claims.` (the ID token), `token.`, `callback.`, `settings.`, or the name of a request, such as `user.data.0.id`. A key may hold dots itself, so try the whole rest as one key first. Look only at what is really in the answer.
 
-A check is `{"path", "is": [...]}` (one of these, of the same type: `"true"` is not `true`), `{"path", "ends"}` (a text that ends so, in lower case), or `{"path"}` alone (a text that isn't empty).
+A check is `{"path", "is": [...]}` (one of these, of the same type: `"true"` is not `true`), `{"path", "ends"}` (a text that ends so, in lower case), `{"path"}` alone (a text that isn't empty), or `{"any": [...]}` (one of these checks).
 
-`about` is for people and for the [list](../references/provider-list.md): why it links or not, the page that says so, the docs, the day they were read, and whether it was tried for real.
+`about` is for people and for the [list](../references/provider-list.md): why its word is enough or not, the page that says so, the docs, the day they were read, and whether it was tried for real.
 
 ## Add one
 
 1. Read the provider's own docs, not another library. Fill in the fields, and `about` with the pages and the day.
-2. `verified` needs a sentence in its docs about **the email**. A flag about the account is something else.
-3. `vouched` needs more: the provider itself checked the inbox, and no company administrator can set the address. If the docs are silent, leave it out.
+2. `verified` needs a sentence in its docs that the provider checked **the email**. A flag about the account is something else.
+3. Leave it out when a company's administrator can set the address without having proven its domain, or when the docs are silent. The account then has no email until the person confirms one, which is safe.
 4. Put the answer from its docs in [`suite/lib/answers.json`](../assets/suite/lib/answers.json), with an invented person, and run `bun scripts/skill.ts`. The suite tests it from there.

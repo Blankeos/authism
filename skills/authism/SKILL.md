@@ -46,7 +46,7 @@ Accounts made before then confirm their address the next time they sign in. To t
 2. Set `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`. A few need more: the list says which.
 3. Sign in with it once. The entries were checked against the providers' docs, not with real keys.
 
-Your page shows a button for each one that `/auth/methods` names. Someone whose account has the same email comes into that account, when the provider is sure of the address. `AUTH_LINK_BY_EMAIL=off` turns that off: then they sign in first and link it themselves.
+Your page shows a button for each one that `/auth/methods` names. Someone whose account has the same email comes into that account, when the provider [proves the address](references/provider-list.md). Several don't: their people start without an email. `AUTH_LINK_BY_EMAIL=off` turns that off: then they sign in first and link it themselves.
 <!-- end -->
 
 ### Behind a proxy
@@ -89,7 +89,7 @@ If the server doesn't start, or a test fails for no clear reason, read [what the
 
 - **Never loosen a test, or skip one, to get a pass.** When code and spec disagree, the spec is right.
 - **Never rewrite the copied code from memory** or swap parts of it for an auth library.
-- **Never link accounts just because the emails match.** The code links only when both sides are proven, by `verified` and `vouched` in `providers.json`. Never loosen those without a sentence in the provider's own docs.
+- **Never link accounts just because the emails match.** The code links only when both sides are proven, by `verified` in `providers.json`. Never loosen it without a sentence in the provider's own docs.
 - **Never log or print** a token, password, code, cookie or mail body, and never commit a real key.
 - **Never leave email confirmation off quietly.** Tell the owner, and what it costs.
 - **Never say it is "secure".** Say which tests passed, on which database, and what was not run.
@@ -104,7 +104,7 @@ Load only what the step needs.
 - [JavaScript](references/javascript.md): TypeScript on Bun, with Hono and Kysely, for PostgreSQL and SQLite.
 - [What it does not cover](references/not-covered.md): What is left out, and what no test here can see.
 - [Port it to a new language](references/porting.md): How to write Authism in another language from the spec and the tests.
-- [Providers](references/provider-list.md): The 34 providers that work from settings alone, which ones link by themselves, and how each was checked.
+- [Providers](references/provider-list.md): 34 providers that need only settings, which ones prove an email and link by themselves, and how each was checked.
 - [Endpoints](references/endpoints.md): Every path under /auth, and what each one does, step by step.
 - [The spec](references/spec.md): How to read the spec, and which page holds what.
 - [Limits](references/limits.md): What is counted, how much is allowed, and how to find the caller's address.

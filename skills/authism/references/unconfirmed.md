@@ -11,7 +11,7 @@ By default nobody gets an account before an inbox or an account at a provider is
 
 ## What it never becomes
 
-`auth_user.email_confirmed_at` is `NULL` until the address is proven, `auto_link` stays 0, and the user object says `"email_confirmed": false`. Such an address is only what someone typed:
+`auth_user.email_confirmed_at` and `email_confirmed_by` are `NULL` until the address is proven, and the user object says `"email_confirmed": false`. Such an address is only what someone typed:
 
 - It never links or opens anything. A provider with the same address gets `account_exists`, in both modes, however sure it is. *Why not let it in: it would share the account with whoever made it.*
 - It gets no notices: they may reach a stranger.

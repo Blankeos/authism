@@ -16,10 +16,10 @@ For tests, `AUTH_TEST_PROVIDERS` is one server that plays them all: `https://a.e
 1. Find the live flow by `state`, for this provider, whose `browser_hash` matches the flow cookie. Otherwise `sign_in_expired`. A request from another browser must not use the flow up.
 2. `error` in the query: `sign_in_cancelled` for `access_denied`, else `sign_in_failed`. No `code`: `sign_in_failed`.
 3. Trade the code at the token endpoint, from your server, with the same `redirect_uri` and the `code_verifier`. Then make the `requests`. For each: give up after 10 seconds, never follow redirects, read at most 1 MiB, send a `User-Agent`. Anything but a 200 with JSON, or a missing token: `sign_in_failed`. Some report a bad code with status 200 and an `error` field.
-4. Learn who it is. When the entry has an `issuer`, the ID token must hold: `iss` as the entry says, `aud` equal to the client id (when it is a list: exactly that one), `exp` in the future and `iat` not more than 5 minutes ahead (60 seconds of slack on `exp`), `nonce` equal to the flow's when one was sent, and `sub` a non-empty string. When the `user` answer has a `sub` too, it must be the same one. The permanent id is a text of 1 to 255 characters or a whole number; without it, `sign_in_failed`.
+4. Learn who it is. When the entry has an `issuer`, the ID token must hold: `iss` as the entry says, `aud` equal to the client id (when it is a list: exactly that one), `exp` in the future and `iat` not more than 5 minutes ahead (60 seconds of slack on `exp`), `nonce` equal to the flow's when one was sent, and `sub` a non-empty string. A setting with a `claim` must match it. When the `user` answer has a `sub` too, it must be the same one. The permanent id is a text of 1 to 255 characters or a whole number; without it, `sign_in_failed`. An id of several parts may not have `:` in any of them.
 5. Decide, below. Then `302` to `return_to`.
 
-Provider tokens are never stored or logged. ◦ A name is cleaned and cut to fit. A picture is kept only when it is an `https:` address of at most 2048 characters.
+Provider tokens are never stored or logged, not even inside a JSON parser's error. ◦ A name is cleaned and cut to fit. A picture is kept only when it is an `https:` address of at most 2048 characters.
 
 *Why the ID token's signature is not checked: it comes straight from the provider over TLS, which OpenID Connect Core 3.1.3.7 accepts instead. Never take an ID token from anywhere else without checking it.*
 
@@ -27,27 +27,31 @@ Provider tokens are never stored or logged. ◦ A name is cleaned and cut to fit
 
 ## Who comes in
 
-An email is **proven** when `verified` holds, and **vouched for** when `vouched` holds too. An address in a form this app would not accept is no email at all. `identity` = provider + permanent id.
+An email is **proven** when every check in `verified` holds, and that is asked only of [providers whose word is good enough](../references/provider-data.md#add-one) to open an account. Everything else is only claimed, also when the provider calls it verified. An address in a form this app would not accept is no email at all. `identity` = provider + permanent id.
 
 | Signing in | |
 |---|---|
 | The identity is known | Sign in its user. The email is not looked at. While confirmation is on and that user is [unconfirmed](../references/unconfirmed.md): `confirm_email`. |
-| Unknown, the email is vouched for, and its account may be linked: `email_confirmed_at` is set and `auto_link` is 1 | Link it to that account, sign in, send the notice. If the account has another identity of this provider: `account_exists`. |
-| Unknown, and the email, proven or not, has an account otherwise | `account_exists`. Nothing changes. |
-| Unknown, and the email is proven and new | Create the user with it, confirmed, and the identity. Sign in. |
-| Unknown, and no proven email | Create the user with `email` `NULL`, and the identity. Sign in. The address it claimed is not stored, not even in a log. |
+| Unknown, the email is proven, and its account has `email_confirmed_at` set and `auto_link` 1 | Link it to that account, sign in, send the notice, which names what else is linked. If the account has another identity of this provider: `account_exists`. |
+| Unknown, and the email, proven or claimed, has an account otherwise | `account_exists`. Nothing changes. |
+| Unknown, and the email is proven and new | Create the user with it, confirmed by this provider, and the identity. Sign in. |
+| Unknown, and no proven email | Create the user with `email` `NULL`, and the identity. Sign in. The claimed address is not stored, not even in a log. The person [adds one](../references/frontend.md#accounts-without-an-email). |
 
 `AUTH_LINK_BY_EMAIL=off` skips the second row.
 
-**`auto_link`** is 1 while the address was proven by its inbox or by a provider that vouched for it. It is 0 on an account made from a weaker word or never confirmed, and becomes 0 when anything is unlinked: what the owner took out must not come back by itself. A changed email sets it to 1.
+**`auto_link`** starts as 1. It becomes 0 when an identity is taken out of the account, by unlinking or by a reset, and stays 0: what was taken out must not come back by itself. Linking by hand still works.
 
-*Why two levels: a provider that checked an address once can say so forever. Google calls itself sure only of Gmail and Workspace addresses, and where a company sets its people's addresses, its administrator could name yours. That is enough to start a new account, which the inbox can take back (below), but not to open yours.*
+**The inbox wins.** `email_confirmed_by` is `mail` once a mailed link proved the address, and the provider's id before that. The first reset that finishes while it is not `mail` deletes the account's identities in the same transaction, and sets it to `mail`. The notice names them. *Why: an earlier holder of the address may have made the account with a provider that verified it back then.*
 
 *Why both sides: an account whose address was never proven may have been made by someone waiting for you. Linking you to it would leave them inside.*
 
-*What `account_exists` gives away: with a provider that lets anyone claim any address, one can find out whether it has an account here. Making an account without an email instead would leave the person with two and no idea why. The limit on starts slows it down.*
+*Why a provider's own "verified" is often not enough: where a company sets its people's addresses, its administrator could name yours.*
 
-**The inbox wins.** When a password reset finishes on an account whose `auto_link` is 0, its identities are deleted in the same transaction: someone else may have made it from a weak word. The notice names them.
+## What this costs
+
+- **Providers check an address once.** Someone who lost an address, such as an old one at work, may still have a GitHub account with it. They can come into the account that its new holder has here, and then change its email. The owner gets a mail each time. Google is the one that says when it is sure: for Gmail and Workspace. If your app can't live with that, set `AUTH_LINK_BY_EMAIL=off`.
+- **`account_exists` tells.** With a provider that lets anyone claim any address, one can find out whether it has an account here. Making a second account instead would leave the person with two and no idea why. The [limit](../references/limits.md) on starts slows it down.
+- **Without PKCE and `nonce`**, a code stolen before it was used works in the thief's own visit. Dropbox, Facebook, LinkedIn, Notion, TikTok, WeChat and Zoom document neither for a web server.
 
 | Linking | |
 |---|---|
