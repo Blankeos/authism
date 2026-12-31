@@ -34,9 +34,12 @@ priv const MINUTE: i64 = 60
 priv const HOUR: i64 = 3600
 priv const DAY: i64 = 86_400
 
-/// Adds one and reads in the same statement, so many at once cannot all slip under.
+/// Adds one and reads in the same statement, so many at once cannot all slip under. A full one is
+/// only looked at: whoever keeps trying must not keep the database busy writing.
 priv fn count(key: str, most: i64, seconds: i64) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
     let time = now()
+    let full = sql"SELECT count, resets_at FROM auth_limit WHERE key = $key AND count >= $most AND resets_at > $time".query_opt<Count>()?
+    if full is .Some(row) { fail No { why: .TooMany { wait: row.resets_at - time } } }
     let row = sql"INSERT INTO auth_limit (key, count, resets_at) VALUES ($key, 1, ${time + seconds})
         ON CONFLICT (key) DO UPDATE SET
           count = CASE WHEN auth_limit.resets_at <= $time THEN 1 ELSE auth_limit.count + 1 END,
