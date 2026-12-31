@@ -155,7 +155,8 @@ function smtp() {
   }
   const [host, from] = server
   if (tls === "none" && !isThisMachine(host)) refuse("SMTP_TLS", "may only be none for a mail server on this machine")
-  return { host, from, port, tls, user: user && { user: user[0], pass: user[1] } }
+  // The brackets around an IPv6 address belong to web addresses. A certificate has none.
+  return { host: host.replace(/^\[(.*)\]$/, "$1"), from, port, tls, user: user && { user: user[0], pass: user[1] } }
 }
 
 /** Whether an email must be proven before it counts. Never decided by what else is missing. */

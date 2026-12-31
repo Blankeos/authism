@@ -12,10 +12,10 @@ import { makeCountedLink, makeLink } from "./links"
 import { mailIsOn, settings } from "./settings"
 
 const { smtp, url } = settings
-// A few connections, used again and again: mail servers turn away someone who opens many at once.
-const transport = smtp && nodemailer.createTransport({
+const connect = (smtp: NonNullable<typeof settings.smtp>, maxConnections: number, maxMessages: number) => nodemailer.createTransport({
   pool: true,
-  maxConnections: 5,
+  maxConnections,
+  maxMessages,
   host: smtp.host,
   port: smtp.port,
   secure: smtp.tls === "tls",
@@ -28,16 +28,26 @@ const transport = smtp && nodemailer.createTransport({
   disableFileAccess: true,
   disableUrlAccess: true,
 })
+// Five connections at most: mail servers turn away someone who opens many at once. Four are used again and
+// again. The fifth is new for each mail: some servers want that after a number of mails, and say "not now".
+const transport = smtp && connect(smtp, 4, Infinity)
+const newConnection = smtp && connect(smtp, 1, 1)
 
 type Template<P> = { default: (props: P) => string; subject: (props: P) => string; text: (props: P) => string }
 
 async function send<P>(to: string, template: Template<P>, props: P) {
   const mail = { to, subject: template.subject(props), text: template.text(props), html: template.default(props) }
-  // Its own words often repeat the address, so only the codes go into the log.
-  if (transport) await transport.sendMail({ from: smtp.from, ...mail }).catch(({ code, responseCode }) => {
-    throw new Error(`the mail server: ${[code, responseCode].filter(Boolean).join(" ")}`)
-  })
-  else console.log(`\n--- mail to ${to}: ${mail.subject}\n${mail.text}\n---\n`)
+  if (!transport || !newConnection) return console.log(`\n--- mail to ${to}: ${mail.subject}\n${mail.text}\n---\n`)
+  const from = smtp.from
+  await transport.sendMail({ from, ...mail })
+    .catch((error) => {
+      if (!(error.responseCode >= 400 && error.responseCode < 500)) throw error
+      return newConnection.sendMail({ from, ...mail })
+    })
+    // Its own words often repeat the address, so only the codes go into the log.
+    .catch(({ code, responseCode }) => {
+      throw new Error(`the mail server: ${[code, responseCode].filter(Boolean).join(" ")}`)
+    })
 }
 
 const link = (page: string, token: string) => `${url}${page}#token=${token}`
