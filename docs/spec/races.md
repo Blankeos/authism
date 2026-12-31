@@ -1,0 +1,13 @@
+---
+title: Races
+description: What to do when two requests come at the same moment.
+---
+
+- **Using a token or flow up** is one `DELETE … WHERE … AND expires_at > now RETURNING …`. No row back: it was used, or it expired.
+- **Every transaction that makes or ends a user's sessions, or changes their password, email or identities, starts by updating that user's row.** That makes them wait for each other.
+- **A change made by someone signed in** checks, after that update, that their session is still there. No: `401 signed_out`. Otherwise a stolen session could still change things just after a reset ended it.
+- **Sign-in** makes its session only if the user's `password_hash` is still the one it verified (`UPDATE auth_user SET updated_at = … WHERE id = … AND password_hash = …`, no row: read the user again, verify once more, and only then `invalid_credentials`). Without the second look, two correct sign-ins at once on an old hash refuse one of them. Without the check, a sign-in with the old password could slip in just after a reset.
+- **Finishing a sign-up** creates the user before it touches a token. The unique email then makes two links for one address wait for each other; the other way round, each holds the row the other needs, and PostgreSQL ends one with a deadlock.
+- **Unlink** counts what is left inside the transaction.
+- Two people creating the same email or identity at once: the unique key decides, and the loser gets the ordinary answer (`email_taken`, `account_exists`), never a 500.
+- Hash passwords before the transaction, not inside it. ◦

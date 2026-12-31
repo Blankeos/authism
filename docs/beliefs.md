@@ -1,6 +1,9 @@
-# The beliefs
+---
+title: The beliefs
+description: The thirteen rules every version holds to, and never breaks.
+---
 
-What every Authism implementation holds to, whatever the language. The [test suite](suite) tries to catch you breaking them. [SPEC.md](SPEC.md) has the exact details.
+What every version of Authism holds to, whatever the language. The [tests](/testing) try to catch you breaking them. [The spec](/spec) has the exact details.
 
 1. **Sessions live in your database.** Signing out, or being signed out, works at once. A cookie holds a random secret and nothing else.
 2. **The database never holds a usable secret.** Tokens are stored as SHA-256 hashes, passwords as Argon2id. A stolen backup signs nobody in.
