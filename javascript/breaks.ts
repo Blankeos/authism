@@ -53,7 +53,7 @@ const BREAKS: Break[] = [
 
   b("sign-in", "a planted session is adopted", "sessions.ts", "export async function makeSession(tx: Tx, c: Ctx, userId: string, provider: string | null = null): Promise<NewSession> {\n  const token = newSecret()", "export async function makeSession(tx: Tx, c: Ctx, userId: string, provider: string | null = null): Promise<NewSession> {\n  const token = readSecret(c, SESSION) ?? newSecret()"),
   b("sign-in", "the old session stays", "sessions.ts", "await quietly(\"an old session was not ended\", deleteSession(c))\n", ""),
-  b("sessions", "signing out only clears the cookie", "sessions.ts", "    await deleteSession(c, tx)\n", ""),
+  b("sessions", "signing out only clears the cookie", "sessions.ts", `    await tx.deleteFrom("auth_session").where("id", "=", session.id).execute()\n`, ""),
   b("sessions", "sessions never expire", "sessions.ts", `.where("expires_at", ">", time)`, ""),
   b("sessions", "sessions slide past 30 days", "sessions.ts", "Math.min(time + IDLE, session.created_at + LONGEST)", "time + IDLE"),
   b("sessions", "sessions don't slide", "sessions.ts", "session.last_used_at <= time - HOUR", "false"),
@@ -326,7 +326,7 @@ const BREAKS: Break[] = [
 
   b("organizations", "anyone may look into any organization", "organizations.ts", `.where("auth_organization.id", "=", organizationId).where("auth_member.user_id", "=", current.user.id)`, `.where("auth_organization.id", "=", organizationId)`),
   b("organizations", "a stranger learns that it exists", "organizations.ts", "if (!organization) throw notFound()\n  if (rank", "if (!organization) throw notAllowed()\n  if (rank"),
-  b("organizations", "members do what admins do", "organizations.ts", `rank(mine) < rank("admin") || touched`, "touched", undefined, ["organizations.ts", "  if (rank(organization.role) < rank(least)) throw notAllowed()\n", ""]),
+  b("organizations", "members do what admins do", "organizations.ts", `rank(mine) < rank("admin") || touched`, "touched", undefined, ["organizations.ts", "  if (rank(organization.role) < needed) throw notAllowed()\n", ""]),
   b("organizations", "admins do what owners do", "organizations.ts", `rank(mine) < rank("admin") || touched.some((role) => rank(role) > rank(mine))`, `rank(mine) < rank("admin")`),
   b("organizations", "an admin takes an owner down", "organizations.ts", "needRank(mine, them.role, role)", "needRank(mine, role)"),
   b("organizations", "an admin takes an owner out", "organizations.ts", "needRank(mine, them.role) // Anyone", "needRank(mine) // Anyone"),
