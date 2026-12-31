@@ -100,7 +100,13 @@ describe.skipIf(!withOrganizations || onlyRunning)("organizations", async () => 
 
   test("what touches an owner takes a fresh sign-in", async () => {
     const { owner, member, place } = await team()
+    const second = await join(owner, place, "owner")
     await app.age(owner.id, 660)
+    await app.age(member.id, 660)
+    // The role is looked at first, and what was typed comes last.
+    expect(codeOf(await member.browser.delete(place))).toBe("not_allowed")
+    expect(codeOf(await member.browser.post(`${place}/invitations`, { email: "no email", role: "owner" }))).toBe("not_allowed")
+    expect(codeOf(await owner.browser.delete(`${place}/members/${second.id}`))).toBe("sign_in_again")
     expect(codeOf(await owner.browser.post(`${place}/members/${member.id}`, { role: "owner" }))).toBe("sign_in_again")
     expect(codeOf(await owner.browser.post(`${place}/invitations`, { email: newEmail(), role: "owner" }))).toBe("sign_in_again")
     expect(codeOf(await owner.browser.delete(`${place}/members/${owner.id}`))).toBe("sign_in_again")
@@ -203,6 +209,45 @@ describe.skipIf(!withOrganizations || onlyRunning)("organizations", async () => 
     expect(codeOf(await accept(guest, next.token))).toBe("invalid_token")
   })
 
+  test("whoever is taken out can't use an invitation that waited for their new address", async () => {
+    const { owner, admin, place } = await team()
+    const work = newEmail("work")
+    const { token } = await invite(owner, place, work, "admin")
+    const change = await app.link(admin.browser, "/auth/email", work)
+    expect((await admin.browser.post("/auth/email/finish", { token: change.token })).status).toBe(200)
+    await owner.browser.delete(`${place}/members/${admin.id}`)
+    expect(codeOf(await accept(admin, token))).toBe("invalid_token")
+  })
+
+  test("a reset ends the invitations that were sent from the account", async () => {
+    const [owner, guest] = [await app.member(), await app.member()]
+    const { token } = await invite(owner, await found(owner), guest.email, "owner")
+    const reset = await app.link(app.browser(), "/auth/reset-password", owner.email)
+    expect((await app.browser().post("/auth/reset-password/finish", { token: reset.token, password: OTHER_PASSWORD })).status).toBe(200)
+    expect(codeOf(await accept(guest, token))).toBe("invalid_token")
+  })
+
+  test("an old sign-in can't take out someone who becomes an owner at that moment", async () => {
+    for (let round = 0; round < 12; round++) {
+      const owner = await app.member()
+      const place = await found(owner)
+      const [second, admin] = [await join(owner, place, "owner"), await join(owner, place, "admin")]
+      await app.age(owner.id, 660)
+      const answers = await Promise.all([
+        second.browser.post(`${place}/members/${admin.id}`, { role: "owner" }),
+        owner.browser.delete(`${place}/members/${admin.id}`),
+      ])
+      expect([[200, "sign_in_again"], ["not_found", 200]]).toContainEqual(answers.map(codeOf))
+    }
+  })
+
+  test("an organization that lost its owner while this was off keeps nobody in", async () => {
+    const { owner, member, place } = await team()
+    await app.db`DELETE FROM auth_member WHERE user_id = ${owner.id}`
+    expect(await owners(place)).toBe(0)
+    expect(codeOf(await member.browser.delete("/auth/user"))).toBe(200)
+  })
+
   test("an admin who is taken out at that moment changes nothing any more", async () => {
     for (let round = 0; round < 8; round++) {
       const owner = await app.member()
@@ -225,6 +270,13 @@ describe.skipIf(!withOrganizations || onlyRunning)("organizations", async () => 
     const ask = (to: string) => owner.browser.post(`${place}/invitations`, { email: to, role: "member" }).then(codeOf)
     for (let i = 0; i < 5; i++) expect(await ask(email)).toBe(200)
     expect(await ask(email)).toBe("too_many_requests")
+    // Another organization is no way round it.
+    expect(codeOf(await owner.browser.post(`${await found(owner)}/invitations`, { email, role: "member" }))).toBe("too_many_requests")
+    const before = await app.db`SELECT key, count FROM auth_limit WHERE key LIKE 'invite_address:%' ORDER BY count DESC`
+    await app.db`UPDATE auth_limit SET count = 100 WHERE key LIKE 'invite_address:%'`
+    expect(await ask(newEmail())).toBe("too_many_requests")
+    expect(before.length).toBeGreaterThan(0)
+    await app.db`DELETE FROM auth_limit WHERE key LIKE 'invite_address:%'`
     await app.db`UPDATE auth_limit SET count = 50 WHERE key = ${`invite:${owner.id}`}`
     expect(await ask(newEmail())).toBe("too_many_requests")
     await app.db`UPDATE auth_limit SET count = 20 WHERE key = ${`organization:${owner.id}`}`
@@ -233,29 +285,21 @@ describe.skipIf(!withOrganizations || onlyRunning)("organizations", async () => 
 })
 
 describe.skipIf(!withOrganizations || onlyRunning)("organizations with other settings", () => {
-  test("an address nobody proved accepts nothing, and an inbox shown for the first time ends what was sent before", async () => {
+  test("an address nobody proved accepts nothing and invites nobody", async () => {
     const app = await startApp({ AUTH_ORGANIZATIONS: "on", AUTH_CONFIRM_EMAIL: "off" })
-    const [taken, theirs] = [newEmail(), newEmail("friend")]
-    const [squatter, friend, host] = [app.browser(), app.browser(), app.browser()]
-    await host.post("/auth/sign-up", { email: newEmail(), password: PASSWORD })
-    await squatter.post("/auth/sign-up", { email: taken, password: PASSWORD })
-    const wait = async (by: Browser, place: string, email: string) => {
-      const since = app.mail.mails.length
-      await by.post(`${place}/invitations`, { email, role: "member" })
-      return linkIn(await app.mail.wait(email, since, (mail) => mail.text.includes("/invitation#")))!.token
-    }
+    const [taken, email] = [newEmail(), newEmail()]
+    const [squatter, host, owner] = [app.browser(), app.browser(), app.browser()]
     const placeOf = async (browser: Browser) => `/auth/organizations/${(await browser.post("/auth/organizations", { name: "Team" })).body.organization.id}`
-    const toTaken = await wait(host, await placeOf(host), taken)
-    expect(codeOf(await squatter.post("/auth/invitation/finish", { token: toTaken }))).toBe("confirm_email")
+    await squatter.post("/auth/sign-up", { email: taken, password: PASSWORD })
+    expect(codeOf(await squatter.post(`${await placeOf(squatter)}/invitations`, { email: newEmail(), role: "member" }))).toBe("confirm_email")
 
-    const toFriend = await wait(squatter, await placeOf(squatter), theirs)
-    const reset = await app.link(app.browser(), "/auth/reset-password", taken)
-    const owner = app.browser()
-    expect((await owner.post("/auth/reset-password/finish", { token: reset.token, password: OTHER_PASSWORD })).status).toBe(200)
-    await owner.signIn(taken, OTHER_PASSWORD)
-    expect(codeOf(await owner.post("/auth/invitation/finish", { token: toTaken }))).toBe(200)
-    await friend.post("/auth/sign-in/code/finish", { code: await app.code(friend, theirs) })
-    expect(codeOf(await friend.post("/auth/invitation/finish", { token: toFriend }))).toBe("invalid_token")
+    await host.post("/auth/sign-in/code/finish", { code: await app.code(host, email) })
+    const since = app.mail.mails.length
+    await host.post(`${await placeOf(host)}/invitations`, { email: taken, role: "member" })
+    const { token } = linkIn(await app.mail.wait(taken, since, (mail) => mail.text.includes("/invitation#")))!
+    expect(codeOf(await squatter.post("/auth/invitation/finish", { token }))).toBe("confirm_email")
+    await owner.post("/auth/sign-in/code/finish", { code: await app.code(owner, taken) })
+    expect(codeOf(await owner.post("/auth/invitation/finish", { token }))).toBe(200)
   })
 
   test("switched off there is nothing, and only on or off will do", async () => {

@@ -8,9 +8,10 @@ import * as notice from "./emails/notice"
 import * as resetPassword from "./emails/reset-password"
 import * as signInCode from "./emails/sign-in-code"
 import * as signUp from "./emails/sign-up"
-import { afterAnswering } from "./http"
+import { Refusal, afterAnswering } from "./http"
 import { hasRoom } from "./limits"
 import { makeCountedLink, makeLink } from "./links"
+import { type Current, holdUser } from "./sessions"
 import { mailIsOn, settings } from "./settings"
 
 const { smtp, url } = settings
@@ -81,11 +82,19 @@ export const mailReset = (email: string) =>
     if (token) await send(email, resetPassword, { url: link("/reset-password/finish", token) })
   })
 
-export const mailChangeEmail = (email: string, userId: string) =>
+export const mailChangeEmail = (email: string, current: Current) =>
   afterAnswering("the change-email mail was not sent", async () => {
     const user = await findUser(email)
     if (user) return sendTaken(user, email)
-    await send(email, changeEmail, { url: link("/change-email/finish", await makeLink("change_email", email, userId)) })
+    // A reset may have ended this session since the answer. A link made now would outlive it.
+    const token = await db
+      .transaction()
+      .execute(async (tx) => makeLink("change_email", email, (await holdUser(tx, current)).id, tx))
+      .catch((error) => {
+        if (error instanceof Refusal) return null
+        throw error
+      })
+    if (token) await send(email, changeEmail, { url: link("/change-email/finish", token) })
   })
 
 /**

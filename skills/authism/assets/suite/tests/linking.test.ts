@@ -146,6 +146,21 @@ describe("an email that has an account already", () => {
     }
   })
 
+  test("a link to another email, asked for during a reset, does not outlive it", async () => {
+    for (let i = 0; i < 30; i++) {
+      const { email, browser } = await app.member()
+      const { token } = await app.link(app.browser(), "/auth/reset-password", email)
+      const reset = app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
+      await Bun.sleep(8 + (i % 20) * 1.5)
+      const theirs = newEmail("theirs")
+      const asked = await browser.post("/auth/email", { email: theirs })
+      expect((await reset).status).toBe(200)
+      if (asked.status !== 200) continue
+      await Bun.sleep(50)
+      expect(await app.db`SELECT email FROM auth_token WHERE email = ${theirs}`).toHaveLength(0)
+    }
+  })
+
   test("deleting the account and coming back does not end the owner's link", async () => {
     const email = newEmail("moved-on")
     const squatting = { id: newId(), email }

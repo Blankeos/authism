@@ -45,4 +45,4 @@ A pass means these checks pass, no more: see [what it does not cover](../referen
 
 ## Do the tests notice?
 
-`bun breaks.ts` in [`javascript`](../assets/javascript), [`rust`](../assets/rust) or [`blood`](../assets/blood) breaks the code between 130 and 270 ways, one at a time, and checks that a test fails each time. `go run ./breaks` in [`go`](../assets/go) does the same.
+`bun breaks.ts` in [`javascript`](../assets/javascript), [`rust`](../assets/rust) or [`blood`](../assets/blood) breaks the code between 130 and 280 ways, one at a time, and checks that a test fails each time. `go run ./breaks` in [`go`](../assets/go) does the same.

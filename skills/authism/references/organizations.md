@@ -1,6 +1,6 @@
 # Organizations
 
-Set `AUTH_ORGANIZATIONS=on` and run [the second file](../references/schema.md#level-2-organizations). While it is off, every endpoint here answers `404 method_off`, and nothing touches its tables.
+Set `AUTH_ORGANIZATIONS=on` and run [the second file](../references/schema.md#level-2-organizations). While it is off, every endpoint here answers `404 method_off`, and nothing touches its tables. **Once people use it, leave it on:** an account deleted while it is off can leave an organization that nobody owns. Its members can still leave it.
 
 ## Which one
 
@@ -18,27 +18,26 @@ An organization you are not in answers `404 not_found`, exactly like one that do
 
 Anything your role doesn't cover is `403 not_allowed`.
 
-- **Nobody hands out a role above their own**, by changing one or by inviting, and nobody changes, removes or replaces what belongs to a role above theirs.
+- **Nobody hands out a role above their own**, by changing one or by inviting, and nobody changes, takes out or replaces a member or an invitation with a role above theirs. Who sent the invitation doesn't matter.
 - **What touches an owner takes a [fresh](../references/sessions.md) sign-in**: making one, changing or taking out one, and deleting the organization. *Why: the others couldn't undo it.*
 - **There is always an owner.** The last one can't leave, step down or delete their account: `409 last_owner`. They make someone else an owner first, or delete the organization.
-- **Whoever is taken out, leaves or gets a lower role** loses the invitations they sent. *Why: they could have invited themselves.*
+- **Whoever is taken out, leaves or gets a lower role** loses the invitations they sent. *Why: they could have invited themselves.* Whoever is taken out or leaves also loses one that waits for the email they have. One for another address of theirs can't be recognised, so look at the list.
+- **Whatever ends all of someone's other sessions by itself** (a reset, a new password or email, an unlink) ends the invitations they sent too, in every organization. *Why: whoever was in the account could have invited themselves.*
 
 ## Invitations
 
-`POST /auth/organizations/:id/invitations` stores a token's hash and mails a link, `AUTH_URL/invitation#token=…`, good for 7 days. It needs mail. An address has one invitation per organization: a new one replaces it, and the link before ends. Someone who is in already: `409 already_member`. The answer doesn't say whether the address has an account.
+`POST /auth/organizations/:id/invitations` stores a token's hash and mails a link, `AUTH_URL/invitation#token=…`, good for 7 days. It needs mail. Someone whose own address nobody proved can't invite (`403 confirm_email`, and the confirm mail). *Why: accounts that nobody proved cost nothing to make, and could fill any inbox from your server.* An address has one invitation per organization: a new one replaces it, and the link before ends. Someone who is in already: `409 already_member`. The answer doesn't say whether the address has an account.
 
 **The mail names neither the organization nor who invited.** *Why: anyone can make one, and call it what they like. Your server would be sending their words to strangers.* The page behind the link asks `POST /auth/invitation`, which shows the name.
 
 `POST /auth/invitation/finish` takes someone in. They must be signed in, with exactly the address it was sent to (`403 other_email`) and that address proven (`403 confirm_email`, and the confirm mail). Refusing uses nothing up. One `DELETE … RETURNING` decides who used it. Someone who is a member by then keeps their role.
 
-[A first reset](../references/unconfirmed.md#what-proves-it) also ends the invitations that account had sent.
-
 ## At the same moment
 
-Every change here is one transaction that takes rows in this order: the row of the user who asks ([and checks their session](../references/races.md)), the organization's row, and only then reads anyone's role. Each `UPDATE`s them, so that two changes wait for each other. After a change that can take an owner out, look whether one is left, and undo it if not.
+Every change here is one transaction that takes rows in this order: the row of the user who asks ([and checks their session](../references/races.md)), the organization's row, and only then reads anyone's role. Each `UPDATE`s them, so that two changes wait for each other. Whether a change touches an owner, and so takes a fresh sign-in, is decided there too. After taking an owner out, look whether one is left, and undo it if not.
 
 - **Making an organization** takes the user's row first too. *Why: the account could be deleted at that moment, and leave an organization that nobody owns.*
-- **Deleting an account** takes its row, then each of its organizations in the order of their ids, and leaves them one by one.
+- **Deleting an account** takes its row, then each of its organizations in the order of their ids, and leaves them one by one. Ending the invitations someone sent goes in that order too.
 
 If your own code deletes rows of `auth_user`, it must do the same.
 

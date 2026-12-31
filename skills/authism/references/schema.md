@@ -37,6 +37,19 @@ On with `AUTH_ORGANIZATIONS=on`, once the file has run. What the roles may do is
 
 No table says which organization is open: [the request does](../references/organizations.md#which-one).
 
+## Coming from `auth_identity`
+
+The first version had a table `auth_identity`, and kept the `password_hash` in `auth_user`. Make `auth_account` as the file does, then run this in one transaction, with the app stopped:
+
+```sql
+INSERT INTO auth_account (provider, provider_user_id, user_id, created_at)
+  SELECT provider, provider_user_id, user_id, created_at FROM auth_identity;
+INSERT INTO auth_account (provider, provider_user_id, user_id, password_hash, created_at)
+  SELECT 'password', id, id, password_hash, created_at FROM auth_user WHERE password_hash IS NOT NULL;
+DROP TABLE auth_identity;
+ALTER TABLE auth_user DROP COLUMN password_hash;
+```
+
 ## In every table
 
 - Times are whole unix seconds. *Why: a timestamp without a time zone reads back hours off on a server outside UTC, and sessions end early or late.*

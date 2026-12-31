@@ -93,7 +93,8 @@ accountRoutes.post("/password", async (c) => {
 accountRoutes.post("/email", async (c) => {
   needMail()
   const fields = readFields(c, "email")
-  const { user } = await needFreshUser(c)
+  const current = await needFreshUser(c)
+  const { user } = current
   if (mustShowInbox(user)) {
     await askToConfirm(c, user)
     throw confirmFirst()
@@ -101,7 +102,7 @@ accountRoutes.post("/email", async (c) => {
   const email = needEmail(fields.email)
   await countAsker(networkOf(addressOf(c)))
   await countChange(user.id, email)
-  mailChangeEmail(email, user.id)
+  mailChangeEmail(email, current)
   return c.json({ ok: true })
 })
 

@@ -25,7 +25,7 @@ Give up on a body that takes longer than 10 seconds to arrive. ◦
 8. `too_many_requests`
 9. everything that comes after a look at the database, such as `email_taken`
 
-For an [organization](../references/organizations.md), being in it comes right after `signed_out` (`not_found`), then the role (`not_allowed`), then `sign_in_again`. A code's try is counted before `invalid_code`.
+For an [organization](../references/organizations.md), being in it comes right after `signed_out` (`not_found`), then the role (`not_allowed`), then `sign_in_again`, then the rest. Accepting an invitation: `signed_out`, `invalid_token`, `other_email`, `confirm_email`. A code's try is counted before `invalid_code`.
 
 GET changes nothing for the person, except on the way to a provider and back: it only notes when a session was last used. An id in a path that doesn't look like yours is `not_found`. Never send CORS headers.
 

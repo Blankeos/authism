@@ -2,7 +2,7 @@
 import { type Role, type Tables, type Tx, db, now } from "./db"
 import { type Ctx, Refusal } from "./http"
 import { hashSecret } from "./secrets"
-import { type Current, holdUser, needUser } from "./sessions"
+import { type Current, holdUser, mustBeFresh, needUser } from "./sessions"
 
 type Organization = Tables["auth_organization"]
 
@@ -59,7 +59,12 @@ export function change<T>(current: Current, organizationId: string, work: (tx: T
   })
 }
 
-/** Call it after a change that may have taken an owner out: it undoes the change when none is left. */
+/** Making an owner, or touching one, can't be undone by the others: like every big change, it takes a fresh sign-in. */
+export function freshFor(current: Current, ...touched: Role[]) {
+  if (touched.includes("owner")) mustBeFresh(current)
+}
+
+/** Call it after a change that took an owner out: it undoes the change when none is left. */
 async function needOwner(tx: Tx, organizationId: string) {
   const owner = await tx.selectFrom("auth_member").select("user_id").where("organization_id", "=", organizationId).where("role", "=", "owner").executeTakeFirst()
   if (!owner) throw lastOwner()
@@ -69,22 +74,36 @@ async function needOwner(tx: Tx, organizationId: string) {
 const endInvitationsOf = (tx: Tx, organizationId: string, userId: string) =>
   tx.deleteFrom("auth_invitation").where("organization_id", "=", organizationId).where("invited_by", "=", userId).execute()
 
-export async function changeRole(tx: Tx, mine: Role, organizationId: string, userId: string, role: Role) {
+/** All that this user sent, in one order as in leaveAll. Whoever was in the account may have invited themselves. */
+export async function endInvitationsBy(tx: Tx, userId: string) {
+  const all = await tx.selectFrom("auth_invitation").select("organization_id").distinct().where("invited_by", "=", userId).orderBy("organization_id").execute()
+  for (const { organization_id } of all) {
+    await holdOrganization(tx, organization_id)
+    await endInvitationsOf(tx, organization_id, userId)
+  }
+}
+
+export async function changeRole(tx: Tx, current: Current, mine: Role, organizationId: string, userId: string, role: Role) {
   const them = await findMember(tx, organizationId, userId)
   if (!them) throw notFound()
   needRank(mine, them.role, role)
+  freshFor(current, them.role, role)
   await tx.updateTable("auth_member").set({ role }).where("organization_id", "=", organizationId).where("user_id", "=", userId).execute()
   if (rank(role) < rank(them.role)) await endInvitationsOf(tx, organizationId, userId)
-  await needOwner(tx, organizationId)
+  if (them.role === "owner") await needOwner(tx, organizationId)
 }
 
-export async function removeMember(tx: Tx, mine: Role, organizationId: string, userId: string, myId: string) {
+export async function removeMember(tx: Tx, current: Current, mine: Role, organizationId: string, userId: string) {
   const them = await findMember(tx, organizationId, userId)
   if (!them) throw notFound()
-  if (userId !== myId) needRank(mine, them.role) // Anyone may leave.
+  if (userId !== current.user.id) needRank(mine, them.role) // Anyone may leave.
+  freshFor(current, them.role)
   await tx.deleteFrom("auth_member").where("organization_id", "=", organizationId).where("user_id", "=", userId).execute()
   await endInvitationsOf(tx, organizationId, userId)
-  await needOwner(tx, organizationId)
+  // One that waits for the address they have now would let them back in.
+  const user = await tx.selectFrom("auth_user").select("email").where("id", "=", userId).executeTakeFirst()
+  if (user?.email) await tx.deleteFrom("auth_invitation").where("organization_id", "=", organizationId).where("email", "=", user.email).execute()
+  if (them.role === "owner") await needOwner(tx, organizationId)
 }
 
 /** Before a user is deleted, with their row held: nobody can add them to another one meanwhile. */
@@ -93,8 +112,8 @@ export async function leaveAll(tx: Tx, userId: string) {
   const all = await tx.selectFrom("auth_member").select("organization_id").where("user_id", "=", userId).orderBy("organization_id").execute()
   for (const { organization_id } of all) {
     if (!(await holdOrganization(tx, organization_id))) continue
-    await tx.deleteFrom("auth_member").where("organization_id", "=", organization_id).where("user_id", "=", userId).execute()
-    await needOwner(tx, organization_id)
+    const left = await tx.deleteFrom("auth_member").where("organization_id", "=", organization_id).where("user_id", "=", userId).returning("role").executeTakeFirst()
+    if (left?.role === "owner") await needOwner(tx, organization_id)
   }
 }
 
