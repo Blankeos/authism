@@ -17,10 +17,13 @@ type Settings struct {
 	URL            string // where people open the app: an origin
 	TrustedProxies int
 
-	confirm   string               // "on", "off" or "terminal"
-	providers map[string]*provider // the ones that are on
-	smtp      *smtpSettings
-	token     *tokenSettings
+	confirm       string      // "on", "off" or "terminal"
+	providers     []*provider // the ones that are on, in the order of the file
+	known         []string    // every one there is
+	testProviders string      // plays them all, in a test
+	linkByEmail   bool        // whether a proven email opens the account that has it
+	smtp          *smtpSettings
+	token         *tokenSettings
 }
 
 type smtpSettings struct {
@@ -61,13 +64,24 @@ func ReadSettings(env func(string) string) (*Settings, error) {
 		return nil, errors.New("SMTP_HOST is not set, so nobody could confirm their email. " +
 			"Set up mail, or set AUTH_CONFIRM_EMAIL=off to let people in without confirming")
 	}
-	if s.providers, err = readProviders(env); err != nil {
+	if s.URL, err = readURL(env, s.smtp != nil); err != nil {
 		return nil, err
 	}
+	if s.providers, s.known, err = readProviders(env, s.https()); err != nil {
+		return nil, err
+	}
+	if len(s.providers) > 0 && env("AUTH_URL") == "" {
+		return nil, errors.New("AUTH_URL is not set, but " + s.providers[0].Name + " is")
+	}
+	if s.testProviders, err = readTestProviders(env, s.https()); err != nil {
+		return nil, err
+	}
+	link := or(env("AUTH_LINK_BY_EMAIL"), "on")
+	if link != "on" && link != "off" {
+		return nil, errors.New("AUTH_LINK_BY_EMAIL must be on or off")
+	}
+	s.linkByEmail = link == "on"
 
-	if s.URL, err = readURL(env, s.smtp != nil || len(s.providers) > 0); err != nil {
-		return nil, err
-	}
 	if s.confirm == "terminal" && (s.https() || s.smtp != nil) {
 		return nil, errors.New("AUTH_CONFIRM_EMAIL=terminal prints mails, so it is only for your own machine: " +
 			"not with an https AUTH_URL, and not with SMTP_HOST")

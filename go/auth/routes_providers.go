@@ -3,9 +3,13 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"errors"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 
 	"authism/auth/emails"
@@ -20,7 +24,6 @@ const (
 	cancelled        failed = "sign_in_cancelled"
 	expired          failed = "sign_in_expired"
 	wentWrong        failed = "sign_in_failed"
-	emailNotVerified failed = "email_not_verified"
 	accountExists    failed = "account_exists"
 	alreadyLinked    failed = "already_linked"
 	mustConfirmFirst failed = "confirm_email"
@@ -62,15 +65,19 @@ func (a *Auth) postStart(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	state, verifier, nonce, browser := newSecret(), newSecret(), newSecret(), newSecret()
-	_, err := a.db.ExecContext(ctx, `
+	address, err := a.goTo(ctx, p, state, verifier, nonce)
+	if err != nil {
+		return err
+	}
+	_, err = a.db.ExecContext(ctx, `
 		INSERT INTO auth_flow (state_hash, browser_hash, provider, verifier, nonce, return_to, user_id, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		hashSecret(state), hashSecret(browser), p.name, verifier, nonce, returnTo, userID, now()+10*minute)
+		hashSecret(state), hashSecret(browser), p.id, verifier, nonce, returnTo, userID, now()+10*minute)
 	if err != nil {
 		return err
 	}
 	a.setCookie(w, a.flowCookie(), browser, 10*minute)
-	return answerJSON(w, 200, map[string]string{"url": a.goTo(p, state, verifier, nonce)})
+	return answerJSON(w, 200, map[string]string{"url": address})
 }
 
 // isPathHere accepts a path in this app: one slash, then nothing a browser could read as another site.
@@ -103,7 +110,7 @@ func (a *Auth) getCallback(w http.ResponseWriter, r *http.Request) error {
 		var code failed
 		if !errors.As(err, &code) {
 			code = wentWrong
-			log.Printf("auth: %s sign-in failed: %v", p.name, err)
+			log.Printf("auth: %s sign-in failed: %v", p.id, err)
 		}
 		if visit == nil || visit.userID == nil {
 			to = "/sign-in"
@@ -141,7 +148,7 @@ func (a *Auth) useFlow(r *http.Request, p *provider) (*flow, error) {
 	var f flow
 	found, err := orNone(&f, a.db.QueryRowContext(r.Context(), `
 		DELETE FROM auth_flow WHERE state_hash = $1 AND browser_hash = $2 AND provider = $3 AND expires_at > $4
-		RETURNING verifier, nonce, return_to, user_id`, hashSecret(state), hashSecret(browser), p.name, now()).
+		RETURNING verifier, nonce, return_to, user_id`, hashSecret(state), hashSecret(browser), p.id, now()).
 		Scan(&f.verifier, &f.nonce, &f.returnTo, &f.userID))
 	if err == nil && found == nil {
 		return nil, expired
@@ -160,7 +167,11 @@ func (a *Auth) finishVisit(w http.ResponseWriter, r *http.Request, p *provider, 
 	if query.Get("code") == "" {
 		return wentWrong
 	}
-	who, err := a.ask(ctx, p, query.Get("code"), visit.verifier, visit.nonce)
+	callback := map[string]string{}
+	for _, name := range p.Callback {
+		callback[name] = query.Get(name)
+	}
+	who, err := a.ask(ctx, p, query.Get("code"), visit.verifier, visit.nonce, callback)
 	if err != nil {
 		return err
 	}
@@ -182,10 +193,10 @@ func (a *Auth) finishVisit(w http.ResponseWriter, r *http.Request, p *provider, 
 	return nil
 }
 
-func identityOwner(ctx context.Context, tx *sql.Tx, p *provider, who *person) (string, error) {
+func identityOwner(ctx context.Context, q queryer, p *provider, who *person) (string, error) {
 	var id string
-	err := tx.QueryRowContext(ctx,
-		"SELECT user_id FROM auth_identity WHERE provider = $1 AND provider_user_id = $2", p.name, who.id).Scan(&id)
+	err := q.QueryRowContext(ctx,
+		"SELECT user_id FROM auth_identity WHERE provider = $1 AND provider_user_id = $2", p.id, who.id).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -196,7 +207,7 @@ func identityOwner(ctx context.Context, tx *sql.Tx, p *provider, who *person) (s
 func addIdentity(ctx context.Context, tx *sql.Tx, p *provider, who *person, userID string) (bool, error) {
 	done, err := tx.ExecContext(ctx, `
 		INSERT INTO auth_identity (provider, provider_user_id, user_id, created_at) VALUES ($1, $2, $3, $4)
-		ON CONFLICT DO NOTHING`, p.name, who.id, userID, now())
+		ON CONFLICT DO NOTHING`, p.id, who.id, userID, now())
 	if err != nil {
 		return false, err
 	}
@@ -204,9 +215,24 @@ func addIdentity(ctx context.Context, tx *sql.Tx, p *provider, who *person, user
 	return n == 1, err
 }
 
-// comeIn knows people by the provider's permanent id, never by email: a matching address proves
-// nothing about who owns the account. No session comes back when the account must confirm first.
-func (a *Auth) comeIn(ctx context.Context, r *http.Request, p *provider, who *person) (user *userRow, made *newSession, err error) {
+// comeIn knows people by the provider's permanent id. Someone new whose email has an account comes
+// into that one only when both sides are proven: the account's address, and the provider's word for
+// it. No session comes back when the account must confirm first.
+func (a *Auth) comeIn(ctx context.Context, r *http.Request, p *provider, who *person) (*userRow, *newSession, error) {
+	user, made, err := a.comeInOnce(ctx, r, p, who)
+	if err != error(accountExists) {
+		return user, made, err
+	}
+	// Two first visits at the same moment: the other one was quicker, and this person is known by now.
+	if owner, err := identityOwner(ctx, a.db, p, who); err != nil || owner == "" {
+		return nil, nil, errors.Join(err, accountExists)
+	}
+	return a.comeInOnce(ctx, r, p, who)
+}
+
+func (a *Auth) comeInOnce(ctx context.Context, r *http.Request, p *provider, who *person) (user *userRow, made *newSession, err error) {
+	joined := false
+	var others []string
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		owner, err := identityOwner(ctx, tx, p, who)
 		if err != nil {
@@ -228,29 +254,63 @@ func (a *Auth) comeIn(ctx context.Context, r *http.Request, p *provider, who *pe
 				return nil
 			}
 		} else {
-			if who.email == "" {
-				return emailNotVerified
-			}
-			// Also when nobody proved that account's address: joining it would let whoever made it stay in.
-			confirmed := now()
-			if user, err = addUser(ctx, tx, who.email, &confirmed, who.name, nil); err != nil {
+			if user, joined, err = a.findOrAdd(ctx, tx, who); err != nil {
 				return err
-			}
-			if user == nil {
-				return accountExists
 			}
 			added, err := addIdentity(ctx, tx, p, who, user.id)
 			if err != nil {
 				return err
 			}
-			if !added {
+			if !added { // known by now, or the account has another one of this provider
 				return accountExists
+			}
+			if others, err = linkedProviders(ctx, tx, user.id); err != nil {
+				return err
 			}
 		}
 		made, err = a.makeSession(ctx, tx, r, user.id)
 		return err
 	})
-	return user, made, err
+	if err != nil {
+		return nil, nil, err
+	}
+	if joined {
+		others = slices.DeleteFunc(others, func(id string) bool { return id == p.id })
+		a.mailNotice(user, p.Name+" was linked to your account, because it has the same email.", emails.AdviceUnlink, a.namesOf(others)...)
+	}
+	return user, made, nil
+}
+
+// findOrAdd returns the account that a proven email opens, or else a new one.
+func (a *Auth) findOrAdd(ctx context.Context, tx *sql.Tx, who *person) (user *userRow, joined bool, err error) {
+	if who.email != "" && a.settings.linkByEmail {
+		// One write, so that it is still true while we hold the row.
+		user, err = scanUser(tx.QueryRowContext(ctx, `
+			UPDATE auth_user SET updated_at = $1 WHERE email = $2 AND email_confirmed_at IS NOT NULL AND auto_link = 1
+			RETURNING `+userColumns, now(), who.email))
+		if err != nil || user != nil {
+			return user, true, err
+		}
+	}
+	if who.claimed != "" {
+		taken, err := findUser(ctx, tx, who.claimed)
+		if err != nil {
+			return nil, false, err
+		}
+		if taken != nil {
+			return nil, false, accountExists
+		}
+	}
+	// The claimed address is not kept: it would take the place of whoever it belongs to.
+	fresh := userRow{email: who.email, name: who.name, picture: who.picture}
+	if who.email != "" {
+		proven := now()
+		fresh.confirmedAt = &proven
+	}
+	if user, err = addUser(ctx, tx, fresh); err == nil && user == nil {
+		err = accountExists
+	}
+	return user, false, err
 }
 
 func (a *Auth) linkTo(w http.ResponseWriter, r *http.Request, p *provider, who *person, userID string) error {
@@ -285,7 +345,41 @@ func (a *Auth) linkTo(w http.ResponseWriter, r *http.Request, p *provider, who *
 		return err
 	}
 	if added {
-		a.mailNotice(user, p.label+" was linked to your account.", emails.AdviceUnlink)
+		a.mailNotice(user, p.Name+" was linked to your account.", emails.AdviceUnlink)
 	}
 	return nil
+}
+
+// postCallback is for a provider that comes back with a form, as another site's POST. That brings no
+// cookies, so it only turns into the usual visit, which does all the checking.
+func (a *Auth) postCallback(w http.ResponseWriter, r *http.Request) error {
+	p, _ := a.provider(r.PathValue("provider"))
+	if p == nil || !p.FormPost {
+		return a.checked(func(http.ResponseWriter, *http.Request) error { return notFound() })(w, r)
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, largestBody+1))
+	if err != nil || len(body) > largestBody {
+		return badRequest()
+	}
+	form, _ := url.ParseQuery(string(body)) // what can be read of it is enough
+	next := map[string]string{}
+	for _, name := range append([]string{"state", "code", "error"}, p.Callback...) {
+		value := form.Get(name)
+		if value == "" && name == "name" {
+			value = nameIn(form.Get("user"))
+		}
+		if value != "" {
+			next[name] = value
+		}
+	}
+	w.Header().Set("Location", a.callbackURL(p)+"?"+escapeAll(next))
+	w.WriteHeader(http.StatusSeeOther)
+	return nil
+}
+
+// nameIn reads the name that Apple tells only here, only the first time, inside JSON. The email
+// beside it is unsigned, and stays out of the address.
+func nameIn(user string) string {
+	said := told{"user": jsontext.Value(user)}
+	return cut(strings.TrimSpace(said.text("user.name.firstName")+" "+said.text("user.name.lastName")), 200)
 }

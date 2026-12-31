@@ -1,8 +1,8 @@
-// Package auth is a small auth backend to copy into your app and keep. SPEC.md says what it does
+// Package auth is a small auth backend to copy into your app and keep. docs/spec says what it does
 // and why; this is one way to do it.
 //
 //	settings, err := auth.ReadSettings(os.Getenv)
-//	a, err := auth.New(settings, db, commonPasswords)
+//	a, err := auth.New(settings, db)
 //	defer a.Close()
 //	mux.Handle("/auth/", a.Handler())
 //	mux.Handle("POST /api/notes", a.SameSiteOnly(a.RequireUser(notes)))
@@ -36,17 +36,14 @@ type Auth struct {
 	done   chan struct{} // closed by Close
 }
 
-// New needs the tables to exist, and the list in data/common-passwords.txt.
+// New needs the tables to exist.
 //
 // The database must hold a SQLite transaction's lock from its start, and check foreign keys:
 // see how main.go opens it.
-func New(settings *Settings, db *sql.DB, commonPasswords []byte) (*Auth, error) {
-	a := &Auth{settings: settings, db: db, common: readCommonPasswords(commonPasswords), jobs: make(chan job, 1000), done: make(chan struct{})}
+func New(settings *Settings, db *sql.DB) (*Auth, error) {
+	a := &Auth{settings: settings, db: db, common: readCommonPasswords(commonPasswordFile), jobs: make(chan job, 1000), done: make(chan struct{})}
 	if settings.confirm == "" {
 		return nil, errors.New("the settings must come from ReadSettings")
-	}
-	if len(a.common) == 0 {
-		return nil, errors.New("the list of common passwords is empty")
 	}
 	if settings.token != nil {
 		a.key = ed25519.NewKeyFromSeed(settings.token.seed)
@@ -165,6 +162,7 @@ func (a *Auth) Handler() http.Handler {
 
 	on("POST /auth/{provider}/start", a.postStart)
 	on("GET /auth/{provider}/callback", a.getCallback)
+	endpoints.Handle("POST /auth/{provider}/callback", a.answer(a.postCallback)) // checks for itself
 
 	if a.key != nil {
 		on("POST /auth/token", a.postToken)

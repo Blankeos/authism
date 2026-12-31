@@ -33,19 +33,22 @@ func (a *Auth) inTx(ctx context.Context, work func(ctx context.Context, tx *sql.
 }
 
 type userRow struct {
-	id, email    string
-	confirmedAt  *int64 // when the inbox was proven
+	id           string
+	email        string // "" for none
+	confirmedAt  *int64 // when it was proven
+	fromMail     int64  // 1 once a mailed link made the account, or took it back
 	name         *string
+	picture      *string
 	passwordHash *string
 	createdAt    int64
 }
 
-const userColumns = "id, email, email_confirmed_at, name, password_hash, created_at"
+const userColumns = "id, COALESCE(email, ''), email_confirmed_at, from_mail, name, picture, password_hash, created_at"
 
 // scanUser returns nil without an error when there is no such row.
 func scanUser(row *sql.Row) (*userRow, error) {
 	var u userRow
-	err := row.Scan(&u.id, &u.email, &u.confirmedAt, &u.name, &u.passwordHash, &u.createdAt)
+	err := row.Scan(&u.id, &u.email, &u.confirmedAt, &u.fromMail, &u.name, &u.picture, &u.passwordHash, &u.createdAt)
 	return orNone(&u, err)
 }
 
@@ -64,12 +67,19 @@ func findUser(ctx context.Context, q queryer, email string) (*userRow, error) {
 }
 
 // addUser returns nil when the address has an account. Two at once: the unique key decides.
-func addUser(ctx context.Context, tx *sql.Tx, email string, confirmedAt *int64, name, passwordHash *string) (*userRow, error) {
+func addUser(ctx context.Context, tx *sql.Tx, u userRow) (*userRow, error) {
 	return scanUser(tx.QueryRowContext(ctx, `
-		INSERT INTO auth_user (id, email, email_confirmed_at, name, password_hash, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $6)
+		INSERT INTO auth_user (id, email, email_confirmed_at, from_mail, name, picture, password_hash, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
 		ON CONFLICT (email) DO NOTHING
-		RETURNING `+userColumns, newID(), email, confirmedAt, name, passwordHash, now()))
+		RETURNING `+userColumns, newID(), orNull(u.email), u.confirmedAt, u.fromMail, u.name, u.picture, u.passwordHash, now()))
+}
+
+func orNull(text string) *string {
+	if text == "" {
+		return nil
+	}
+	return &text
 }
 
 // touchUser is how every transaction starts that makes or ends a user's sessions, or changes how

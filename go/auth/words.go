@@ -3,6 +3,8 @@ package auth
 import (
 	"bufio"
 	"bytes"
+	_ "embed"
+	"net/url"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -30,7 +32,9 @@ func readEmail(typed string) (string, bool) {
 	return email, true
 }
 
-// commonPasswords holds the list in data/common-passwords.txt.
+//go:embed common-passwords.txt
+var commonPasswordFile []byte
+
 type commonPasswords map[string]struct{}
 
 func readCommonPasswords(list []byte) commonPasswords {
@@ -86,6 +90,19 @@ func fitName(given string) *string {
 		return nil
 	}
 	return &name
+}
+
+// fitPicture keeps only what is safe in an <img>.
+func fitPicture(address string) *string {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return nil
+	}
+	address = u.String()
+	if len(address) > 2048 || !isPrintable(address) || strings.ContainsAny(address, "\"'<>\\`") {
+		return nil
+	}
+	return &address
 }
 
 // cut keeps the first characters of s. Bytes that aren't UTF-8 become U+FFFD, one each.

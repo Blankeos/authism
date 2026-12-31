@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +25,9 @@ import (
 
 	"authism/auth"
 )
+
+// site holds the demo's pages. Yours take their place.
+const site = "../demo/site"
 
 func main() {
 	log.SetFlags(0)
@@ -46,16 +50,11 @@ func serve() error {
 		return err
 	}
 	defer db.Close()
-	// In your app, embed the list instead: //go:embed common-passwords.txt
-	common, err := os.ReadFile("../data/common-passwords.txt")
+	pages, err := os.ReadDir(site)
 	if err != nil {
 		return err
 	}
-	page, err := os.ReadFile("../example/index.html")
-	if err != nil {
-		return err
-	}
-	a, err := auth.New(settings, db, common)
+	a, err := auth.New(settings, db)
 	if err != nil {
 		return fmt.Errorf("%w\nIs DATABASE_URL right, and are the tables there? Make them with: go run . setup", err)
 	}
@@ -66,18 +65,30 @@ func serve() error {
 	// Your own endpoints use the same two checks.
 	mux.Handle("/api/hello", a.SameSiteOnly(a.RequireUser(http.HandlerFunc(hello))))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Whatever isn't a file is a page's address, and app.js knows which.
+		name := "index.html"
+		for _, page := range pages {
+			if r.URL.Path == "/"+page.Name() {
+				name = page.Name()
+			}
+		}
+		file, err := os.Open(filepath.Join(site, name))
+		if err != nil {
+			http.Error(w, "Something went wrong.", http.StatusInternalServerError)
+			return
+		}
+		defer file.Close()
 		h := w.Header()
-		h.Set("Content-Type", "text/html; charset=utf-8")
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
-		w.Write(page)
+		http.ServeContent(w, r, name, time.Time{}, file)
 	})
 
 	server := &http.Server{
 		Addr:    net.JoinHostPort(or(os.Getenv("HOST"), "127.0.0.1"), or(os.Getenv("PORT"), "3000")),
 		Handler: mux,
-		// Slow senders must not hold connections open. Coming back from Google takes up to 10 seconds.
+		// Slow senders must not hold connections open. Coming back from Google takes up to 25 seconds.
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -106,7 +117,7 @@ func serve() error {
 
 func hello(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	json.MarshalWrite(w, map[string]string{"hello": auth.UserFrom(r.Context()).Email})
+	json.MarshalWrite(w, map[string]*string{"hello": auth.UserFrom(r.Context()).Email})
 }
 
 // open connects to PostgreSQL, or to SQLite with what the auth needs from it: foreign keys, and

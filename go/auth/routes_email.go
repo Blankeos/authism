@@ -5,16 +5,23 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strings"
 
 	"authism/auth/emails"
 )
 
 func (a *Auth) getMethods(w http.ResponseWriter, r *http.Request) error {
-	methods := map[string]bool{"confirm_email": a.settings.MustConfirm(), "mail": a.settings.hasMail()}
-	for _, f := range knownProviders {
-		methods[f.name] = a.settings.providers[f.name] != nil
+	type method struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
 	}
-	return answerJSON(w, 200, methods)
+	providers := []method{}
+	for _, p := range a.settings.providers {
+		providers = append(providers, method{p.id, p.Name})
+	}
+	return answerJSON(w, 200, map[string]any{
+		"confirm_email": a.settings.MustConfirm(), "mail": a.settings.hasMail(), "providers": providers,
+	})
 }
 
 func (a *Auth) postSignUp(w http.ResponseWriter, r *http.Request) error {
@@ -88,7 +95,7 @@ func (a *Auth) signUpNow(w http.ResponseWriter, r *http.Request) error {
 	var user *userRow
 	var made *newSession
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
-		if user, err = addUser(ctx, tx, email, nil, name, &hash); err != nil {
+		if user, err = addUser(ctx, tx, userRow{email: email, name: name, passwordHash: &hash}); err != nil {
 			return err
 		}
 		if user == nil {
@@ -135,7 +142,7 @@ func (a *Auth) postSignUpFinish(w http.ResponseWriter, r *http.Request) error {
 		// The user first: its unique email makes two links for one address wait here, before
 		// either holds a link the other needs.
 		confirmed := now()
-		if user, err = addUser(ctx, tx, link.email, &confirmed, name, &hash); err != nil {
+		if user, err = addUser(ctx, tx, userRow{email: link.email, confirmedAt: &confirmed, fromMail: 1, name: name, passwordHash: &hash}); err != nil {
 			return err
 		}
 		if user == nil {
@@ -239,9 +246,10 @@ func (a *Auth) tryPassword(ctx context.Context, r *http.Request, email, password
 	return user, made, err
 }
 
-// mustConfirm is true for an account from before confirmation was turned on.
+// mustConfirm is true for an account from before confirmation was turned on. One without an email has
+// nothing to confirm.
 func (a *Auth) mustConfirm(user *userRow) bool {
-	return a.settings.MustConfirm() && user.confirmedAt == nil
+	return a.settings.MustConfirm() && user.email != "" && user.confirmedAt == nil
 }
 
 func (a *Auth) postReset(w http.ResponseWriter, r *http.Request) error {
@@ -280,7 +288,7 @@ func (a *Auth) postResetFinish(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	var user *userRow
-	var linked []string
+	var linked, unlinked []string
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		// The address must still be the account's: a link to an old inbox opens nothing.
 		user, err = scanUser(tx.QueryRowContext(ctx, `
@@ -295,14 +303,10 @@ func (a *Auth) postResetFinish(w http.ResponseWriter, r *http.Request) error {
 		if err := useLink(ctx, tx, resetPassword, *body.Token); err != nil {
 			return err
 		}
-		if user.confirmedAt == nil {
-			// Until now the account may have been someone else's: nothing of theirs stays.
-			proven := now()
-			user.confirmedAt = &proven
-			if _, err := tx.ExecContext(ctx, "UPDATE auth_user SET email_confirmed_at = $1 WHERE id = $2", proven, user.id); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, "DELETE FROM auth_identity WHERE user_id = $1", user.id); err != nil {
+		if user.fromMail == 0 {
+			// Nobody has shown this account an inbox yet, so whoever used it may have been someone else, such
+			// as an earlier holder of the address: their providers go, and none links itself again.
+			if unlinked, err = takeOver(ctx, tx, user); err != nil {
 				return err
 			}
 		}
@@ -315,14 +319,41 @@ func (a *Auth) postResetFinish(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	for i, name := range linked {
-		linked[i] = labelOf(name)
+	what := "Your password was changed."
+	if len(unlinked) > 0 {
+		what = "Your password was changed, and " + strings.Join(a.namesOf(unlinked), " and ") + " unlinked."
 	}
-	a.mailNotice(user, "Your password was changed.", emails.AdviceReset, linked...)
+	a.mailNotice(user, what, emails.AdviceReset, a.namesOf(linked)...)
 	// Done already, so a failure here must not look like one.
 	report("the count of wrong passwords stays", a.forgiveReset(ctx, networkOf(a.addressOf(r)), user.email))
 	a.clearSession(w)
 	return answerOK(w)
+}
+
+// takeOver takes every provider out of an account whose inbox is shown for the first time.
+func takeOver(ctx context.Context, tx *sql.Tx, user *userRow) (unlinked []string, err error) {
+	if unlinked, err = linkedProviders(ctx, tx, user.id); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM auth_identity WHERE user_id = $1", user.id); err != nil {
+		return nil, err
+	}
+	proven := now()
+	user.confirmedAt, user.fromMail = &proven, 1
+	query := "UPDATE auth_user SET email_confirmed_at = $1, from_mail = 1 WHERE id = $2"
+	if len(unlinked) > 0 {
+		query = "UPDATE auth_user SET email_confirmed_at = $1, from_mail = 1, auto_link = 0 WHERE id = $2"
+	}
+	_, err = tx.ExecContext(ctx, query, proven, user.id)
+	return unlinked, err
+}
+
+func (a *Auth) namesOf(ids []string) []string {
+	names := []string{}
+	for _, id := range ids {
+		names = append(names, a.nameOf(id))
+	}
+	return names
 }
 
 func (a *Auth) postLink(w http.ResponseWriter, r *http.Request) error {

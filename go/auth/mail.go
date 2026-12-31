@@ -112,7 +112,7 @@ func (a *Auth) sendConfirm(ctx context.Context, user *userRow) error {
 // mailNotice tells the owner what changed, in case it wasn't them. An address nobody proved gets
 // none: it may be a stranger's.
 func (a *Auth) mailNotice(user *userRow, what, advice string, linked ...string) {
-	if !a.settings.hasMail() || user.confirmedAt == nil {
+	if !a.settings.hasMail() || user.email == "" || user.confirmedAt == nil {
 		return
 	}
 	a.later("a notice was not sent", func(ctx context.Context) error {

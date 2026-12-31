@@ -15,9 +15,10 @@ const (
 // User and Session are what the endpoints answer, and what your own endpoints get.
 type User struct {
 	ID             string   `json:"id"`
-	Email          string   `json:"email"`
+	Email          *string  `json:"email"`           // nil when nobody proved one
 	EmailConfirmed bool     `json:"email_confirmed"` // when false, the address is only what someone typed
 	Name           *string  `json:"name"`            // what someone typed: escape it
+	Picture        *string  `json:"picture"`         // an https address
 	CreatedAt      int64    `json:"created_at"`
 	HasPassword    bool     `json:"has_password"`
 	Providers      []string `json:"providers"`
@@ -158,8 +159,8 @@ func endEverything(ctx context.Context, tx *sql.Tx, user *userRow, exceptSession
 		return err
 	}
 	query := "DELETE FROM auth_token WHERE user_id = $1"
-	if user.confirmedAt == nil {
-		// Whoever took this address could otherwise kill each link before its real owner opens it.
+	if user.fromMail == 0 {
+		// Whoever was here first could otherwise kill each link before the owner of the inbox opens it.
 		query += " AND purpose <> 'reset_password'"
 	}
 	_, err := tx.ExecContext(ctx, query, user.id)
@@ -181,7 +182,7 @@ func (a *Auth) show(ctx context.Context, u *userRow) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &User{u.id, u.email, u.confirmedAt != nil, u.name, u.createdAt, u.passwordHash != nil, providers}, nil
+	return &User{u.id, orNull(u.email), u.confirmedAt != nil, u.name, u.picture, u.createdAt, u.passwordHash != nil, providers}, nil
 }
 
 func (a *Auth) sendSession(w http.ResponseWriter, made *newSession) {

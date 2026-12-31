@@ -59,6 +59,9 @@ func notFound() error {
 func methodOff() error {
 	return &refusal{status: 404, code: "method_off", message: "That is not set up here."}
 }
+func noEmail() error {
+	return &refusal{status: 409, code: "no_email", message: "Add an email first. A password needs one to go with it."}
+}
 func emailTaken() error {
 	return &refusal{status: 409, code: "email_taken", message: "That address already has an account."}
 }
@@ -66,8 +69,24 @@ func emailTaken() error {
 // handler answers a request, or returns why not.
 type handler func(w http.ResponseWriter, r *http.Request) error
 
-// guard is what every request under /auth passes, whichever endpoint it is for.
-func (a *Auth) guard(next handler) http.Handler {
+// guard is what every request under /auth passes, whichever endpoint it is for. Only the form of a
+// provider, which comes from another site, does without.
+func (a *Auth) guard(next handler) http.Handler { return a.answer(a.checked(next)) }
+
+func (a *Auth) checked(next handler) handler {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		if err := a.checkSite(r); err != nil {
+			return err
+		}
+		r, err := readBody(r)
+		if err != nil {
+			return err
+		}
+		return next(w, r)
+	}
+}
+
+func (a *Auth) answer(next handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		defer func() {
@@ -80,14 +99,7 @@ func (a *Auth) guard(next handler) http.Handler {
 				answerError(w, errors.New("panic"))
 			}
 		}()
-		err := a.checkSite(r)
-		if err == nil {
-			r, err = readBody(r)
-		}
-		if err == nil {
-			err = next(w, r)
-		}
-		if err != nil {
+		if err := next(w, r); err != nil {
 			report("a request failed", err)
 			answerError(w, err)
 		}

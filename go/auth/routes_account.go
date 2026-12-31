@@ -125,6 +125,9 @@ func (a *Auth) postPassword(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if who.user.email == "" {
+		return noEmail()
+	}
 	if a.mustConfirm(who.user) {
 		// A new session here would keep an unproven account open for good.
 		if err := a.askToConfirm(ctx, networkOf(a.addressOf(r)), who.user); err != nil {
@@ -214,9 +217,13 @@ func (a *Auth) postEmailFinish(w http.ResponseWriter, r *http.Request) error {
 		if err := useLink(ctx, tx, changeEmail, token); err != nil {
 			return err
 		}
+		fromMail := old.fromMail
+		if old.email == "" {
+			fromMail = 1 // nobody else ever held the first address of an account
+		}
 		user, err = scanUser(tx.QueryRowContext(ctx, `
-			UPDATE auth_user SET email = $1, email_confirmed_at = $2 WHERE id = $3
-			RETURNING `+userColumns, link.email, now(), old.id))
+			UPDATE auth_user SET email = $1, email_confirmed_at = $2, from_mail = $3 WHERE id = $4
+			RETURNING `+userColumns, link.email, now(), fromMail, old.id))
 		if isTaken(err) {
 			return emailTaken()
 		}
@@ -285,13 +292,16 @@ func (a *Auth) deleteIdentity(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM auth_identity WHERE user_id = $1 AND provider = $2", user.id, name); err != nil {
 			return err
 		}
-		// Whoever linked it may still be signed in, and would link it again.
+		// Whoever linked it may still be signed in, and would link it again. Or it would link itself.
+		if _, err := tx.ExecContext(ctx, "UPDATE auth_user SET auto_link = 0 WHERE id = $1", user.id); err != nil {
+			return err
+		}
 		return endEverything(ctx, tx, user, who.session.ID)
 	})
 	if err != nil {
 		return err
 	}
-	a.mailNotice(user, labelOf(name)+" was unlinked from your account.", emails.AdviceReset)
+	a.mailNotice(user, a.nameOf(name)+" was unlinked from your account.", emails.AdviceReset)
 	return answerOK(w)
 }
 
