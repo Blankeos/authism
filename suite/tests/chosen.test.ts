@@ -1,26 +1,26 @@
 // An app keeps only the providers it chose, perhaps none. This starts it with the settings of all of them.
-import { expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { expect, test } from "../lib/check"
 import { OTHER_PASSWORD, newId, startApp } from "../lib/harness"
-import { PROVIDERS } from "../lib/providers"
+import { ALL, PROVIDERS, providerSettings } from "../lib/providers"
 
-/** The list the server was made with. Say which when it is not the whole one. */
-const chosen = Object.keys(JSON.parse(readFileSync(process.env.AUTHISM_PROVIDERS ?? join(import.meta.dir, "../../data/providers.json"), "utf8")))
-const left = Object.keys(PROVIDERS).find((name) => !chosen.includes(name)) ?? "nobody"
+const chosen = Object.keys(PROVIDERS)
+/** In the app, and not on the list the command was given: it says so by itself. */
+const more = process.env.AUTHISM_MORE?.split(",") ?? []
+const left = Object.keys(ALL).find((name) => ![...chosen, ...more].includes(name)) ?? "nobody"
 
-const app = await startApp()
+const { AUTH_TEST_PROVIDERS, ...all } = providerSettings("", ALL)
+const app = await startApp(all)
 
 test("only the chosen providers are there", async () => {
   const { browser } = await app.member()
   const { providers } = (await browser.get("/auth/methods")).body
-  expect(providers).toEqual(chosen.map((id) => ({ id, name: PROVIDERS[id]!.name })))
+  expect(providers.filter((one: any) => !more.includes(one.id))).toEqual(chosen.map((id) => ({ id, name: PROVIDERS[id]!.name })))
   for (const name of chosen) {
     const visitor = app.browser()
     await app.through(visitor, name, { id: newId(), email: null })
     expect([name, (await visitor.user())?.providers]).toEqual([name, [name]])
   }
-  for (const answer of [await browser.leave(left), await browser.leave(left, { link: true }), await browser.visit(`/auth/sign-in/${left}/callback?code=x&state=y`)])
+  for (const answer of [await browser.click(`/auth/sign-in/${left}`), await browser.post(`/auth/providers/${left}`), await browser.visit(`/auth/sign-in/${left}/callback?code=x&state=y`)])
     expect([answer.status, answer.body.error.code]).toEqual([404, "not_found"])
 })
 

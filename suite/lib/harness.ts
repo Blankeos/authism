@@ -1,12 +1,14 @@
 // Starts the server under test with an empty database, pretend mail and pretend providers.
 import { SQL } from "bun"
 import { afterAll } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs"
 import net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+import { AUTHISM, NotChecked, Stop, config, translate } from "./config"
 import { MailServer, codeIn, linkIn } from "./mail"
-import { type Person, Providers, providerSettings } from "./providers"
+import { ALL, type Person, Providers, need, providerSettings } from "./providers"
 
 export { linkIn } from "./mail"
 export type { Person } from "./providers"
@@ -16,14 +18,16 @@ const FOLDER = process.env.AUTHISM_DIR ?? process.cwd()
 /** `sqlite`, or the address of a PostgreSQL server where databases may be made. */
 const DATABASE = process.env.AUTHISM_DATABASE ?? "sqlite"
 const HAS_ENV_FILE = existsSync(join(FOLDER, ".env"))
+/** An app that isn't Authism makes its own. */
+const OWN_TABLES = !AUTHISM
 /** Every name in docs/spec/settings.md but PORT. */
 const SETTINGS = [
-  "DATABASE_URL", "AUTH_URL", "AUTH_CONFIRM_EMAIL", "AUTH_LINK_BY_EMAIL", ...Object.keys(providerSettings("")),
+  "DATABASE_URL", "AUTH_URL", "AUTH_CONFIRM_EMAIL", "AUTH_LINK_BY_EMAIL", ...Object.keys(providerSettings("", ALL)),
   "SMTP_HOST", "SMTP_FROM", "SMTP_PORT", "SMTP_TLS", "SMTP_USER", "SMTP_PASSWORD", "AUTH_TRUSTED_PROXIES",
   "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE", "AUTH_CODE_KEY", "AUTH_APP_URLS", "AUTH_ORGANIZATIONS", "HOST",
 ]
 /** Every provider off. */
-export const NO_PROVIDERS = Object.fromEntries(Object.keys(providerSettings("")).map((name) => [name, undefined]))
+export const NO_PROVIDERS = Object.fromEntries(Object.keys(providerSettings("", ALL)).map((name) => [name, undefined]))
 /** A server that is running already, instead of a command. */
 const RUNNING = process.env.AUTHISM_URL
 
@@ -39,8 +43,14 @@ export const newId = () => String(count++)
 const newAddress = () => `10.${crypto.getRandomValues(new Uint8Array(3)).join(".")}`
 
 /** Where the pretend phone app waits: a link that only it can open, and an address of its own making. */
-export const APP_LINK = "https://phone.example.com/signed-in"
+export const APP_LINK = config.app_url ?? "https://phone.example.com/signed-in"
 export const APP_SCHEME = "com.example.phone:/signed-in"
+
+/** Calls to well-known providers and mail services come to the pretend ones, in an app that runs on Node or Bun. */
+const rerouted = (url: string): Env => {
+  const file = join(import.meta.dir, "reroute.mjs")
+  return { AUTHISM_REROUTE: url, NODE_OPTIONS: `--import=${pathToFileURL(file)}`, BUN_OPTIONS: `--preload=${file}` }
+}
 
 type Env = Record<string, string | undefined>
 export type Answer = { status: number; headers: Headers; body: any; text: string; cookies: SetCookie[] }
@@ -77,11 +87,18 @@ export class App {
   private logs: ReadableStreamDefaultReader<Uint8Array>[] = []
 
   constructor(
-    public db: SQL,
+    private tables: SQL | undefined,
     public mail: MailServer,
     public providers: Providers,
     private dropDatabase = async () => {},
+    /** A folder that is gone afterwards, for an app that keeps its database in a file of its own naming. */
+    public folder = "",
   ) {}
+
+  get db(): SQL {
+    if (!this.tables) throw new NotChecked("looks into the database, which this run can't reach")
+    return this.tables
+  }
 
   run(env: Env) {
     this.env = env
@@ -90,9 +107,12 @@ export class App {
     const full: Env = { ...keep(process.env, ["PATH", "HOME", "TMPDIR", "SystemRoot"]), ...env }
     // Empty counts as not set, and keeps the app's own .env from filling it in.
     if (HAS_ENV_FILE) for (const name of SETTINGS) full[name] ??= ""
-    this.process = Bun.spawn(["sh", "-c", `exec ${COMMAND}`], {
-      cwd: FOLDER, env: full, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    // A single command takes the shell's place, so that it hears SIGTERM itself.
+    const single = !/[;&|\n]/.test(COMMAND!)
+    this.process = Bun.spawn(["sh", "-c", single ? `exec ${COMMAND}` : COMMAND!], {
+      cwd: FOLDER, env: full, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true,
     })
+    running.add(this.process.pid)
     this.logs = [this.process.stdout, this.process.stderr].map((stream) => stream.getReader())
     for (const log of this.logs) void this.collect(log)
     return this.process
@@ -108,14 +128,23 @@ export class App {
     await Promise.all(this.logs.map((log) => log.cancel()))
   }
 
-  async ready() {
-    const deadline = Date.now() + 20_000
+  /** Waits until it answers. `anything` will do when its paths aren't known yet. */
+  async ready(anything = false) {
+    const deadline = Date.now() + (AUTHISM ? 20_000 : 90_000)
+    const { path } = translate("GET", AUTHISM ? "/auth/methods" : "/auth")
+    let last = "nothing"
     while (Date.now() < deadline) {
-      if (this.process && this.process.exitCode !== null) throw new Error(`The server stopped:\n${this.output}`)
-      if (await fetch(`${this.base}/auth/methods`).then((r) => r.ok, () => false)) return this
+      if (this.process && this.process.exitCode !== null) throw new Stop(`The app stopped by itself:\n${this.output.slice(-3000)}`)
+      const status = await fetch(this.base + path, { redirect: "manual" }).then((res) => res.status, () => 0)
+      if (anything ? status : AUTHISM ? status === 200 : status && status < 500 && status !== 404) return this
+      if (status) last = String(status)
+      // It is up, and this isn't one of its pages.
+      if (status === 404 && Date.now() > deadline - (AUTHISM ? 17_000 : 80_000)) break
       await Bun.sleep(25)
     }
-    throw new Error(`The server did not answer at ${this.base}\n${this.output}`)
+    throw new Stop(last === "404"
+      ? `The app runs, but GET ${path} answers 404. ${AUTHISM ? `Is Authism under another path? Set "path". Is this another sign-in? Set "authism" to false.` : `Where does it say who is signed in? Set "path", and "/" in "routes".`}`
+      : `GET ${path} at ${this.base} answers ${last}. The app must listen on 127.0.0.1, at the port in PORT.\n${this.output.slice(-3000)}`)
   }
 
   /** Whatever must never turn up in the server's output. */
@@ -143,19 +172,42 @@ export class App {
 
   /** The same database, started again with other settings. */
   async restart(changes: Env) {
-    this.process?.kill("SIGKILL")
-    await this.process?.exited
+    await this.end()
     this.run({ ...this.env, ...changes })
     return this.ready()
   }
 
+  private async end() {
+    if (!this.process) return
+    kill(this.process.pid)
+    await this.process.exited
+  }
+
   async stop() {
-    this.process?.kill("SIGKILL")
-    await this.process?.exited
-    await this.db.close()
+    await this.end()
+    await this.tables?.close()
     await this.dropDatabase()
     this.mail.stop()
     this.providers.stop()
+  }
+
+  /** The app started anew, with nothing in it: nobody it knows, and nothing counted. */
+  async fresh() {
+    if (RUNNING) return
+    await this.end()
+    await this.tables?.close()
+    await this.dropDatabase()
+    const next = await newDatabase([])
+    Object.assign(this, { tables: next.db, dropDatabase: next.drop, folder: next.folder, output: "" })
+    this.run({ ...this.env, DATABASE_URL: next.url, THROWAWAY: next.folder })
+    await this.ready()
+  }
+
+  /** Whether the app has put anything into the database it was given. */
+  async usesOurs() {
+    if (DATABASE !== "sqlite") return (await this.db`SELECT 1 FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') LIMIT 1`).length > 0
+    const files = (folder: string): number => readdirSync(folder, { withFileTypes: true }).reduce((sum, one) => sum + (one.isDirectory() ? files(join(folder, one.name)) : statSync(join(folder, one.name)).size), 0)
+    return files(this.folder) > 0
   }
 
   browser(address = newAddress()) {
@@ -245,7 +297,8 @@ export class Browser {
     public address: string,
   ) {}
 
-  async send(method: string, path: string, options: { json?: unknown; body?: any; headers?: Record<string, string | undefined> } = {}): Promise<Answer> {
+  async send(asked: string, where: string, options: { json?: unknown; body?: any; headers?: Record<string, string | undefined> } = {}): Promise<Answer> {
+    const { method, path, json: fields } = translate(asked, where, options.json)
     const headers = new Headers({ "x-forwarded-for": this.address })
     if (method !== "GET") {
       headers.set("origin", this.app.origin)
@@ -254,8 +307,8 @@ export class Browser {
     if (this.jar.size) headers.set("cookie", [...this.jar].map(([k, v]) => `${k}=${v}`).join("; "))
     let body = options.body
     if ("json" in options) {
-      headers.set("content-type", "application/json")
-      body = JSON.stringify(options.json)
+      headers.set("content-type", config.form ? "application/x-www-form-urlencoded" : "application/json")
+      body = config.form ? new URLSearchParams(fields as Record<string, string>).toString() : JSON.stringify(fields)
       const password = (options.json as any)?.password
       if (typeof password === "string") this.app.secret(password)
     }
@@ -265,7 +318,7 @@ export class Browser {
     const url = new URL(path, this.app.origin)
     const res = await fetch(this.app.base + url.pathname + url.search, { method, headers, body, redirect: "manual" })
     const text = await res.text()
-    if (res.status >= 500) throw new Error(`${method} ${path} answered ${res.status}: ${text}\n${this.app.output.slice(-2000)}`)
+    if (res.status >= 500 && AUTHISM) throw new Error(`${method} ${path} answered ${res.status}: ${text}\n${this.app.output.slice(-2000)}`)
     const cookies = res.headers.getSetCookie().map(parseCookie)
     for (const cookie of cookies) {
       if (cookie.attributes["max-age"] === "0" || cookie.value === "") this.jar.delete(cookie.name)
@@ -292,6 +345,7 @@ export class Browser {
   }
   /** Sets off to a provider: `url` is where it sends this browser. */
   async leave(provider: string, { link, redirect_url }: Leaving = {}) {
+    need(provider)
     if (link) {
       const answer = await this.post(`/auth/providers/${provider}`, { redirect_url })
       return { ...answer, url: answer.body?.url as string }
@@ -314,7 +368,10 @@ export class Browser {
   }
   /** The session cookie's value. */
   get token() {
-    return this.jar.get("auth_session") ?? this.jar.get("__Host-auth_session")
+    return this.jar.get(config.cookie ?? "auth_session") ?? this.jar.get("__Host-auth_session")
+  }
+  set token(value: string | undefined) {
+    if (value) this.jar.set(config.cookie ?? "auth_session", value)
   }
 }
 
@@ -366,7 +423,8 @@ export class Phone {
   }
 
   /** Opens the phone's browser at the provider's page, as an app does, which no site has a part in. */
-  open(provider: string, query: Record<string, string>, link = false, headers: Record<string, string> = { "sec-fetch-site": "none" }) {
+  async open(provider: string, query: Record<string, string>, link = false, headers: Record<string, string> = { "sec-fetch-site": "none" }) {
+    need(provider)
     const path = `/auth/${link ? "providers" : "sign-in"}/${provider}?${new URLSearchParams(query)}`
     return this.browser.send("GET", path, { headers: { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", ...headers } })
   }
@@ -394,6 +452,15 @@ function parseCookie(line: string): SetCookie {
   return { name: pair.slice(0, cut), value: pair.slice(cut + 1), attributes }
 }
 
+/** Every server that runs, with whatever it started. None may outlive the tests. */
+const running = new Set<number>()
+function kill(pid: number) {
+  running.delete(pid)
+  try { process.kill(-pid, "SIGKILL") } catch {} // Gone already.
+}
+process.on("exit", () => running.forEach(kill))
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(130))
+
 const keep = (from: Env, names: string[]) => Object.fromEntries(names.filter((n) => from[n]).map((n) => [n, from[n]]))
 
 const freePort = () =>
@@ -406,15 +473,18 @@ const freePort = () =>
 
 async function newDatabase(levels: string[]) {
   const kind = DATABASE === "sqlite" ? "sqlite" : "postgres"
+  const folder = mkdtempSync(join(tmpdir(), "authism-"))
+  const clean = () => rmSync(folder, { recursive: true, force: true })
   const schema = levels.map((level) => readFileSync(join(import.meta.dir, `../../schema/${kind}/${level}.sql`), "utf8")).join("\n")
   let url: string
   let db: SQL
   let drop: () => Promise<void>
   if (kind === "sqlite") {
-    const folder = mkdtempSync(join(tmpdir(), "authism-"))
     const file = join(folder, "test.db")
-    drop = async () => rmSync(folder, { recursive: true, force: true })
+    drop = async () => clean()
     url = `file:${file}`
+    // Left alone, a database that isn't ours to fill has no file until the app makes one.
+    if (!levels.length) return { url, db: undefined, drop, folder }
     db = new SQL({ adapter: "sqlite", filename: file })
     await db.unsafe("PRAGMA journal_mode = WAL")
     await db.unsafe("PRAGMA busy_timeout = 5000")
@@ -426,36 +496,43 @@ async function newDatabase(levels: string[]) {
       await admin.close()
     }
     await asAdmin(`CREATE DATABASE ${name}`)
-    drop = () => asAdmin(`DROP DATABASE ${name} WITH (FORCE)`)
+    drop = () => asAdmin(`DROP DATABASE ${name} WITH (FORCE)`).finally(clean)
     const address = new URL(DATABASE)
     address.pathname = `/${name}`
     url = address.toString()
     db = new SQL(url, { max: 4, bigint: false })
   }
   try {
-    await db.unsafe(schema)
+    if (levels.length) await db.unsafe(schema)
   } catch (error) {
     await db.close()
     await drop()
     throw error
   }
-  return { url, db, drop }
+  return { url, db, drop, folder }
 }
 
-/** A server for this test file, stopped at the end. Its output is searched for secrets then. */
-export async function startApp(changes: Env = {}): Promise<App> {
-  if (RUNNING) return attach()
+/** A server that runs, for whoever stops it. */
+export async function open(changes: Env = {}, anything = false): Promise<App> {
+  if (RUNNING) return attach(anything)
   const { app, env } = await prepare(changes)
   app.run({ ...env, ...changes })
   try {
-    await app.ready()
+    await app.ready(anything)
   } catch (error) {
     // Nothing below is reached then, and its database would stay behind.
     await app.stop()
     throw error
   }
+  return app
+}
+
+/** A server for this test file, stopped at the end. Its output is searched for secrets then. */
+export async function startApp(changes: Env = {}): Promise<App> {
+  const app = await open(changes)
+  if (RUNNING) return app
   afterAll(async () => {
-    const leaked = app.leaked()
+    const leaked = AUTHISM ? app.leaked() : []
     await app.stop()
     if (leaked.length) throw new Error(`The server printed ${leaked.length} secret(s) it should keep to itself`)
   })
@@ -471,11 +548,14 @@ export const onlyRunning = Boolean(RUNNING)
 /** The tables of level 2 are there only when it is on: whatever needs them without it breaks. */
 async function prepare(changes: Env) {
   if (!COMMAND) throw new Error("Say how to start the server: AUTHISM_CMD=… (see docs/testing.md)")
-  const [mail, providers, port, { url, db, drop }] = await Promise.all([
-    new MailServer().start(), new Providers().start(), freePort(), newDatabase(["1-sign-in", ...(changes.AUTH_ORGANIZATIONS === "on" ? ["2-organizations"] : [])]),
+  const [mail, providers, port, { url, db, drop, folder }] = await Promise.all([
+    new MailServer().start(), new Providers().start(), freePort(), newDatabase(OWN_TABLES ? [] : ["1-sign-in", ...(changes.AUTH_ORGANIZATIONS === "on" ? ["2-organizations"] : [])]),
   ])
-  const app = new App(db, mail, providers, drop)
-  return { app, env: settings(port, url, mail, providers) }
+  const app = new App(db, mail, providers, drop, folder)
+  providers.mail = (body, form) => mail.take(body, form)
+  providers.registered = (name) => `http://localhost:${port}${translate("GET", `/auth/sign-in/${name}/callback`).path}`
+  const env = settings(port, url, mail, providers)
+  return { app, env: AUTHISM ? env : { ...env, THROWAWAY: folder, AUTH_TRUSTED_PROXIES: undefined, ...rerouted(providers.url) } }
 }
 
 /** Runs the server with these settings and says how it ended, or that it kept running. */
@@ -490,14 +570,13 @@ export async function tryToStart(changes: Env) {
 
 const FIXED = { mail: 4802, providers: 4801 }
 let attached: Promise<App> | undefined
-function attach() {
+function attach(anything = false) {
   return (attached ??= (async () => {
     const url = process.env.DATABASE_URL
-    if (!url) throw new Error("DATABASE_URL must name the database of the running server")
-    const db = url.startsWith("file:") ? new SQL({ adapter: "sqlite", filename: url.slice(5) }) : new SQL(url)
+    const db = !url || !AUTHISM ? undefined : url.startsWith("file:") ? new SQL({ adapter: "sqlite", filename: url.slice(5) }) : new SQL(url)
     const app = new App(db, await new MailServer().start(FIXED.mail), await new Providers().start(FIXED.providers))
     app.base = app.origin = RUNNING!.replace(/\/$/, "")
-    return app.ready()
+    return app.ready(anything)
   })())
 }
 

@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test"
+import { expect, test } from "../lib/check"
 import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, now, startApp } from "../lib/harness"
+import { ANY, PROVIDERS } from "../lib/providers"
 
 const app = await startApp()
 
@@ -38,9 +39,9 @@ test("an account exists only once its inbox has answered", async () => {
 test("the database holds nothing that signs anyone in", async () => {
   const { browser, email } = await app.member()
   const { token } = await app.link(app.browser(), "/auth/reset-password", email)
-  await browser.leave("google")
+  if (ANY in PROVIDERS) await browser.leave(ANY)
   const everything = await app.everything()
-  for (const secret of [browser.token!, token, PASSWORD, browser.jar.get("auth_flow")!]) {
+  for (const secret of [browser.token!, token, PASSWORD, ...(ANY in PROVIDERS ? [browser.jar.get("auth_flow")!] : [])]) {
     expect(secret.length).toBeGreaterThan(10)
     expect(everything).not.toContain(secret)
   }

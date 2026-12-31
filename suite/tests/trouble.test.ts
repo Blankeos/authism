@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test"
+import { expect, test } from "../lib/check"
 import { OTHER_PASSWORD, newEmail, newId, onlyRunning, startApp } from "../lib/harness"
+import { ANY, need } from "../lib/providers"
 import { MailServer } from "../lib/mail"
 
 const app = await startApp()
@@ -108,6 +109,8 @@ test("whoever hangs up leaves nothing half done", async () => {
 })
 
 test.skipIf(onlyRunning)("an issuer that says nothing keeps nobody longer than the first, and is asked again", async () => {
+  need("oidc")
+  need("google")
   const fresh = await startApp()
   fresh.providers.silent = true
   const started = Date.now()
@@ -138,6 +141,7 @@ test.skipIf(onlyRunning)("a server that is told to stop sends its last mails fir
 })
 
 test("someone else writing to the database at that moment is no trouble", async () => {
+  need(ANY)
   let writing = true
   const writer = (async () => {
     for (let i = 0; writing; i++) {
@@ -147,7 +151,7 @@ test("someone else writing to the database at that moment is no trouble", async 
   })()
   const ends = new Set<string | null>()
   for (let i = 0; i < 10; i++)
-    for (const answer of await Promise.all(Array.from({ length: 15 }, () => app.through(app.browser(), "google", { id: newId(), email: newEmail() })))) ends.add(answer.headers.get("location"))
+    for (const answer of await Promise.all(Array.from({ length: 15 }, () => app.through(app.browser(), ANY, { id: newId(), email: newEmail() })))) ends.add(answer.headers.get("location"))
   writing = false
   await writer
   expect([...ends]).toEqual([`${app.origin}/`])

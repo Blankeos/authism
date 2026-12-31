@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "../lib/check"
 import { type App, type Browser, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp, tryToStart, withOrganizations } from "../lib/harness"
 
 const codeOf = (answer: { status: number; body: any }) => (answer.status === 200 ? 200 : answer.body?.error?.code)

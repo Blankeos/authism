@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "../lib/check"
 import { type Answer, PASSWORD, newEmail, newId, now, onlyRunning, startApp } from "../lib/harness"
-import { ANSWERS, PROVIDERS, clientOf, moved } from "../lib/providers"
+import { ANSWERS, ANY, ONE, PROVIDERS, TWO, clientOf, moved, need } from "../lib/providers"
 
 const app = await startApp()
 const errorOf = (answer: Pick<Answer, "status" | "headers">) => {
@@ -46,7 +46,7 @@ describe("every provider", () => {
 
 // From here on, each attack once: the code is the same for all of them.
 test("the browser that starts gets its own cookie, and nothing of it goes to the provider", async () => {
-  const answer = await app.browser().leave("google", { redirect_url: "/inbox" })
+  const answer = await app.browser().leave(ANY, { redirect_url: "/inbox" })
   const cookie = answer.cookies.find((c) => c.name === "auth_flow")!
   expect(cookie.attributes).toMatchObject({ path: "/", httponly: "", samesite: "Lax", "max-age": "600" })
   expect(answer.url).not.toContain(cookie.value)
@@ -54,7 +54,7 @@ test("the browser that starts gets its own cookie, and nothing of it goes to the
 
 test("only a click in this app sets off: nothing else is counted, or disturbs who is on their way", async () => {
   const browser = app.browser()
-  const { url } = await browser.leave("google")
+  const { url } = await browser.leave(TWO)
   const flow = browser.jar.get("auth_flow")
   const rows = async () => JSON.stringify([await app.db`SELECT count(*) AS n FROM auth_flow`, await app.db`SELECT key, count FROM auth_limit WHERE key LIKE ${`%${browser.address}`}`])
   const before = await rows()
@@ -65,19 +65,19 @@ test("only a click in this app sets off: nothing else is counted, or disturbs wh
     ["GET", { ...click, "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" }], ["GET", { ...click, "sec-fetch-dest": "image" }],
     ["GET", { ...click, "sec-fetch-dest": "iframe" }], ["HEAD", click], ["POST", {}],
   ] as const) {
-    const answer = await browser.send(method, "/auth/sign-in/github", { headers })
+    const answer = await browser.send(method, `/auth/sign-in/${ONE}`, { headers })
     expect([headers, answer.status, answer.cookies]).toEqual([headers, 404, []])
   }
   // A link on another site leads to our page, where the person chooses.
   for (const site of ["cross-site", "same-site"]) {
-    const answer = await browser.send("GET", "/auth/sign-in/github?redirect_url=/x", { headers: { ...click, "sec-fetch-site": site } })
+    const answer = await browser.send("GET", `/auth/sign-in/${ONE}?redirect_url=/x`, { headers: { ...click, "sec-fetch-site": site } })
     expect([errorOf(answer), new URL(answer.headers.get("location")!, app.origin).pathname, answer.cookies]).toEqual([null, "/sign-in", []])
   }
   expect([browser.jar.get("auth_flow"), await rows()]).toEqual([flow, before])
   expect(errorOf(await browser.visit(app.providers.approve(url, { id: newId(), email: newEmail() })))).toBeNull()
   // Typed or bookmarked, and browsers that say nothing.
   for (const headers of [{ ...click, "sec-fetch-site": "none" }, {}])
-    expect((await app.browser().send("GET", "/auth/sign-in/github", { headers })).headers.get("location")).toContain("/login/oauth/authorize")
+    expect((await app.browser().send("GET", `/auth/sign-in/${ONE}`, { headers })).headers.get("location")).toStartWith(app.providers.url)
 })
 
 test("a name is cleaned, and a picture is an https address or nothing", async () => {
@@ -97,12 +97,12 @@ test("a picture that needs a missing piece is no picture", async () => {
 
 test("only the browser that started can finish, and only once", async () => {
   const mine = app.browser()
-  const start = await mine.leave("google")
+  const start = await mine.leave(ANY)
   const callback = app.providers.approve(start.url, { id: newId(), email: newEmail() })
   // The attacker's own link, opened by a victim: with no cookie, and in the middle of a sign-in.
   const victim = app.browser()
   expect(errorOf(await victim.visit(callback))).toBe("sign_in_expired")
-  await victim.leave("google")
+  await victim.leave(ANY)
   expect(errorOf(await victim.visit(callback))).toBe("sign_in_expired")
   expect(await victim.user()).toBeNull()
 
@@ -119,8 +119,9 @@ test("only the browser that started can finish, and only once", async () => {
 
 test("saying no is a cancel, also in the provider's own words", async () => {
   const words = Object.entries(PROVIDERS).flatMap(([name, { cancelled = [] }]) => cancelled.map((word) => [name, word] as const))
-  expect(words).toContainEqual(["apple", "user_cancelled_authorize"])
-  expect(words).toContainEqual(["linkedin", "user_cancelled_login"])
+  need(ANY)
+  if ("apple" in PROVIDERS) expect(words).toContainEqual(["apple", "user_cancelled_authorize"])
+  if ("linkedin" in PROVIDERS) expect(words).toContainEqual(["linkedin", "user_cancelled_login"])
   for (const [name, word] of words) {
     const browser = app.browser()
     const { state } = Object.fromEntries(new URL((await browser.leave(name)).url).searchParams)
@@ -130,7 +131,7 @@ test("saying no is a cancel, also in the provider's own words", async () => {
 
 test("an error takes the place of the one in redirect_url, and leaves the rest alone", async () => {
   const { browser } = await app.member()
-  const start = await browser.leave("google", { link: true, redirect_url: "/a%20b?q=x%20y&error=old&%65rror=older&z=1+2#here" })
+  const start = await browser.leave(ANY, { link: true, redirect_url: "/a%20b?q=x%20y&error=old&%65rror=older&z=1+2#here" })
   const url = new URL(app.providers.approve(start.url))
   url.searchParams.set("error", "access_denied")
   const to = (await browser.visit(url.toString())).headers.get("location")!
@@ -140,7 +141,7 @@ test("an error takes the place of the one in redirect_url, and leaves the rest a
 test("a provider that is off has no callback, and only a real visit uses one up", async () => {
   const browser = app.browser()
   expect((await browser.visit("/auth/sign-in/myspace/callback?code=x&state=y")).body.error.code).toBe("not_found")
-  const start = await browser.leave("google")
+  const start = await browser.leave(ANY)
   const url = app.providers.approve(start.url, { email: newEmail() })
   expect((await browser.send("HEAD", url)).status).toBe(404)
   expect(errorOf(await browser.visit(url))).toBeNull()
@@ -148,19 +149,19 @@ test("a provider that is off has no callback, and only a real visit uses one up"
 
 test("trouble of our own while someone comes back still ends on a page", async () => {
   await app.failing("INSERT", "auth_account", async () => {
-    expect(errorOf(await app.through(app.browser(), "github", { id: newId(), email: newEmail() }))).toBe("sign_in_failed")
+    expect(errorOf(await app.through(app.browser(), ONE, { id: newId(), email: newEmail() }))).toBe("sign_in_failed")
   })
 })
 
 test("an old, invented or misplaced callback is refused", async () => {
   const browser = app.browser()
   const go = async (change: (url: URL) => void) => {
-    const start = await browser.leave("google")
+    const start = await browser.leave(TWO)
     const url = new URL(app.providers.approve(start.url, { id: newId(), email: newEmail() }))
     change(url)
     return errorOf(await browser.visit(url.toString()))
   }
-  expect(await go((u) => (u.pathname = "/auth/sign-in/github/callback"))).toBe("sign_in_expired")
+  expect(await go((u) => (u.pathname = `/auth/sign-in/${ONE}/callback`))).toBe("sign_in_expired")
   expect(await go((u) => u.searchParams.set("state", "a".repeat(43)))).toBe("sign_in_expired")
   expect(await go((u) => u.searchParams.delete("state"))).toBe("sign_in_expired")
   expect(await go((u) => u.searchParams.delete("code"))).toBe("sign_in_failed")
@@ -168,7 +169,7 @@ test("an old, invented or misplaced callback is refused", async () => {
   expect(await go((u) => u.searchParams.set("error", "access_denied"))).toBe("sign_in_cancelled")
   expect(await go((u) => u.searchParams.set("error", "user_cancelled_login"))).toBe("sign_in_failed")
   expect(await go((u) => u.searchParams.set("error", "<script>alert(1)</script>"))).toBe("sign_in_failed")
-  const start = await browser.leave("google")
+  const start = await browser.leave(TWO)
   const late = app.providers.approve(start.url, { id: newId(), email: newEmail() })
   await app.db`UPDATE auth_flow SET expires_at = ${now() - 1}`
   expect(errorOf(await browser.visit(late))).toBe("sign_in_expired")
@@ -176,10 +177,11 @@ test("an old, invented or misplaced callback is refused", async () => {
 })
 
 test("a code stolen from another visit is worth nothing here", async () => {
-  const victim = await app.browser().leave("google")
+  const name = Object.keys(PROVIDERS).find((one) => PROVIDERS[one]!.pkce) ?? "a provider with PKCE"
+  const victim = await app.browser().leave(name)
   const stolen = new URL(app.providers.approve(victim.url, { id: newId(), email: newEmail() })).searchParams.get("code")!
   const thief = app.browser()
-  const start = await thief.leave("google")
+  const start = await thief.leave(name)
   const url = new URL(app.providers.approve(start.url, { id: newId(), email: newEmail() }))
   url.searchParams.set("code", stolen)
   expect(errorOf(await thief.visit(url.toString()))).toBe("sign_in_failed")
@@ -211,7 +213,7 @@ test("a list that is no list is trouble, not an account without an email", async
 test("an answer without an access token is trouble, also where only the ID token is read", async () => {
   for (const token of [undefined, "", 7]) {
     app.providers.access = () => token
-    const answer = await app.through(app.browser(), "google", { id: newId(), email: newEmail() })
+    const answer = await app.through(app.browser(), ANY, { id: newId(), email: newEmail() })
     app.providers.access = (one) => one
     expect([token, errorOf(answer)]).toEqual([token, "sign_in_failed"])
   }
@@ -226,7 +228,7 @@ test("coming back never leaves the app", async () => {
   const browser = app.browser()
   for (const redirect_url of ["", "inbox", "https://evil.example", "//evil.example", "/\\evil.example", "\\/evil.example", "/\t/evil.example", " /inbox", "/a\r\nset-cookie: x=1", "javascript:alert(1)", "/é", "/a\\b", "/a b", `/${"a".repeat(600)}`]) {
     for (const link of [false, true]) {
-      const answer = await browser.leave("google", { redirect_url, link })
+      const answer = await browser.leave(ANY, { redirect_url, link })
       expect([redirect_url.slice(0, 30), link, answer.status, answer.body?.error.code]).toEqual([redirect_url.slice(0, 30), link, 400, "invalid_request"])
     }
   }
@@ -252,6 +254,7 @@ test("Microsoft's issuer has to be the tenant the token names", async () => {
 })
 
 test.skipIf(onlyRunning)("one Microsoft tenant is that one only", async () => {
+  need("microsoft")
   const tenant = "11111111-2222-3333-4444-555555555555"
   const own = await startApp({ MICROSOFT_TENANT: tenant })
   await moved("microsoft", "/common/", `/${tenant}/`, async () => {
@@ -298,13 +301,14 @@ test("ids that only a rounded number would mix up stay apart", async () => {
 test("a long name is cut between characters, and half of one locks nobody out", async () => {
   for (const [name, wanted] of [["👩".repeat(150), "👩".repeat(100)], ["Ana \ud83d", "Ana \ufffd"]] as const) {
     const [browser, person] = [app.browser(), { id: newId(), email: newEmail(), name }]
-    for (let visit = 0; visit < 2; visit++) expect(errorOf(await app.through(browser, "google", person))).toBeNull()
+    for (let visit = 0; visit < 2; visit++) expect(errorOf(await app.through(browser, ANY, person))).toBeNull()
     expect((await browser.user()).name).toBe(wanted)
   }
 })
 
 test("a provider nobody can reach is a failed sign-in, and the log keeps quiet about secrets", async () => {
-  const waiting = await Promise.all(["wechat", "tiktok", "github", "slack"].map(async (name) => {
+  need(ANY)
+  const waiting = await Promise.all(["wechat", "tiktok", "github", "slack", ANY].filter((name) => name in PROVIDERS).map(async (name) => {
     const browser = app.browser()
     const start = await browser.leave(name)
     return { browser, url: app.providers.approve(start.url) }
@@ -371,20 +375,21 @@ test("the same id at two providers is two people", async () => {
   const id = newId()
   const one = app.browser()
   const two = app.browser()
-  await app.through(one, "google", { id, email: newEmail() })
-  await app.through(two, "github", { id, email: newEmail() })
+  await app.through(one, TWO, { id, email: newEmail() })
+  await app.through(two, ONE, { id, email: newEmail() })
   expect((await one.user()).id).not.toBe((await two.user()).id)
 })
 
 test("the last way in stays, even when both are removed at once", async () => {
+  need(TWO)
   const { browser, id } = await app.member()
   // As if a provider had made it: with an inbox of their own, a code would be a way in too.
   await app.db`UPDATE auth_user SET from_mail = 0 WHERE id = ${id}`
   for (let round = 0; round < 10; round++) {
     await app.db`DELETE FROM auth_account WHERE user_id = ${id}`
-    for (const provider of ["google", "github"])
+    for (const provider of [TWO, ONE])
       await app.db`INSERT INTO auth_account (provider, provider_user_id, user_id, created_at) VALUES (${provider}, ${newId()}, ${id}, ${now()})`
-    const answers = await Promise.all(["google", "github"].map((p) => browser.delete(`/auth/providers/${p}`)))
+    const answers = await Promise.all([TWO, ONE].map((p) => browser.delete(`/auth/providers/${p}`)))
     // The second may also find that its cookie was replaced by the first.
     const refused = answers.filter((a) => a.status !== 200).map((a) => a.body.error.code)
     expect(refused).toEqual([expect.stringMatching(/^(last_way_in|signed_out)$/)])
@@ -394,16 +399,17 @@ test("the last way in stays, even when both are removed at once", async () => {
   }
 })
 
-test("coming in with Google replaces the session that was there", async () => {
+test("coming in with a provider replaces the session that was there", async () => {
   const { browser, id } = await app.member()
   const before = browser.token
-  await app.through(browser, "google", { id: newId(), email: newEmail() })
+  await app.through(browser, ANY, { id: newId(), email: newEmail() })
   expect(browser.token).not.toBe(before!)
   expect((await browser.user()).id).not.toBe(id)
   expect(await app.sessions(id)).toHaveLength(0)
 })
 
 test("null in a field that may be left out is as good as leaving it out", async () => {
+  need(ANY)
   const { browser } = await app.member()
-  expect((await browser.post("/auth/providers/google", { redirect_url: null })).status).toBe(200)
+  expect((await browser.post(`/auth/providers/${ANY}`, { redirect_url: null })).status).toBe(200)
 })

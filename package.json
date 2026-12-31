@@ -1,0 +1,5 @@
+{
+  "name": "authism",
+  "private": true,
+  "bin": "suite/authism.js"
+}
