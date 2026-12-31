@@ -44,7 +44,7 @@ An email is **proven** when every check in `verified` holds, and that is asked o
 
 **`auto_link`** starts as 1. It becomes 0 when an identity is taken out of the account, by unlinking or by a reset, and stays 0: what was taken out must not come back by itself. Linking by hand still works.
 
-**The inbox wins.** `email_confirmed_by` is `mail` once a mailed link proved the address, and the provider's id before that. The first reset that finishes while it is not `mail` deletes the account's identities in the same transaction, and sets it to `mail`. The notice names them. *Why: an earlier holder of the address may have made the account with a provider that verified it back then.*
+**The inbox wins.** `from_mail` is 1 once a mailed link made the account or took it back: a finished sign-up, a finished reset, or the first email of an account that had none. A reset that finishes while it is 0 deletes the account's identities in the same transaction, and sets it to 1. The notice names them. Until then the account's [`reset_password` tokens stay](/spec/unconfirmed#what-proves-it), and changing one email for another leaves it at 0. *Why: an earlier holder of the address may have made the account with a provider that verified it back then, and would otherwise stay inside, or end each link before the owner opens it.*
 
 *Why both sides: an account whose address was never proven may have been made by someone waiting for you. Linking you to it would leave them inside.*
 
@@ -52,8 +52,8 @@ An email is **proven** when every check in `verified` holds, and that is asked o
 
 ## What this costs
 
-- **Providers check an address once.** Someone who lost an address, such as an old one at work, may still have a GitHub account with it. They can come into the account that its new holder has here, and then change its email. The owner gets a mail each time. Google is the one that says when it is sure: for Gmail and Workspace. If your app can't live with that, set `AUTH_LINK_BY_EMAIL=off`.
-- **`account_exists` tells.** With a provider that lets anyone claim any address, one can find out whether it has an account here. Making a second account instead would leave the person with two and no idea why. The [limit](/spec/limits) on starts slows it down.
+- **Providers check an address once.** Someone who lost an address, such as an old one at work, may still have a GitHub account with it. They can come into the account that its new holder has here, and change its email, without the password. That is for good: a reset from the old address then does nothing, and the mail that tells the owner comes afterwards. The same goes for whoever runs the domain of an address at Google Workspace, Microsoft or gitlab.com, also after buying it. If your app can't live with that, set `AUTH_LINK_BY_EMAIL=off`. Then they can still make an account first, but the first reset puts them out.
+- **`account_exists` tells.** With a provider that lets anyone claim any address, one can find out whether it has an account here. Making a second account instead would leave the person with two and no idea why. (It still happens the other way round: when the first account came from a provider that proves no email, nothing connects it to the next.) The [limit](/spec/limits) on starts slows it down.
 - **Without PKCE and `nonce`**, a code stolen before it was used works in the thief's own visit. Dropbox, Facebook, LinkedIn, Notion, TikTok, WeChat and Zoom document neither for a web server.
 
 | Linking | |
