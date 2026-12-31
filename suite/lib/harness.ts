@@ -1,0 +1,348 @@
+// Starts the server under test with an empty database and pretend mail, Google and GitHub.
+import { SQL } from "bun"
+import { afterAll } from "bun:test"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import net from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { MailServer, linkIn } from "./mail"
+import { CLIENTS, Providers } from "./providers"
+
+export { linkIn } from "./mail"
+export type { Person } from "./providers"
+
+const COMMAND = process.env.AUTHISM_CMD
+const FOLDER = process.env.AUTHISM_DIR ?? process.cwd()
+/** `sqlite`, or the address of a PostgreSQL server where databases may be made. */
+const DATABASE = process.env.AUTHISM_DATABASE ?? "sqlite"
+/** A server that is running already, instead of a command. */
+const RUNNING = process.env.AUTHISM_URL
+
+export const PASSWORD = "a quiet river at dawn"
+export const OTHER_PASSWORD = "seven green umbrellas"
+export const DAY = 86400
+export const now = () => Math.floor(Date.now() / 1000)
+
+let count = Date.now() % 1e9
+/** A new address each time, so tests never meet. */
+export const newEmail = (name = "ana") => `${name}.${(count++).toString(36)}@example.com`
+export const newId = () => String(count++)
+const newAddress = () => `10.${crypto.getRandomValues(new Uint8Array(3)).join(".")}`
+
+type Env = Record<string, string | undefined>
+export type Answer = { status: number; headers: Headers; body: any; text: string; cookies: SetCookie[] }
+export type SetCookie = { name: string; value: string; attributes: Record<string, string> }
+
+/** The settings every server gets; a test may change some. */
+function settings(port: number, database: string, mail: MailServer, providers: Providers): Env {
+  return {
+    DATABASE_URL: database,
+    PORT: String(port),
+    AUTH_URL: `http://localhost:${port}`,
+    AUTH_TRUSTED_PROXIES: "1",
+    GOOGLE_CLIENT_ID: CLIENTS.google.id,
+    GOOGLE_CLIENT_SECRET: CLIENTS.google.secret,
+    GOOGLE_ISSUER: providers.url,
+    GITHUB_CLIENT_ID: CLIENTS.github.id,
+    GITHUB_CLIENT_SECRET: CLIENTS.github.secret,
+    GITHUB_URL: providers.url,
+    GITHUB_API_URL: `${providers.url}/api`,
+    SMTP_HOST: "127.0.0.1",
+    SMTP_PORT: String(mail.port),
+    SMTP_TLS: "none",
+    SMTP_FROM: "Pretend App <app@example.com>",
+    AUTH_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64"),
+    AUTH_TOKEN_AUDIENCE: "pretend-service",
+  }
+}
+
+export class App {
+  /** Where requests go. */
+  base = ""
+  /** What the server believes its address is. */
+  origin = ""
+  output = ""
+  private secrets = new Set<string>()
+  private process?: Bun.Subprocess<"ignore", "pipe", "pipe">
+
+  constructor(
+    public db: SQL,
+    public mail: MailServer,
+    public providers: Providers,
+    private dropDatabase = async () => {},
+  ) {}
+
+  run(env: Env) {
+    this.origin = env.AUTH_URL ?? ""
+    this.base = `http://127.0.0.1:${env.PORT}`
+    const full = { ...keep(process.env, ["PATH", "HOME", "TMPDIR", "SystemRoot"]), ...env }
+    this.process = Bun.spawn(["sh", "-c", `exec ${COMMAND}`], {
+      cwd: FOLDER, env: full, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    })
+    for (const stream of [this.process.stdout, this.process.stderr]) void this.collect(stream)
+    return this.process
+  }
+
+  private async collect(stream: ReadableStream<Uint8Array>) {
+    const decoder = new TextDecoder()
+    for await (const chunk of stream) this.output += decoder.decode(chunk, { stream: true })
+  }
+
+  async ready() {
+    const deadline = Date.now() + 20_000
+    while (Date.now() < deadline) {
+      if (this.process && this.process.exitCode !== null) throw new Error(`The server stopped:\n${this.output}`)
+      if (await fetch(`${this.base}/auth/methods`).then((r) => r.ok, () => false)) return this
+      await Bun.sleep(25)
+    }
+    throw new Error(`The server did not answer at ${this.base}\n${this.output}`)
+  }
+
+  /** Whatever must never turn up in the server's output. */
+  secret(value: string) {
+    if (value.length >= 20) this.secrets.add(value)
+  }
+
+  leaked() {
+    return [...this.secrets].filter((s) => this.output.includes(s))
+  }
+
+  async stop() {
+    this.process?.kill()
+    await this.process?.exited
+    await this.db.close()
+    await this.dropDatabase()
+    this.mail.stop()
+    this.providers.stop()
+  }
+
+  browser(address = newAddress()) {
+    return new Browser(this, address)
+  }
+
+  /** Every value in every table, to look for things that should not be there. */
+  async everything() {
+    const tables = ["auth_user", "auth_identity", "auth_session", "auth_token", "auth_flow", "auth_limit"]
+    const rows = await Promise.all(tables.map((t) => this.db.unsafe(`SELECT * FROM ${t}`)))
+    return JSON.stringify(rows)
+  }
+
+  /** An account with a password, and a browser signed in to it. */
+  async member(options: { email?: string; password?: string; name?: string } = {}) {
+    const email = options.email ?? newEmail()
+    const password = options.password ?? PASSWORD
+    const browser = this.browser()
+    const { token } = await this.link(browser, "/auth/sign-up", email)
+    const done = await browser.post("/auth/sign-up/finish", { token, password, name: options.name })
+    if (done.status !== 200) throw new Error(`Could not sign up: ${done.status} ${done.text}`)
+    return { email, password, browser, id: done.body.user.id as string }
+  }
+
+  /** Asks for a link and takes it out of the mail. */
+  async link(browser: Browser, path: string, email: string) {
+    const since = this.mail.mails.length
+    const asked = await browser.post(path, { email })
+    if (asked.status !== 200) throw new Error(`${path} answered ${asked.status} ${asked.text}`)
+    // A notice about something earlier may still be on its way.
+    const link = linkIn(await this.mail.wait(email.trim().toLowerCase(), since, (mail) => linkIn(mail) !== null))!
+    this.secret(link.token)
+    return link
+  }
+
+  /** Goes through Google or GitHub as `person`, and returns the callback's answer. */
+  async through(browser: Browser, provider: "google" | "github", person: Person, body: object = {}) {
+    const start = await browser.post(`/auth/${provider}/start`, body)
+    if (start.status !== 200) throw new Error(`Start answered ${start.status} ${start.text}`)
+    return browser.visit(this.providers.approve(start.body.url, person))
+  }
+
+  /** Makes a session older, so it is not fresh any more. */
+  async age(userId: string, seconds: number) {
+    await this.db`UPDATE auth_session SET created_at = created_at - ${seconds} WHERE user_id = ${userId}`
+  }
+
+  sessions(userId: string) {
+    return this.db`SELECT * FROM auth_session WHERE user_id = ${userId}`
+  }
+}
+
+type Person = import("./providers").Person
+
+/** A browser: keeps cookies, and says where a request comes from like a real one. */
+export class Browser {
+  jar = new Map<string, string>()
+
+  constructor(
+    private app: App,
+    public address: string,
+  ) {}
+
+  async send(method: string, path: string, options: { json?: unknown; body?: any; headers?: Record<string, string | undefined> } = {}): Promise<Answer> {
+    const headers = new Headers({ "x-forwarded-for": this.address })
+    if (method !== "GET") {
+      headers.set("origin", this.app.origin)
+      headers.set("sec-fetch-site", "same-origin")
+    }
+    if (this.jar.size) headers.set("cookie", [...this.jar].map(([k, v]) => `${k}=${v}`).join("; "))
+    let body = options.body
+    if ("json" in options) {
+      headers.set("content-type", "application/json")
+      body = JSON.stringify(options.json)
+      const password = (options.json as any)?.password
+      if (typeof password === "string") this.app.secret(password)
+    }
+    for (const [name, value] of Object.entries(options.headers ?? {}))
+      value === undefined ? headers.delete(name) : headers.set(name, value)
+
+    const url = new URL(path, this.app.origin)
+    const res = await fetch(this.app.base + url.pathname + url.search, { method, headers, body, redirect: "manual" })
+    const text = await res.text()
+    if (res.status >= 500) throw new Error(`${method} ${path} answered ${res.status}: ${text}\n${this.app.output.slice(-2000)}`)
+    const cookies = res.headers.getSetCookie().map(parseCookie)
+    for (const cookie of cookies) {
+      if (cookie.attributes["max-age"] === "0" || cookie.value === "") this.jar.delete(cookie.name)
+      else {
+        this.jar.set(cookie.name, cookie.value)
+        this.app.secret(cookie.value)
+      }
+    }
+    let json: any
+    try { json = JSON.parse(text) } catch {}
+    return { status: res.status, headers: res.headers, body: json, text, cookies }
+  }
+
+  get(path: string) {
+    return this.send("GET", path)
+  }
+  /** Follows a link from another site, as when coming back from a provider. */
+  visit(url: string) {
+    return this.send("GET", url, { headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" } })
+  }
+  post(path: string, json: unknown = {}) {
+    return this.send("POST", path, { json })
+  }
+  delete(path: string) {
+    return this.send("DELETE", path)
+  }
+
+  signIn(email: string, password = PASSWORD) {
+    return this.post("/auth/sign-in", { email, password })
+  }
+  async user() {
+    return (await this.get("/auth/session")).body.user
+  }
+  /** The session cookie's value. */
+  get token() {
+    return this.jar.get("auth_session") ?? this.jar.get("__Host-auth_session")
+  }
+}
+
+function parseCookie(line: string): SetCookie {
+  const [pair = "", ...rest] = line.split(";")
+  const cut = pair.indexOf("=")
+  const attributes: Record<string, string> = {}
+  for (const part of rest) {
+    const [key = "", value = ""] = part.trim().split("=")
+    attributes[key.toLowerCase()] = value
+  }
+  return { name: pair.slice(0, cut), value: pair.slice(cut + 1), attributes }
+}
+
+const keep = (from: Env, names: string[]) => Object.fromEntries(names.filter((n) => from[n]).map((n) => [n, from[n]]))
+
+const freePort = () =>
+  new Promise<number>((done) => {
+    const server = net.createServer().listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as net.AddressInfo
+      server.close(() => done(port))
+    })
+  })
+
+async function newDatabase() {
+  const kind = DATABASE === "sqlite" ? "sqlite" : "postgres"
+  const schema = readFileSync(join(import.meta.dir, `../../schema/${kind}.sql`), "utf8")
+  let url: string
+  let db: SQL
+  let drop: () => Promise<void>
+  if (kind === "sqlite") {
+    const folder = mkdtempSync(join(tmpdir(), "authism-"))
+    const file = join(folder, "test.db")
+    drop = async () => rmSync(folder, { recursive: true, force: true })
+    url = `file:${file}`
+    db = new SQL({ adapter: "sqlite", filename: file })
+    await db.unsafe("PRAGMA journal_mode = WAL")
+    await db.unsafe("PRAGMA busy_timeout = 5000")
+  } else {
+    const name = `authism_${crypto.randomUUID().replaceAll("-", "")}`
+    const asAdmin = async (statement: string) => {
+      const admin = new SQL(DATABASE, { max: 1 })
+      await admin.unsafe(statement)
+      await admin.close()
+    }
+    await asAdmin(`CREATE DATABASE ${name}`)
+    drop = () => asAdmin(`DROP DATABASE ${name} WITH (FORCE)`)
+    const address = new URL(DATABASE)
+    address.pathname = `/${name}`
+    url = address.toString()
+    db = new SQL(url, { max: 4, bigint: false })
+  }
+  await db.unsafe(schema)
+  return { url, db, drop }
+}
+
+/** A server for this test file, stopped at the end. Its output is searched for secrets then. */
+export async function startApp(changes: Env = {}): Promise<App> {
+  if (RUNNING) return attach()
+  const app = await prepare()
+  app.app.run({ ...app.env, ...changes })
+  await app.app.ready()
+  afterAll(async () => {
+    const leaked = app.app.leaked()
+    await app.app.stop()
+    if (leaked.length) throw new Error(`The server printed ${leaked.length} secret(s) it should keep to itself`)
+  })
+  return app.app
+}
+
+/** True when a test needs to start its own server, and there is only a running one. */
+export const onlyRunning = Boolean(RUNNING)
+
+async function prepare() {
+  if (!COMMAND) throw new Error("Say how to start the server: AUTHISM_CMD=… (see suite/README.md)")
+  const [mail, providers, port, { url, db, drop }] = await Promise.all([
+    new MailServer().start(), new Providers().start(), freePort(), newDatabase(),
+  ])
+  const app = new App(db, mail, providers, drop)
+  return { app, env: settings(port, url, mail, providers) }
+}
+
+/** Runs the server with these settings and says how it ended, or that it kept running. */
+export async function tryToStart(changes: Env) {
+  const { app, env } = await prepare()
+  const process = app.run({ ...env, ...changes })
+  const code = await Promise.race([process.exited, app.ready().then(() => null, () => process.exited)])
+  const output = app.output
+  await app.stop()
+  return { code, output }
+}
+
+const FIXED = { mail: 4802, providers: 4801 }
+let attached: Promise<App> | undefined
+function attach() {
+  return (attached ??= (async () => {
+    const url = process.env.DATABASE_URL
+    if (!url) throw new Error("DATABASE_URL must name the database of the running server")
+    const db = url.startsWith("file:") ? new SQL({ adapter: "sqlite", filename: url.slice(5) }) : new SQL(url)
+    const app = new App(db, await new MailServer().start(FIXED.mail), await new Providers().start(FIXED.providers))
+    app.base = app.origin = RUNNING!.replace(/\/$/, "")
+    return app.ready()
+  })())
+}
+
+/** The settings a server needs before the suite can use it while it runs. */
+export function attachSettings() {
+  const { DATABASE_URL, PORT, AUTH_URL, ...rest } = settings(
+    3000, "", { port: FIXED.mail } as MailServer, { url: `http://127.0.0.1:${FIXED.providers}` } as Providers,
+  )
+  return rest
+}

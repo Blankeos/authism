@@ -1,52 +1,40 @@
-# 🐇 Solid Hop
+# Authism
 
-💙 A **minimal** and **unopinionated** Vike + Solid + Hono starter.
+*noun.* The belief that you should own your auth.
 
-❤️ We love Vike and Solid, but it might be overwhelming to setup. The goal of this starter is to get you up and running quickly with good defaults without getting in the way of your opinions.
+A small auth backend you copy into your app and keep, instead of a library you depend on. Your tables, your code, no auth package. The rules are the same in every language, and one set of tests checks them all.
 
-This is more or less what you would get from a starter with `create next-app` or `create svelte` or `create solid`.
+**What it does:** sign-up with a confirmed email, passwords, Google, GitHub, password reset, changing email, linking accounts, seeing and ending sessions, limits on guessing, and deleting the account. It is only a backend: bring any frontend.
 
-If you want a more opinionated and fully-featured boilerplate instead: http://github.com/blankeos/solid-launch
+| | |
+|---|---|
+| [BELIEFS.md](BELIEFS.md) | What it holds true, and why |
+| [SPEC.md](SPEC.md) | Everything it must do: settings, tables, endpoints, limits, what your frontend sends |
+| [schema](schema) | The tables, for PostgreSQL and SQLite |
+| [suite](suite) | The shared tests: they attack a running server over HTTP |
+| [javascript](javascript) | TypeScript on Bun, with Hono and Kysely |
+| [example](example/index.html) | Every page an app needs, in one plain HTML file |
 
-## Tech Stack:
+Rust, Go and Blood come next.
 
-1. Vike + Hono - For SSR + Your own Server.
-2. SolidJS
-3. Bun (Can swap this with Node easily if you want).
-4. Tools: ESLint, Prettier
+## Try it
 
-## Quick Start
-
-1. Clone
-
-```sh
-git clone https://github.com/blankeos/solid-hop <your-app-name>
-cd <your-app-name>
-rm -rf .git # This is your app. Start the commits fresh :D
-```
-
-1. Install
+You need [Bun](https://bun.sh). Mail is printed in the terminal.
 
 ```sh
-bun install
+cd javascript && bun install
+export AUTH_URL=http://localhost:3000 DATABASE_URL=file:app.db
+bun run setup && bun run dev
 ```
 
-3. Run dev server
+Open http://localhost:3000/sign-up.
 
-```sh
-bun dev
-```
+## Use it
 
-## Building and Deployment
+Point your coding agent at this repo: "Add Authism to my app, following AGENTS.md". Or do it yourself: [AGENTS.md](AGENTS.md) is short.
 
-1. Build
+## What has been checked
 
-```sh
-bun run build
-```
+Passing the suite means these checks pass, not that nothing can go wrong. On 31 December 2026 the JavaScript version passed all 84 tests on SQLite and on PostgreSQL 17. To see whether the tests notice mistakes, the code was then broken on purpose, one flaw at a time: they caught 101 of 101 on SQLite and 105 of 105 on PostgreSQL. A separate review by an AI agent found 11 problems, all fixed. No person has audited it yet.
 
-2. Wherever you deploy, just run make sure that this is ran:
-
-```sh
-bun run preview # Just runs server.ts
-```
+Not checked by any test: your hosting, your proxy, your own endpoints, and the lines marked ◦ in the spec. Real Google, GitHub and mail servers are played by pretend ones.

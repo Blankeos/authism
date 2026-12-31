@@ -1,0 +1,98 @@
+import { describe, expect, test } from "bun:test"
+import { PASSWORD, linkIn, newEmail, onlyRunning, startApp, tryToStart } from "../lib/harness"
+
+describe.skipIf(onlyRunning)("settings", () => {
+  test("half a setting, or a dangerous one, stops the server and is named", async () => {
+    const wrong: [string, Record<string, string | undefined>][] = [
+      ["DATABASE_URL", { DATABASE_URL: undefined }],
+      ["DATABASE_URL", { DATABASE_URL: "postgres://app:google-secret-0123456789/x@127.0.0.1:1/app" }],
+      ["DATABASE_URL", { DATABASE_URL: "postgres://app:5432/google-secret-0123456789@127.0.0.1:1/app" }],
+      ["AUTH_URL", { AUTH_URL: undefined }],
+      ["AUTH_URL", { AUTH_URL: "http://app.example.com" }],
+      ["AUTH_URL", { AUTH_URL: "https://app.example.com/app" }],
+      ["AUTH_URL", { AUTH_URL: "app.example.com" }],
+      ["GOOGLE_CLIENT_SECRET", { GOOGLE_CLIENT_SECRET: "" }],
+      ["GITHUB_CLIENT_ID", { GITHUB_CLIENT_ID: undefined }],
+      ["SMTP_FROM", { SMTP_FROM: undefined }],
+      ["SMTP_HOST", { SMTP_HOST: undefined }],
+      ["SMTP_PASSWORD", { SMTP_USER: "someone" }],
+      ["SMTP_TLS", { SMTP_HOST: "smtp.example.com" }],
+      ["SMTP_TLS", { SMTP_TLS: "maybe" }],
+      ["GOOGLE_ISSUER", { GOOGLE_ISSUER: "https://evil.example" }],
+      ["GITHUB_API_URL", { GITHUB_API_URL: "http://127.0.0.1.evil.example/api" }],
+      ["AUTH_TRUSTED_PROXIES", { AUTH_TRUSTED_PROXIES: "yes" }],
+      ["AUTH_TOKEN_KEY", { AUTH_TOKEN_KEY: "c2hvcnQ=" }],
+      ["AUTH_TOKEN_AUDIENCE", { AUTH_TOKEN_AUDIENCE: undefined }],
+    ]
+    const results = await inTurns(wrong, 4, async ([name, changes]) => ({ name, changes, ...(await tryToStart(changes)) }))
+    for (const { name, changes, code, output } of results) {
+      expect([changes, code === null ? "kept running" : code === 0 ? "ended quietly" : "refused"]).toEqual([changes, "refused"])
+      expect(output).toContain(name)
+      expect(output).not.toContain("google-secret-0123456789")
+      expect(output).not.toContain("c2hvcnQ=")
+    }
+  })
+
+  test("over https the cookies are locked to this one address", async () => {
+    const app = await startApp({ AUTH_URL: "https://app.example.com" })
+    const { browser, email } = await app.member()
+    const answer = await browser.signIn(email)
+    const cookie = answer.cookies.find((c) => c.value)!
+    expect(cookie.name).toBe("__Host-auth_session")
+    expect(cookie.attributes).toMatchObject({ path: "/", secure: "", httponly: "", samesite: "Lax" })
+    expect(cookie.attributes).not.toHaveProperty("domain")
+    // The plain name, which another subdomain could plant, is not read.
+    const planted = app.browser()
+    planted.jar.set("auth_session", browser.token!)
+    expect(await planted.user()).toBeNull()
+    const start = await browser.post("/auth/google/start")
+    expect(start.cookies[0]).toMatchObject({ name: "__Host-auth_flow", attributes: { path: "/", secure: "", httponly: "" } })
+    const out = await browser.post("/auth/sign-out")
+    expect(out.cookies[0]).toMatchObject({ name: "__Host-auth_session", attributes: { secure: "", path: "/" } })
+  })
+
+  test("without proxies X-Forwarded-For is ignored", async () => {
+    const app = await startApp({ AUTH_TRUSTED_PROXIES: undefined })
+    const { email, browser } = await app.member()
+    expect((await browser.get("/auth/session")).body.session.ip).toBe("127.0.0.1")
+    const statuses = []
+    for (let i = 0; i < 6; i++) statuses.push((await app.browser().signIn(email, "not the right password")).status)
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
+  })
+
+  test("what is not set up is off, and says so", async () => {
+    const off = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "SMTP_HOST", "SMTP_PORT", "SMTP_TLS", "SMTP_FROM", "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE"]
+    const app = await startApp({ AUTH_URL: "https://app.example.com", ...Object.fromEntries(off.map((k) => [k, undefined])) })
+    const browser = app.browser()
+    expect((await browser.get("/auth/methods")).body).toEqual({ email: false, google: false, github: false })
+    for (const [path, json] of [["/auth/sign-up", { email: newEmail() }], ["/auth/reset-password", { email: newEmail() }], ["/auth/google/start", {}], ["/auth/github/start", {}]] as const) {
+      const answer = await browser.post(path, json)
+      expect([path, answer.status, answer.body.error.code]).toEqual([path, 404, "method_off"])
+    }
+    expect((await browser.get("/auth/keys")).status).toBe(404)
+    expect((await browser.post("/auth/token")).status).toBe(404)
+    expect((await browser.signIn(newEmail())).status).toBe(401)
+  })
+
+  test("on your own machine without mail settings, mail goes to the terminal", async () => {
+    const app = await startApp({ SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_TLS: undefined, SMTP_FROM: undefined })
+    const browser = app.browser()
+    expect((await browser.get("/auth/methods")).body.email).toBe(true)
+    await browser.post("/auth/sign-up", { email: newEmail() })
+    let link = null
+    for (let i = 0; i < 200 && !link; i++) {
+      await Bun.sleep(10)
+      link = linkIn({ to: "", subject: "", raw: "", text: app.output })
+    }
+    expect((await browser.post("/auth/sign-up/finish", { token: link!.token, password: PASSWORD })).status).toBe(200)
+  })
+})
+
+async function inTurns<T, R>(items: T[], atOnce: number, work: (item: T) => Promise<R>) {
+  const results: R[] = []
+  const queue = [...items]
+  await Promise.all(Array.from({ length: atOnce }, async () => {
+    for (let item = queue.shift(); item; item = queue.shift()) results.push(await work(item))
+  }))
+  return results
+}
