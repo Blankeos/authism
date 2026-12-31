@@ -60,14 +60,14 @@ export class MailServer {
   }
 
   /** The newest mail to this address that arrived after `since`, waiting a little for it. */
-  async wait(to: string, since = 0): Promise<Mail> {
+  async wait(to: string, since = 0, which = (_: Mail) => true): Promise<Mail> {
     const deadline = Date.now() + 5000
     while (Date.now() < deadline) {
-      const mail = this.mails.slice(since).findLast((m) => m.to === to)
+      const mail = this.mails.slice(since).findLast((m) => m.to === to && which(m))
       if (mail) return mail
       await Bun.sleep(10)
     }
-    throw new Error(`No mail to ${to} within 5 seconds`)
+    throw new Error(`No such mail to ${to} within 5 seconds`)
   }
 
   async none(to: string, since = 0) {

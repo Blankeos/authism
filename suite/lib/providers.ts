@@ -29,6 +29,8 @@ export class Providers {
   url = ""
   /** What the token endpoints do: the usual, or trouble. */
   trouble: "none" | "broken" | "huge" | "redirect" = "none"
+  /** Whether someone followed a redirect, which would carry the secret along. */
+  followed = false
   private codes = new Map<string, Grant>()
   private tokens = new Map<string, Person>()
   private server?: ReturnType<typeof Bun.serve>
@@ -68,6 +70,7 @@ export class Providers {
       if (this.trouble === "huge") return new Response(`{"x":"${"a".repeat(3 << 20)}"}`)
       return this.trade(req, pathname === "/token" ? "google" : "github")
     }
+    if (pathname === "/elsewhere") this.followed = true
     const person = this.tokens.get(/^(?:Bearer|token) (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? "")
     if (!person) return Response.json({ message: "Bad credentials" }, { status: 401 })
     if (pathname === "/api/user")

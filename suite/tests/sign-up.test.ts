@@ -123,12 +123,13 @@ test("one link pressed many times at once makes one account", async () => {
 })
 
 test("two links for one address, pressed at once, make one account", async () => {
-  const email = newEmail()
-  const links = [await app.link(app.browser(), "/auth/sign-up", email), await app.link(app.browser(), "/auth/sign-up", email)]
-  const answers = await Promise.all(links.map(({ token }) => app.browser().post("/auth/sign-up/finish", { token, password: PASSWORD })))
-  expect(answers.map((a) => a.status).sort()).toContain(200)
-  expect(answers.filter((a) => a.status === 200)).toHaveLength(1)
-  expect(await app.db`SELECT id FROM auth_user WHERE email = ${email}`).toHaveLength(1)
+  for (let round = 0; round < 8; round++) {
+    const email = newEmail()
+    const links = [await app.link(app.browser(), "/auth/sign-up", email), await app.link(app.browser(), "/auth/sign-up", email)]
+    const answers = await Promise.all(links.map(({ token }) => app.browser().post("/auth/sign-up/finish", { token, password: PASSWORD })))
+    expect(answers.filter((a) => a.status === 200)).toHaveLength(1)
+    expect(await app.db`SELECT id FROM auth_user WHERE email = ${email}`).toHaveLength(1)
+  }
 })
 
 test("one address is one account, however it is typed, and look-alikes are not addresses", async () => {

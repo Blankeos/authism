@@ -77,3 +77,24 @@ test("the old password cannot slip in while it is being replaced", async () => {
     expect(await app.sessions(id)).toHaveLength(0)
   }
 })
+
+test("a reset link opens nothing once the account has another address", async () => {
+  const { email, id } = await app.member()
+  const { token } = await app.link(app.browser(), "/auth/reset-password", email)
+  // As when the mail was still being made while the address changed.
+  await app.db`UPDATE auth_user SET email = ${newEmail("moved")} WHERE id = ${id}`
+  const answer = await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
+  expect(answer.body.error.code).toBe("invalid_token")
+})
+
+test("whoever holds a stolen session cannot change the password just after a reset", async () => {
+  for (let round = 0; round < 12; round++) {
+    const { email, browser: thief } = await app.member()
+    const { token } = await app.link(app.browser(), "/auth/reset-password", email)
+    const reset = app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
+    await Bun.sleep(round)
+    const [owner, change] = await Promise.all([reset, thief.post("/auth/password", { password: "the thief picks this one" })])
+    // Whichever came first ended the other's link or session.
+    expect([owner.status, change.status].filter((s) => s === 200)).toHaveLength(1)
+  }
+})

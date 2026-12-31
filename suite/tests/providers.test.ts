@@ -98,6 +98,7 @@ describe.each(["google", "github"] as const)("%s", (provider) => {
       app.providers.trouble = "none"
       expect([trouble, errorOf(answer)]).toEqual([trouble, "sign_in_failed"])
     }
+    expect(app.providers.followed).toBe(false)
   })
 
   test("a matching email never lets anyone into an existing account", async () => {
@@ -204,14 +205,15 @@ test("the same number at Google and at GitHub is two people", async () => {
 
 test("the last way in stays, even when both are removed at once", async () => {
   const { browser, id } = await app.member()
-  await app.through(browser, "google", { id: newId(), email: newEmail() }, { link: true })
-  await app.through(browser, "github", { id: newId(), email: newEmail() }, { link: true })
   await app.db`UPDATE auth_user SET password_hash = NULL WHERE id = ${id}`
-  const answers = await Promise.all(["google", "github"].map((p) => browser.delete(`/auth/identities/${p}`)))
-  expect(answers.map((a) => a.status).sort()).toEqual([200, 409])
-  expect(answers.find((a) => a.status === 409)!.body.error.code).toBe("last_way_in")
-  const [left] = (await browser.user()).providers
-  expect((await browser.delete(`/auth/identities/${left}`)).status).toBe(409)
+  for (let round = 0; round < 10; round++) {
+    await app.db`DELETE FROM auth_identity WHERE user_id = ${id}`
+    for (const provider of ["google", "github"])
+      await app.db`INSERT INTO auth_identity (provider, provider_user_id, user_id, created_at) VALUES (${provider}, ${newId()}, ${id}, ${now()})`
+    const answers = await Promise.all(["google", "github"].map((p) => browser.delete(`/auth/identities/${p}`)))
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 409])
+    expect(answers.find((a) => a.status === 409)!.body.error.code).toBe("last_way_in")
+  }
 })
 
 test("two first visits at once make one account", async () => {

@@ -3,7 +3,7 @@ import { Glob } from "bun"
 import { attachSettings } from "./lib/harness"
 
 const args = process.argv.slice(2)
-if (args[0] === "settings") {
+if (args[0] === "env") {
   for (const [name, value] of Object.entries(attachSettings())) console.log(`${name}=${JSON.stringify(value)}`)
   process.exit()
 }

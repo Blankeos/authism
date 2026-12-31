@@ -1,7 +1,7 @@
 // Starts the server under test with an empty database and pretend mail, Google and GitHub.
 import { SQL } from "bun"
 import { afterAll } from "bun:test"
-import { mkdtempSync, readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -69,6 +69,7 @@ export class App {
     public db: SQL,
     public mail: MailServer,
     public providers: Providers,
+    private dropDatabase = async () => {},
   ) {}
 
   run(env: Env) {
@@ -110,6 +111,7 @@ export class App {
     this.process?.kill()
     await this.process?.exited
     await this.db.close()
+    await this.dropDatabase()
     this.mail.stop()
     this.providers.stop()
   }
@@ -141,8 +143,8 @@ export class App {
     const since = this.mail.mails.length
     const asked = await browser.post(path, { email })
     if (asked.status !== 200) throw new Error(`${path} answered ${asked.status} ${asked.text}`)
-    const link = linkIn(await this.mail.wait(email.trim().toLowerCase(), since))
-    if (!link) throw new Error(`The mail for ${path} holds no link`)
+    // A notice about something earlier may still be on its way.
+    const link = linkIn(await this.mail.wait(email.trim().toLowerCase(), since, (mail) => linkIn(mail) !== null))!
     this.secret(link.token)
     return link
   }
@@ -261,24 +263,31 @@ async function newDatabase() {
   const schema = readFileSync(join(import.meta.dir, `../../schema/${kind}.sql`), "utf8")
   let url: string
   let db: SQL
+  let drop: () => Promise<void>
   if (kind === "sqlite") {
-    const file = join(mkdtempSync(join(tmpdir(), "authism-")), "test.db")
+    const folder = mkdtempSync(join(tmpdir(), "authism-"))
+    const file = join(folder, "test.db")
+    drop = async () => rmSync(folder, { recursive: true, force: true })
     url = `file:${file}`
     db = new SQL({ adapter: "sqlite", filename: file })
     await db.unsafe("PRAGMA journal_mode = WAL")
     await db.unsafe("PRAGMA busy_timeout = 5000")
   } else {
     const name = `authism_${crypto.randomUUID().replaceAll("-", "")}`
-    const admin = new SQL(DATABASE, { max: 1 })
-    await admin.unsafe(`CREATE DATABASE ${name}`)
-    await admin.close()
+    const asAdmin = async (statement: string) => {
+      const admin = new SQL(DATABASE, { max: 1 })
+      await admin.unsafe(statement)
+      await admin.close()
+    }
+    await asAdmin(`CREATE DATABASE ${name}`)
+    drop = () => asAdmin(`DROP DATABASE ${name} WITH (FORCE)`)
     const address = new URL(DATABASE)
     address.pathname = `/${name}`
     url = address.toString()
     db = new SQL(url, { max: 4, bigint: false })
   }
   await db.unsafe(schema)
-  return { url, db }
+  return { url, db, drop }
 }
 
 /** A server for this test file, stopped at the end. Its output is searched for secrets then. */
@@ -300,10 +309,10 @@ export const onlyRunning = Boolean(RUNNING)
 
 async function prepare() {
   if (!COMMAND) throw new Error("Say how to start the server: AUTHISM_CMD=… (see suite/README.md)")
-  const [mail, providers, port, { url, db }] = await Promise.all([
+  const [mail, providers, port, { url, db, drop }] = await Promise.all([
     new MailServer().start(), new Providers().start(), freePort(), newDatabase(),
   ])
-  const app = new App(db, mail, providers)
+  const app = new App(db, mail, providers, drop)
   return { app, env: settings(port, url, mail, providers) }
 }
 

@@ -35,7 +35,7 @@ emailRoutes.post("/sign-up/finish", async (c) => {
   const password_hash = await hashPassword(fields.password)
 
   const { user, made } = await db.transaction().execute(async (tx) => {
-    await useLink(tx, fields.token, "sign_up")
+    // The user first: its unique email makes two links for one address wait here, before either holds a link.
     const time = now()
     const user = await tx
       .insertInto("auth_user")
@@ -44,6 +44,7 @@ emailRoutes.post("/sign-up/finish", async (c) => {
       .returningAll()
       .executeTakeFirst()
     if (!user) throw emailTaken()
+    await useLink(tx, fields.token, "sign_up")
     await tx.deleteFrom("auth_token").where("purpose", "=", "sign_up").where("email", "=", email).execute()
     return { user, made: await makeSession(tx, c, user.id) }
   })
