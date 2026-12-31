@@ -172,17 +172,18 @@ export async function answerSignedIn(c: Ctx, user: UserRow, made: NewSession) {
 /** After whatever else changes this account right now, so that neither trips over the other. */
 export async function signOut(c: Ctx) {
   const token = readToken(c)
-  if (token) await db.transaction().execute(async (tx) => {
-    const session = tx.selectFrom("auth_session").select("user_id").where("token_hash", "=", hashSecret(token))
-    await tx.updateTable("auth_user").set({ updated_at: now() }).where("id", "=", session).execute()
-    await deleteSession(c, tx)
+  // Before the wait: an unlink that is under way gives this session another token.
+  const session = token && (await db.selectFrom("auth_session").select(["id", "user_id"]).where("token_hash", "=", hashSecret(token)).executeTakeFirst())
+  if (session) await db.transaction().execute(async (tx) => {
+    await tx.updateTable("auth_user").set({ updated_at: now() }).where("id", "=", session.user_id).execute()
+    await tx.deleteFrom("auth_session").where("id", "=", session.id).execute()
   })
   clearSession(c)
 }
 
-async function deleteSession(c: Ctx, on: Tx | typeof db = db) {
+async function deleteSession(c: Ctx) {
   const token = readToken(c)
-  if (token) await on.deleteFrom("auth_session").where("token_hash", "=", hashSecret(token)).execute()
+  if (token) await db.deleteFrom("auth_session").where("token_hash", "=", hashSecret(token)).execute()
 }
 
 /**
