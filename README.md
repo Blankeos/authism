@@ -17,6 +17,13 @@ A small auth backend you copy into your app and keep, instead of a library you d
 
 Rust, Go and Blood come next.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="cake/cake-dark.svg">
+  <img src="cake/cake-light.svg" width="560" alt="A layer cake cut in half. Layers from the top: Page, Routes, Ways in, Sessions, Database. Jam labelled Auth runs through all of them. A key goes down, a cookie comes back up.">
+</picture>
+
+Sponge is your stack. Jam is auth. The picture has [its own folder](cake), and nothing in the auth depends on it.
+
 ## Try it
 
 You need [Bun](https://bun.sh). Mail is printed in the terminal.
