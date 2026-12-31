@@ -6,6 +6,7 @@ import { countMail, countSignIn, countSignUp, forgiveReset, forgiveSignIn } from
 import { invalidToken, readLink, useLink } from "./links"
 import { mailConfirm, mailNotice, mailReset, mailSignUp } from "./mail"
 import { checkPassword, hashPassword, isOutdated } from "./password"
+import { nameOf } from "./providers"
 import { addUser, clearSession, endEverything, makeSession, showSession, showUser, signIn } from "./sessions"
 import { mailIsOn, mustConfirm } from "./settings"
 import { needEmail, needGoodPassword, needName, readEmail } from "./words"
@@ -81,6 +82,8 @@ async function tryPassword(c: Ctx, email: string | null, password: string) {
   })
 }
 
+export const confirmFirst = () => new Refusal(403, "confirm_email", "Confirm your email first. We sent you a link.")
+
 /** An account from when confirmation was off. Five mails an hour are enough: the answer stays the same after that. */
 export async function askToConfirm(c: Ctx, user: UserRow) {
   try {
@@ -105,7 +108,7 @@ emailRoutes.post("/sign-in", async (c) => {
   await forgiveSignIn(network, email)
   if (!made) {
     await askToConfirm(c, user)
-    throw new Refusal(403, "confirm_email", "Confirm your email first. We sent you a link.")
+    throw confirmFirst()
   }
   await signIn(c, made)
   return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
@@ -126,7 +129,7 @@ emailRoutes.post("/reset-password/finish", async (c) => {
   needGoodPassword(password, link.email)
   const password_hash = await hashPassword(password)
 
-  await db.transaction().execute(async (tx) => {
+  const linked = await db.transaction().execute(async (tx) => {
     // The address must still be the account's: a link to an old inbox opens nothing.
     const user = await tx
       .updateTable("auth_user").set({ password_hash, updated_at: now() })
@@ -134,14 +137,16 @@ emailRoutes.post("/reset-password/finish", async (c) => {
       .executeTakeFirst()
     if (!user) throw invalidToken()
     await useLink(tx, token, "reset_password")
+    if (!user.email_confirmed_at) {
+      // The inbox is proven only now, so whoever used the account before may have been someone else.
+      await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).execute()
+      await tx.updateTable("auth_user").set({ email_confirmed_at: now() }).where("id", "=", user.id).execute()
+    }
     await endEverything(tx, user.id)
-    if (user.email_confirmed_at) return
-    // The inbox is proven only now, so whoever used the account before may have been someone else.
-    await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).execute()
-    await tx.updateTable("auth_user").set({ email_confirmed_at: now() }).where("id", "=", user.id).execute()
+    return tx.selectFrom("auth_identity").select("provider").where("user_id", "=", user.id).orderBy("provider").execute()
   })
   await forgiveReset(networkOf(addressOf(c)), link.email)
-  mailNotice({ email: link.email, email_confirmed_at: now() }, "Your password was changed.", "reset")
+  mailNotice({ email: link.email, email_confirmed_at: now() }, "Your password was changed.", "reset", linked.map((one) => nameOf(one.provider)))
   clearSession(c)
   return c.json({ ok: true })
 })

@@ -6,11 +6,12 @@ import { countMail } from "./limits"
 import { invalidToken, readLink, useLink } from "./links"
 import { mailChangeEmail, mailNotice } from "./mail"
 import { hashPassword } from "./password"
-import { emailTaken, needMail } from "./routes-email"
+import { askToConfirm, confirmFirst, emailTaken, needMail } from "./routes-email"
 import {
   clearSession, currentUser, endEverything, holdUser, makeSession, needFreshUser, needUser, showSession, showUser, signIn, signOut,
 } from "./sessions"
-import { isOn } from "./providers"
+import { isOn, nameOf } from "./providers"
+import { mustConfirm } from "./settings"
 import { needEmail, needGoodPassword } from "./words"
 
 export const accountRoutes = new Hono<Env>()
@@ -63,6 +64,11 @@ accountRoutes.delete("/sessions/:id", async (c) => {
 accountRoutes.post("/password", async (c) => {
   const { password } = readFields(c, "password")
   const current = await needFreshUser(c)
+  if (mustConfirm && !current.user.email_confirmed_at) {
+    // A new session here would keep an unproven account open for good.
+    await askToConfirm(c, current.user)
+    throw confirmFirst()
+  }
   needGoodPassword(password, current.user.email)
   const password_hash = await hashPassword(password)
 
@@ -139,6 +145,6 @@ accountRoutes.delete("/identities/:provider", async (c) => {
     await endEverything(tx, user.id, current.session.id)
     return user
   })
-  mailNotice(user, `${provider === "google" ? "Google" : "GitHub"} was unlinked from your account.`, "reset")
+  mailNotice(user, `${nameOf(provider)} was unlinked from your account.`, "reset")
   return c.json({ ok: true })
 })

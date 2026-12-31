@@ -74,6 +74,18 @@ describe.skipIf(onlyRunning)("with email confirmation off", () => {
     expect((await back.user())?.email).toBe(google.email)
   })
 
+  test("whoever took an address cannot kill the links its owner gets", async () => {
+    const app = await startApp({ AUTH_CONFIRM_EMAIL: "off" })
+    const { email, browser: squatter } = await signUp(app)
+    await app.through(squatter, "google", { id: newId(), email: newEmail() }, { link: true })
+    const owner = app.browser()
+    const { token } = await app.link(owner, "/auth/reset-password", email)
+    expect((await squatter.post("/auth/password", { password: "a stone in the soup" })).status).toBe(200)
+    expect((await squatter.delete("/auth/identities/google")).status).toBe(200)
+    expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
+    expect(await squatter.user()).toBeNull()
+  })
+
   test("opening a link in a new inbox confirms that one", async () => {
     const app = await startApp({ AUTH_CONFIRM_EMAIL: "off" })
     const { email, browser } = await signUp(app)
@@ -109,6 +121,17 @@ describe.skipIf(onlyRunning)("turning confirmation on later", () => {
     expect((await owner.signIn(email, OTHER_PASSWORD)).body.user).toMatchObject({ email_confirmed: true, providers: [] })
     expect((await app.browser().signIn(email)).status).toBe(401)
     expect(await squatter.user()).toBeNull()
+  })
+
+  test("a session from before cannot renew itself with a new password", async () => {
+    const app = await startApp({ AUTH_CONFIRM_EMAIL: "off" })
+    const { email, id, browser } = await signUp(app)
+    await app.restart({ AUTH_CONFIRM_EMAIL: "on" })
+    const since = app.mail.mails.length
+    expect(codeOf(await browser.post("/auth/password", { password: OTHER_PASSWORD }))).toEqual([403, "confirm_email"])
+    expect(linkIn(await app.mail.wait(email, since))).not.toBeNull()
+    expect(await app.sessions(id)).toHaveLength(1)
+    expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(401)
   })
 
   test("signing up with an address someone else took leads to the account, and the answer tells no one", async () => {

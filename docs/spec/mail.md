@@ -14,7 +14,7 @@ Sent after the answer, in the background; a failure is logged without the addres
 | Change email | the new address | `AUTH_URL/change-email/finish#token=…` |
 | Notice | the account, if its email is confirmed (the old address when the email changed) | What happened: password set or changed, email changed, Google or GitHub linked or unlinked, account deleted. No token. What to do if it wasn't them (below). |
 
-**A notice says what really helps:** for a password or an unlink, reset the password. For a link: reset the password, sign in, then unlink it, because a reset leaves linked accounts in place. For a changed email or a deleted account, contact whoever runs the app: a reset from the old address does nothing any more.
+**A notice says what really helps:** for a password or an unlink, reset the password. For a link: reset the password, sign in, then unlink it, because a reset leaves linked accounts in place. The notice after a reset names what is still linked, and says to unlink what they don't know: an earlier holder of the address may have signed up with their own Google. For a changed email or a deleted account, contact whoever runs the app: a reset from the old address does nothing any more.
 
 *Why after `#`: browsers never send that part, so the token stays out of access logs and `Referer`.* Say in the mail how long the link works, and that it can be ignored if they didn't ask. Never put a name or anything else a stranger typed in a mail to someone else's address. *Why: your server would be sending their words.*
 
