@@ -95,7 +95,7 @@ Take the user's id from `SignedIn`, never from the request. An app with its own 
 | `Fresh` | The same, only if they signed in within the last 10 minutes |
 | `Refusal` | The error of every endpoint. A database error becomes a 500 and a line in the log |
 | `auth.pool()` | The connection |
-| `auth.finish()` | Waits up to 10 seconds for mails on their way |
+| `auth.finish()` | Waits up to 10 seconds for mails and requests on their way |
 
 ## Where things are
 
@@ -110,5 +110,5 @@ Take the user's id from `SignedIn`, never from the request. An app with its own 
 
 ## Host it
 
-- Put a proxy with TLS and time limits in front: `axum::serve` waits for slow headers as long as they take.
+- Put a proxy with TLS and time limits in front: `axum::serve` waits for slow headers as long as they take. Let it wait 30 seconds for an answer: coming back from a provider may take 25.
 - The system's root certificates must be there. A small container image may need `ca-certificates`.

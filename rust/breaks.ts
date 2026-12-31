@@ -106,7 +106,10 @@ const BREAKS: Break[] = [
   b("linking", "an address nobody proved is kept", ["routes_providers.rs", "Email::Claimed(_) | Email::Missing => None", "Email::Claimed(email) => Some(email.clone()),\n        Email::Missing => None"]),
   b("linking", "nobody hears why they got a second account", ["routes_providers.rs", "if has_account(&mut tx, email).await?", "if email.is_empty() && has_account(&mut tx, email).await?"]),
   b("linking", "a password without an email", ["routes_account.rs", "person.user.email.clone().ok_or(Refusal::NoEmail)?", "person.user.email.clone().unwrap_or_default()"]),
-  on("postgres", b("linking", "the slower of two first visits is sent away", ["routes_providers.rs", "Err(Trouble::AccountExists) if is_known(visit, client, &person).await? =>", "Err(Trouble::AccountExists) if false && is_known(visit, client, &person).await? =>"])),
+  // The pause makes the two visits meet every time.
+  on("postgres", b("linking", "the slower of two first visits is sent away",
+    ["routes_providers.rs", "            create_user(&mut tx, &user)", "            tokio::time::sleep(std::time::Duration::from_millis(100)).await;\n            create_user(&mut tx, &user)"],
+    ["routes_providers.rs", "Err(Trouble::AccountExists) if is_known(visit, client, &person).await? =>", "Err(Trouble::AccountExists) if false && is_known(visit, client, &person).await? =>"])),
   b("linking", "anyone's own GitLab is as good as gitlab.com", ["providers.json", `"gitlab.com"\n        ]`, `"gitlab.com", "git.example.com"\n        ]`]),
   b("linking", "Google is sure of every address", ["providers.json", `"ends": "@gmail.com"`, `"ends": ""`]),
   b("linking", "gmail.com anywhere at the end", ["providers.rs", "ends_with(end.as_str())", "ends_with(end.trim_start_matches('@'))"]),
