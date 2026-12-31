@@ -61,16 +61,34 @@ pub shareable service Later {
     fn close()
 }
 
+/// How long what is waiting may still go out after `close`.
+priv const LAST_MAILS: i64 = 10
+
 /// A line of work for `do_jobs`. When it is full, mail is dropped: better than everyone waiting.
-pub layer Later.Queue: Later needs { std.sys.Stdio } {
+pub layer Later.Queue: Later needs { std.sys.Stdio, std.sys.Clock } {
     let jobs: std.sync.Channel<Job> = new_line()
     defer drop_line(move jobs)
+    let closed_at: std.sync.Mutex<Option<i64>> = std.sync.Mutex.new<Option<i64>>(.None)
 
     fn put(move job: Job) {
         if jobs.try_send(move job) is .Err(_) { std.sys.Stdio.eprintln("Mail dropped: too much of it is waiting.") }
     }
-    fn take() -> Option<Job> { (try jobs.recv()).ok() }
-    fn close() { std.sync.Channel.close(jobs) }
+    fn take() -> Option<Job> {
+        let job = (try jobs.recv()).ok()
+        let closed = closed_at.with { mut at => at }
+        if closed is .Some(at) {
+            if job is .Some(_) && now() > at + LAST_MAILS {
+                std.sys.Stdio.eprintln("Mail dropped: the server is stopping, and the mail server is slow.")
+                while (try jobs.recv()) is .Ok(_) {}
+                return .None
+            }
+        }
+        job
+    }
+    fn close() {
+        closed_at.with { mut at => at = .Some(now()) }
+        std.sync.Channel.close(jobs)
+    }
 }
 
 priv fn new_line() -> std.sync.Channel<Job> { std.sync.Channel.new<Job>(1000) }
