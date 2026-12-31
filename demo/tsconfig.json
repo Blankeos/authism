@@ -1,0 +1,5 @@
+{
+  "extends": "../suite/tsconfig.json",
+  "compilerOptions": { "typeRoots": ["../suite/node_modules/@types"] },
+  "include": ["start.ts", "live/*.ts"]
+}
