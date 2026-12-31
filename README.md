@@ -2,24 +2,14 @@
 
 **A well-tested auth spec for your agents.**
 
-Your agent implements it in your app, then a deterministic test checks that it's good to go.
+Authism is a spec your coding agent follows to build auth right into your app: sign-up, sign-in, password reset, Google and more. When it's done, a deterministic test checks that it's good to go.
 
-**The best part?** Implement it in any language, and completely own your auth.
+**The best part?** It works in any language, and you completely own your auth: the code, the database and the users. No auth service, no auth package.
 
 To add it, open your app in a coding agent and say:
 
 ```text
 Add auth to this app using https://github.com/Blankeos/authism
-```
-
-The agent adds the code, the tables and the pages to your project, then runs the test. Look it over like any other change. [What happens next](https://authism.pages.dev/start).
-
-You get email, password and Google. Name others to get those instead, such as "with GitHub", or say "just email".
-
-**Adding another later is just asking your agent:**
-
-```text
-Add Discord sign-in using https://github.com/Blankeos/authism
 ```
 
 > 🤖 **Are you that agent?** Clone this repo outside the app, `git clone --depth 1 https://github.com/Blankeos/authism`, and follow [`AGENTS.md`](AGENTS.md) in it.
@@ -32,9 +22,7 @@ Add Discord sign-in using https://github.com/Blankeos/authism
 | 🍰 **Examples**<br />(cakes) | [JavaScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) and [Blood](docs/blood.md), ready-made. Copy one and own it |
 | 😋 **Test**<br />(taster) | [Checks your app](docs/testing.md) against the recipe, whatever it's written in |
 
-The libraries in the examples are only our picks. Use the framework and database library you like: the spec is what matters.
-
-Your app gets sign-up and sign-in, password reset, and an account page. Besides Google, there are [33 more providers](docs/provider-list.md) to pick from, such as GitHub, Apple and Discord. You get only the ones you pick.
+Use the framework and database library you like. Google sign-in is the default, and there are [33 more providers](docs/provider-list.md) to pick from.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/%5Bimages%5D/cake-dark.svg">
@@ -42,11 +30,6 @@ Your app gets sign-up and sign-in, password reset, and an account page. Besides 
 </picture>
 
 Sponge is your stack. Jam is auth.
-
-## When another fits better
-
-- **Better Auth**, if your app is in TypeScript and you'd rather update a package than own the code. It keeps users in your database too, and has passkeys and two-factor sign-in, which Authism doesn't.
-- **Clerk**, if you don't want to run auth at all. It comes with ready-made pages and a dashboard for your users.
 
 ## The examples
 
