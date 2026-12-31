@@ -76,6 +76,7 @@ priv fn route_with_name(s: Settings, v: Visit, method: str, mut cookies: Cookies
             if v.is_app { fail No { why: .InvalidRequest } }
             finish_provider(s, v, p, mut cookies)
         },
+        "POST sign-in/callback" => fail No { why: if v.is_app { .InvalidRequest } else { .NotFound } },
         "GET providers" => leave(s, v, name, "link", mut cookies)?,
         "POST providers" => start_linking(s, v, name, mut cookies)?,
         "POST providers/finish" => finish_linking(s, v, name, mut cookies)?,
