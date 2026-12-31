@@ -35,6 +35,7 @@ type facts struct {
 	PKCE         bool              `json:"pkce"`
 	FormPost     bool              `json:"form_post"`
 	Callback     []string          `json:"callback"`
+	Cancelled    []string          `json:"cancelled"`
 
 	Token        string            `json:"token"`
 	TokenAuth    string            `json:"token_auth"`

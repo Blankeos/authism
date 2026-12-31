@@ -159,7 +159,7 @@ func (a *Auth) useFlow(r *http.Request, p *provider) (*flow, error) {
 func (a *Auth) finishVisit(w http.ResponseWriter, r *http.Request, p *provider, visit *flow) error {
 	ctx, query := r.Context(), r.URL.Query()
 	if query.Has("error") {
-		if query.Get("error") == "access_denied" {
+		if said := query.Get("error"); said == "access_denied" || slices.Contains(p.Cancelled, said) {
 			return cancelled
 		}
 		return wentWrong
