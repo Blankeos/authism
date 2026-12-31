@@ -345,8 +345,12 @@ test("the last way in stays, even when both are removed at once", async () => {
     for (const provider of ["google", "github"])
       await app.db`INSERT INTO auth_identity (provider, provider_user_id, user_id, created_at) VALUES (${provider}, ${newId()}, ${id}, ${now()})`
     const answers = await Promise.all(["google", "github"].map((p) => browser.delete(`/auth/identities/${p}`)))
-    expect(answers.map((a) => a.status).sort()).toEqual([200, 409])
-    expect(answers.find((a) => a.status === 409)!.body.error.code).toBe("last_way_in")
+    // The second may also find that its cookie was replaced by the first.
+    const refused = answers.filter((a) => a.status !== 200).map((a) => a.body.error.code)
+    expect(refused).toEqual([expect.stringMatching(/^(last_way_in|signed_out)$/)])
+    const left = await app.db`SELECT provider FROM auth_identity WHERE user_id = ${id}`
+    expect(left).toHaveLength(1)
+    expect((await browser.delete(`/auth/identities/${left[0].provider}`)).body.error.code).toBe("last_way_in")
   }
 })
 

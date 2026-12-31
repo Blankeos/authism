@@ -44,4 +44,4 @@ A pass means these checks pass, no more: see [what it does not cover](../referen
 
 ## Do the tests notice?
 
-`bun breaks.ts` in [`javascript`](../assets/javascript) breaks the code about 190 ways, one at a time, and checks that a test fails each time.
+`bun breaks.ts` in [`javascript`](../assets/javascript) breaks the code about 200 ways, one at a time, and checks that a test fails each time.

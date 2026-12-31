@@ -72,15 +72,16 @@ export async function needFreshUser(c: Ctx): Promise<Current> {
 
 /**
  * The first step of every transaction that changes an account for someone who is signed in. Updating the
- * user's row makes such transactions wait for each other; then the session must still be there.
+ * user's row makes such transactions wait for each other; then the session must still be there. The provider
+ * that opened it is read only now: it may have been unlinked since.
  */
-export async function holdUser(tx: Tx, { user, session }: Current): Promise<UserRow> {
+export async function holdUser(tx: Tx, { user, session }: Current): Promise<UserRow & { cameWith: string | null }> {
   const held = await tx
     .updateTable("auth_user").set({ updated_at: now() }).where("id", "=", user.id).returningAll()
     .executeTakeFirst()
-  const alive = await tx.selectFrom("auth_session").select("id").where("id", "=", session.id).executeTakeFirst()
+  const alive = await tx.selectFrom("auth_session").select("provider").where("id", "=", session.id).executeTakeFirst()
   if (!held || !alive) throw signedOut()
-  return held
+  return { ...held, cameWith: alive.provider }
 }
 
 /** Headers arrive as one character per byte. What is not UTF-8 becomes U+FFFD. */
@@ -125,6 +126,13 @@ export async function makeSession(tx: Tx, c: Ctx, userId: string, provider: stri
   }
   await tx.insertInto("auth_session").values(session).execute()
   return { token, session }
+}
+
+/** A new token for the same session. A copy of the old cookie opens nothing after that. */
+export async function changeToken(tx: Tx, c: Ctx, sessionId: string) {
+  const token = newSecret()
+  const session = await tx.updateTable("auth_session").set({ token_hash: hashSecret(token) }).where("id", "=", sessionId).returningAll().executeTakeFirstOrThrow()
+  return () => sendSession(c, token, session)
 }
 
 /** After the transaction: ends the session this browser had, and gives it the new one. */

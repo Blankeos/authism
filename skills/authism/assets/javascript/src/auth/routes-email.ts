@@ -148,7 +148,8 @@ emailRoutes.post("/reset-password/finish", async (c) => {
     const unlinked = first ? await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).where("provider", "!=", own).returning("provider").execute() : []
     if (first) await tx.updateTable("auth_user").set({ email_confirmed_at: now(), from_mail: 1, ...(unlinked.length && { auto_link: 0 }) }).where("id", "=", user.id).execute()
     await endEverything(tx, user.id)
-    await tx.deleteFrom("auth_token").where("user_id", "=", user.id).execute()
+    // Not the links to an address the account has left: they are for whoever has that inbox.
+    await tx.deleteFrom("auth_token").where("user_id", "=", user.id).where("email", "=", link.email).execute()
     return { unlinked, linked: await tx.selectFrom("auth_identity").select("provider").where("user_id", "=", user.id).orderBy("provider").execute() }
   })
   await forgiveReset(networkOf(addressOf(c)), link.email)
