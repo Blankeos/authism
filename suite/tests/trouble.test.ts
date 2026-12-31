@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { OTHER_PASSWORD, newEmail, onlyRunning, startApp } from "../lib/harness"
+import { OTHER_PASSWORD, newEmail, newId, onlyRunning, startApp } from "../lib/harness"
 import { MailServer } from "../lib/mail"
 
 const app = await startApp()
@@ -109,4 +109,20 @@ test.skipIf(onlyRunning)("a server that is told to stop sends its last mails fir
   await fresh.leave()
   expect(Date.now() - started).toBeLessThan(15_000)
   for (const email of emails) await fresh.mail.wait(email)
+})
+
+test("someone else writing to the database at that moment is no trouble", async () => {
+  let writing = true
+  const writer = (async () => {
+    for (let i = 0; writing; i++) {
+      await app.db`INSERT INTO auth_limit (key, count, resets_at) VALUES (${`busy:${i}`}, 1, 1)`
+      await Bun.sleep(1)
+    }
+  })()
+  const ends = new Set<string | null>()
+  for (let i = 0; i < 10; i++)
+    for (const answer of await Promise.all(Array.from({ length: 15 }, () => app.through(app.browser(), "google", { id: newId(), email: newEmail() })))) ends.add(answer.headers.get("location"))
+  writing = false
+  await writer
+  expect([...ends]).toEqual([`${app.origin}/`])
 })

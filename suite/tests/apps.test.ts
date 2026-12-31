@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { type Answer, APP_LINK, APP_SCHEME, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp, tryToStart } from "../lib/harness"
+import { type Answer, APP_LINK, APP_SCHEME, NO_PROVIDERS, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp, tryToStart } from "../lib/harness"
 
 const app = await startApp()
 const codeOf = (answer: Answer) => (answer.status === 200 ? 200 : answer.body?.error?.code)
@@ -295,12 +295,30 @@ describe("linking from an app", () => {
   })
 })
 
+test("a visit for an app leaves a page's own visit alone, and only a browser makes one", async () => {
+  const phone = app.phone()
+  const { url } = await phone.browser.leave("google")
+  // Any site could make this happen in the meantime.
+  const theirs = await phone.open("google", { redirect_url: APP_LINK, code_challenge: phone.secret().challenge }, false, { "sec-fetch-site": "cross-site" })
+  expect((await phone.browser.visit(app.providers.approve(theirs.headers.get("location")!, { id: newId(), email: newEmail() }))).headers.get("location")).toStartWith(`${APP_LINK}?code=`)
+  const email = newEmail()
+  await phone.browser.visit(app.providers.approve(url, { id: newId(), email }))
+  expect((await phone.browser.user()).email).toBe(email)
+  const query = new URLSearchParams({ redirect_url: APP_LINK, code_challenge: phone.secret().challenge })
+  for (const path of [`/auth/sign-in/google?${query}`, `/auth/providers/google?${query}`, "/auth/sign-in/google/callback?state=x"]) expect(codeOf(await phone.get(path))).toBe("invalid_request")
+})
+
 test.skipIf(onlyRunning)("a dangerous or careless app address stops the server", async () => {
-  const bad = ["*", "myapp://*", "http://app.example.com/a", "https://app.example.com", "https://*.example.com/a", "https://a@example.com/a", "https://app.example.com/a?b=1", "myapp:/a#b", "myapp", "javascript:/alert(1)", "file:///a", "intent://a", "MyApp:/a", "myapp:/a b"]
+  const bad = ["*", "com.example.app:/*", "http://app.example.com/a", "https://app.example.com", "https://*.example.com/a", "https://a@example.com/a", "https://app.example.com/a?b=1", "com.example.app:/a#b", "com.example.app", "javascript:/alert(1)", "file:///a", "intent://a", "myapp://auth", "com.Example.app:/a", "com.example.app:/a b", "https://phone.example.com:99999/a"]
   await Promise.all(bad.map(async (value) => {
     const { code, output } = await tryToStart({ AUTH_APP_URLS: `com.example.fine:/a,${value}` })
     expect([value, code === null, output.includes("AUTH_APP_URLS")]).toEqual([value, false, true])
   }))
+  // On the site itself, a script in one of its pages could read the code.
+  const https = { ...NO_PROVIDERS, AUTH_URL: "https://app.example.com" }
+  const same = await tryToStart({ ...https, AUTH_APP_URLS: "https://app.example.com/phone" })
+  expect([same.code === null, same.output.includes("AUTH_APP_URLS")]).toEqual([false, true])
+  expect((await tryToStart({ ...https, AUTH_APP_URLS: "https://phone.example.com/a" })).code).toBeNull()
   const none = await startApp({ AUTH_APP_URLS: undefined })
   const phone = none.phone()
   expect(codeOf(await phone.open("google", { redirect_url: APP_LINK, code_challenge: phone.secret().challenge }))).toBe("invalid_request")
