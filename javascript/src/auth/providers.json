@@ -15,16 +15,8 @@
     "display_name": "claims.name",
     "picture": "claims.picture",
     "email": "claims.email",
-    "verified": [
-      {
-        "path": "claims.email_verified",
-        "is": [
-          true
-        ]
-      }
-    ],
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "An administrator of the pool can mark any address as verified.",
       "source": "https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-attributes.html",
       "setup": "COGNITO_DOMAIN is the pool's domain, COGNITO_ISSUER its exact issuer.",
@@ -67,9 +59,8 @@
         ]
       }
     ],
-    "vouched": true,
     "about": {
-      "links": "when it says verified",
+      "proves_email": "when it says verified",
       "why": "Apple verifies the address, and says so when it has not. A hidden address matches no account.",
       "source": "https://developer.apple.com/documentation/signinwithapplejs/authorizationi/id_token",
       "setup": "Needs a paid developer account, and an https domain even for a first try. No client secret: APPLE_PRIVATE_KEY signs one each time.",
@@ -102,7 +93,7 @@
     "picture": "user.picture",
     "email": "user.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "The answer never says whether the email was verified, and unverified accounts exist.",
       "source": "https://support.atlassian.com/user-management/docs/resend-a-verification-email-to-a-managed-account/",
       "setup": "Add the User Identity API to the app, and switch on sharing.",
@@ -133,7 +124,7 @@
     ],
     "email": "user.result.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "Accounts work before their email is verified, and the answer does not say.",
       "source": "https://developers.cloudflare.com/fundamentals/user-profiles/verify-email-address/",
       "setup": "Choose client_secret_post for the client. It stays private until you prove its domain.",
@@ -169,9 +160,8 @@
         ]
       }
     ],
-    "vouched": true,
     "about": {
-      "links": "when it says verified",
+      "proves_email": "when it says verified",
       "why": "The flag is about this very address, and accounts belong to people, not companies.",
       "source": "https://docs.discord.com/developers/resources/user",
       "docs": [
@@ -200,18 +190,9 @@
     "display_name": "user.name.display_name",
     "picture": "user.profile_photo_url",
     "email": "claims.email",
-    "verified": [
-      {
-        "path": "claims.email_verified",
-        "is": [
-          true
-        ]
-      }
-    ],
-    "vouched": true,
     "about": {
-      "links": "when it says verified",
-      "why": "Dropbox makes people prove the inbox before this kind of sign-in finishes.",
+      "proves_email": "never",
+      "why": "A team's admins can change a member's address, and the docs don't say what the flag means then.",
       "source": "https://docs.dropboxapi.com/dropbox-api/docs/oidc",
       "setup": "Tick the four scopes in the app's Permissions tab.",
       "docs": [
@@ -239,7 +220,7 @@
     "picture": "user.picture.data.url",
     "email": "user.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "Meta's docs never say that the owner of the address confirmed it.",
       "source": "https://developers.facebook.com/docs/graph-api/reference/user/",
       "setup": "Opening it to the public may need a verified business. The version in the address lasts about two years.",
@@ -269,7 +250,7 @@
     "picture": "user.img_url",
     "email": "user.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "Nothing in the docs says the email was verified.",
       "source": "https://developers.figma.com/docs/rest-api/users-types/",
       "setup": "A public app needs Figma's review.",
@@ -320,9 +301,8 @@
         ]
       }
     ],
-    "vouched": true,
     "about": {
-      "links": "when it says verified",
+      "proves_email": "when it says verified",
       "why": "GitHub mails a link to the address first. Its docs don't say how company-managed accounts older than August 2024 were checked.",
       "source": "https://docs.github.com/en/account-and-profile/how-tos/email-preferences/verifying-your-email-address",
       "docs": [
@@ -357,9 +337,7 @@
         "is": [
           true
         ]
-      }
-    ],
-    "vouched": [
+      },
       {
         "path": "settings.domain",
         "is": [
@@ -368,7 +346,7 @@
       }
     ],
     "about": {
-      "links": "on gitlab.com, when it says verified",
+      "proves_email": "on gitlab.com, when it says verified",
       "why": "On your own GitLab an administrator can skip the check.",
       "source": "https://docs.gitlab.com/integration/openid_connect_provider/",
       "setup": "GITLAB_DOMAIN is for your own GitLab. Never change it later: the ids belong to that server.",
@@ -405,19 +383,21 @@
         "is": [
           true
         ]
-      }
-    ],
-    "vouched": [
-      {
-        "path": "claims.hd"
       },
       {
-        "path": "claims.email",
-        "ends": "@gmail.com"
+        "any": [
+          {
+            "path": "claims.hd"
+          },
+          {
+            "path": "claims.email",
+            "ends": "@gmail.com"
+          }
+        ]
       }
     ],
     "about": {
-      "links": "for Gmail and Workspace addresses",
+      "proves_email": "for Gmail and Workspace addresses",
       "why": "Google calls itself the authority only for those. Any other address may have a new owner since Google checked it.",
       "source": "https://developers.google.com/identity/gsi/web/guides/verify-google-id-token",
       "docs": [
@@ -444,16 +424,8 @@
     "display_name": "user.name",
     "picture": "user.picture",
     "email": "user.email",
-    "verified": [
-      {
-        "path": "user.email_verified",
-        "is": [
-          true
-        ]
-      }
-    ],
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "A company's own directory can set a member's address, and the docs don't say what \"verified\" means then.",
       "source": "https://huggingface.co/docs/hub/enterprise-scim",
       "docs": [
@@ -485,16 +457,8 @@
     "display_name": "user.nickname",
     "picture": "user.picture",
     "email": "user.email",
-    "verified": [
-      {
-        "path": "user.email_verified",
-        "is": [
-          true
-        ]
-      }
-    ],
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "Kakao itself advises against taking the same email for the same person.",
       "source": "https://developers.kakao.com/docs/ko/kakaologin/rest-api",
       "setup": "Switch on OpenID Connect in the app. Asking for the email needs a business app.",
@@ -523,7 +487,7 @@
     "picture": "user.data.0.profile_picture",
     "email": "user.data.0.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "Nothing in the docs says the email was verified.",
       "source": "https://docs.kick.com/apis/users",
       "docs": [
@@ -548,7 +512,7 @@
     "picture": "claims.picture",
     "email": "claims.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "The docs never say that the address in the answer was verified.",
       "source": "https://developers.line.biz/en/docs/line-login/verify-id-token/",
       "setup": "The email needs an application in LINE's console. Take email out of the scope until then.",
@@ -581,7 +545,7 @@
     "picture": "user.data.viewer.avatarUrl",
     "email": "user.data.viewer.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "The API never says the email was verified.",
       "source": "https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql",
       "setup": "A person is somebody else in each workspace they choose.",
@@ -617,9 +581,8 @@
         ]
       }
     ],
-    "vouched": true,
     "about": {
-      "links": "when it says verified",
+      "proves_email": "when it says verified",
       "why": "LinkedIn verifies the member's main address itself, and only a verified one can replace it.",
       "source": "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2",
       "setup": "Add the product \"Sign in with LinkedIn using OpenID Connect\".",
@@ -636,7 +599,13 @@
     "name": "Microsoft",
     "settings": {
       "tenant": {
-        "default": "common"
+        "default": "common",
+        "claim": "claims.tid",
+        "any": [
+          "common",
+          "organizations",
+          "consumers"
+        ]
       }
     },
     "authorize": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize",
@@ -659,12 +628,11 @@
         ]
       }
     ],
-    "vouched": true,
     "about": {
-      "links": "with the xms_edov claim",
+      "proves_email": "with the xms_edov claim",
       "why": "A company can put any address on an account. Only this claim says that the domain is proven.",
       "source": "https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference",
-      "setup": "Add the optional claims email and xms_edov to the ID token, or no Microsoft email ever counts. MICROSOFT_TENANT limits who may come in.",
+      "setup": "Add the optional claims email and xms_edov to the ID token, or no Microsoft email ever counts. MICROSOFT_TENANT limits who may come in: organizations, consumers, or a tenant's id.",
       "docs": [
         "https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference",
         "https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference",
@@ -692,7 +660,7 @@
     "picture": "user.response.profile_image",
     "email": "user.response.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "It is a contact address that the person can change to any other.",
       "source": "https://developers.naver.com/docs/login/profile/profile.md",
       "setup": "What the profile holds is chosen in Naver's console. Going live needs a review.",
@@ -722,16 +690,8 @@
     "display_name": "token.owner.user.name",
     "picture": "token.owner.user.avatar_url",
     "email": "token.owner.user.person.email",
-    "verified": [
-      {
-        "path": "token.owner.user.person.email_verified",
-        "is": [
-          true
-        ]
-      }
-    ],
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "A company's own directory can add people with an address, and the docs don't say what \"verified\" means then.",
       "source": "https://developers.notion.com/reference/user",
       "setup": "Allow \"User information with email addresses\".",
@@ -763,16 +723,8 @@
     "display_name": "user.name",
     "picture": "user.picture",
     "email": "user.email",
-    "verified": [
-      {
-        "path": "user.email_verified",
-        "is": [
-          true
-        ]
-      }
-    ],
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "PayPal's own pages disagree on the address and shape of this answer, so its flag is not enough to open an account.",
       "source": "https://developer.paypal.com/api/identity/v1/schema.yaml",
       "setup": "PayPal reviews every live app. Try it in a real app first: its docs name two addresses for the profile.",
@@ -795,16 +747,8 @@
     "nonce": true,
     "user_id": "claims.sub",
     "email": "claims.email",
-    "verified": [
-      {
-        "path": "claims.email_verified",
-        "is": [
-          true
-        ]
-      }
-    ],
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "The docs name the flag but don't explain it.",
       "source": "https://github.com/polarsource/polar/blob/main/server/polar/auth/sso/endpoints.py",
       "setup": "Tells no name and no picture.",
@@ -834,7 +778,7 @@
     "picture": "user.picture",
     "email": "user.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "The docs never say that the address was verified.",
       "source": "https://docs.railway.com/integrations/oauth/login-and-tokens",
       "docs": [
@@ -866,7 +810,7 @@
     "display_name": "claims.name",
     "picture": "user.picture",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "It gives no email.",
       "source": "https://create.roblox.com/docs/cloud/auth/oauth2-reference",
       "setup": "Ten people at most, until Roblox has reviewed the app.",
@@ -904,16 +848,8 @@
     ],
     "display_name": "user.name",
     "email": "user.email",
-    "verified": [
-      {
-        "path": "user.email_verified",
-        "is": [
-          true
-        ]
-      }
-    ],
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "A company's admins set the address, and the docs don't say that the flag is cleared then.",
       "source": "https://help.salesforce.com/s/articleView?id=xcloud.remoteaccess_using_userinfo_endpoint.htm&type=5",
       "setup": "SALESFORCE_DOMAIN is test.salesforce.com for sandboxes, or one company's own domain.",
@@ -947,16 +883,8 @@
     "display_name": "user.name",
     "picture": "user.picture",
     "email": "user.email",
-    "verified": [
-      {
-        "path": "user.email_verified",
-        "is": [
-          true
-        ]
-      }
-    ],
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "A workspace's admins or its own directory can set a member's address.",
       "source": "https://slack.com/help/articles/225531168-Change-a-members-email-address",
       "setup": "A person is somebody else in each workspace. Leave PKCE off in the app's settings.",
@@ -985,7 +913,7 @@
     "picture": "user.images.0.url",
     "email": "user.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "Spotify says there is no proof that the address belongs to the person.",
       "source": "https://developer.spotify.com/business/documentation/web-api/reference/get-current-users-profile",
       "setup": "Only you and five named people can use a new app, until Spotify approves your business.",
@@ -1017,7 +945,7 @@
     "display_name": "user.data.user.display_name",
     "picture": "user.data.user.avatar_url",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "It gives no email.",
       "source": "https://developers.tiktok.com/bulletin/user-info-scope-migration",
       "setup": "TIKTOK_CLIENT_ID is the client key. Going live needs a review, and an https address.",
@@ -1053,9 +981,8 @@
         ]
       }
     ],
-    "vouched": true,
     "about": {
-      "links": "when it says verified",
+      "proves_email": "when it says verified",
       "why": "Twitch verifies the address itself, and sends none otherwise.",
       "source": "https://dev.twitch.tv/docs/authentication/getting-tokens-oidc/",
       "docs": [
@@ -1083,16 +1010,8 @@
     "display_name": "user.name",
     "picture": "user.picture",
     "email": "user.email",
-    "verified": [
-      {
-        "path": "user.email_verified",
-        "is": [
-          true
-        ]
-      }
-    ],
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "The docs show the flag but don't say when it is true.",
       "source": "https://vercel.com/docs/accounts#changing-your-primary-email-address",
       "setup": "Choose client_secret_post, and allow the email and profile scopes in the app's settings.",
@@ -1142,7 +1061,7 @@
     "picture": "user.user.avatar",
     "email": "user.user.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "The docs don't promise that every address they send was confirmed. Their \"verified\" is a badge for famous people.",
       "source": "https://id.vk.ru/about/business/go/docs/ru/vkid/latest/vk-id/connection/api-description",
       "setup": "VK_CLIENT_SECRET is the app's service key. VK must verify your business and know your server's fixed IP address.",
@@ -1177,7 +1096,7 @@
     "display_name": "user.nickname",
     "picture": "user.headimgurl",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "It gives no email.",
       "source": "https://developers.weixin.qq.com/doc/oplatform/Website_App/WeChat_Login/Authorized_Interface_Calling_UnionID.html",
       "setup": "WECHAT_CLIENT_ID is the AppID. Only for computers: people scan a code. WeChat must approve the account and the app.",
@@ -1206,9 +1125,8 @@
     "display_name": "user.data.name",
     "picture": "user.data.profile_image_url",
     "email": "user.data.confirmed_email",
-    "verified": true,
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "X calls the address confirmed in one short line, and says no more about how.",
       "source": "https://docs.x.com/x-api/fundamentals/data-dictionary",
       "setup": "Needs prepaid credits: about one cent for each person and day.",
@@ -1237,7 +1155,7 @@
     "picture": "user.pic_url",
     "email": "user.email",
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "Its \"verified\" is about the Zoom account, not the email.",
       "source": "https://developers.zoom.us/docs/api/users/",
       "setup": "Add the scope user:read:user to the app. People outside your own Zoom account need Zoom's review first.",
@@ -1269,16 +1187,8 @@
     "display_name": "user.name",
     "picture": "user.picture",
     "email": "user.email",
-    "verified": [
-      {
-        "path": "user.email_verified",
-        "is": [
-          true
-        ]
-      }
-    ],
     "about": {
-      "links": "never",
+      "proves_email": "never",
       "why": "Nobody can say in advance what an unknown provider's word is worth.",
       "setup": "Any other provider with OpenID Connect discovery. OIDC_NAME is what its button says.",
       "docs": [

@@ -4,14 +4,14 @@ import { createPrivateKey, sign } from "node:crypto"
 import { now } from "./db"
 import { readAtMost } from "./http"
 import { challengeOf } from "./secrets"
-import { type Client, type Provider, type Request, atProvider, clients, settings } from "./settings"
+import { type Check, type Client, type Request, atProvider, clients, settings } from "./settings"
 import { cleanName, cleanPicture, readEmail } from "./words"
 
 /**
- * `email` is there only when the provider says it verified it, and `vouched` when that is good enough to
- * open an account that has it already. `claimed` is an address nobody proved: never store or trust it.
+ * `email` is there only when the provider's word for it is good enough to open an account that has it.
+ * `claimed` is an address nobody proved: never store or trust it.
  */
-export type Person = { id: string; email: string | null; vouched: boolean; claimed: string | null; name: string | null; picture: string | null }
+export type Person = { id: string; email: string | null; claimed: string | null; name: string | null; picture: string | null }
 
 type Going = { state: string; verifier: string; nonce: string }
 type Back = { code: string; verifier: string; nonce: string; query: Record<string, string> }
@@ -57,11 +57,10 @@ export async function whoIs(name: string, { code, verifier, nonce, query }: Back
   if (told.claims && told.user?.sub !== undefined && told.user.sub !== told.claims.sub) throw new Error("the answers are about two people")
 
   const email = asEmail(look(told, client.email))
-  const verified = email !== null && holds(told, client.verified, "every")
+  const verified = Boolean(client.verified?.every((check) => holds(told, check)))
   return {
     id: readId(told, client.user_id),
     email: verified ? email : null,
-    vouched: verified && holds(told, client.vouched, "some"),
     claimed: verified ? null : email,
     name: cleanName([client.display_name].flat().map((path) => look(told, path)).filter((part) => typeof part === "string").join(" ")),
     picture: cleanPicture(client.picture?.includes("{") ? address(client.picture, told) : look(told, client.picture)),
@@ -86,18 +85,18 @@ function readId(told: Told, paths: string | string[]): string {
     if (typeof value === "string" ? !value || value.length > 255 || value.includes("\0") : !Number.isSafeInteger(value)) throw new Error("no permanent id")
     return String(value)
   })
-  return parts.join(":")
+  const id = parts.join(":")
+  if (id.length > 255 || (parts.length > 1 && parts.some((part) => part.includes(":")))) throw new Error("no usable id")
+  return id
 }
 
-/** The checks of the data file. No list means no; `true` means the provider never tells anything else. */
-function holds(told: Told, checks: Provider["verified"], how: "every" | "some") {
-  if (typeof checks === "boolean" || !checks) return checks === true
-  return checks[how]((check) => {
-    const value = look(told, check.path)
-    if (check.is) return check.is.some((wanted) => wanted === value)
-    if (check.ends) return typeof value === "string" && value.toLowerCase().endsWith(check.ends)
-    return typeof value === "string" && value !== ""
-  })
+/** One check of the data file. */
+function holds(told: Told, check: Check): boolean {
+  if ("any" in check) return check.any.some((one) => holds(told, one))
+  const value = look(told, check.path)
+  if (check.is) return check.is.some((wanted) => wanted === value)
+  if (check.ends) return typeof value === "string" && value.toLowerCase().endsWith(check.ends)
+  return typeof value === "string" && value !== ""
 }
 
 const asEmail = (value: unknown) => (typeof value === "string" ? readEmail(value) : null)
@@ -108,7 +107,7 @@ const asEmail = (value: unknown) => (typeof value === "string" ? readEmail(value
  */
 function readIdToken(client: Client, token: unknown, nonce: string): Told {
   if (typeof token !== "string") throw new Error("no ID token")
-  const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"))
+  const claims = readJson(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"))
   const audience = Array.isArray(claims.aud) && claims.aud.length === 1 ? claims.aud[0] : claims.aud
   const time = now()
   if (![client.issuer!].flat().some((issuer) => fill(issuer, { claims }) === claims.iss)) throw new Error("wrong issuer")
@@ -117,6 +116,8 @@ function readIdToken(client: Client, token: unknown, nonce: string): Told {
   if (typeof claims.iat !== "number" || claims.iat > time + 300) throw new Error("made in the future")
   if (client.nonce && claims.nonce !== nonce) throw new Error("wrong nonce")
   if (typeof claims.sub !== "string" || !claims.sub) throw new Error("no subject")
+  for (const [part, { claim, any = [] }] of Object.entries(client.settings ?? {}))
+    if (claim && !any.includes(client.values[part]!) && look({ claims }, claim) !== client.values[part]) throw new Error(`another ${part}`)
   return claims
 }
 
@@ -194,7 +195,16 @@ async function fetchJson(url: string, init: RequestInit): Promise<any> {
   if (res.status !== 200 || !res.body) throw new Error(`answered ${res.status}`)
   const bytes = await readAtMost(res.body, 1024 * 1024)
   if (!bytes) throw new Error("answered too much")
-  return JSON.parse(new TextDecoder().decode(bytes))
+  return readJson(new TextDecoder().decode(bytes))
+}
+
+/** The parser's own error repeats what it read, and that may be a token on its way to the log. */
+function readJson(text: string) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error("did not answer in JSON")
+  }
 }
 
 /** For the one you name by its issuer, the addresses come from its own discovery document, once. */

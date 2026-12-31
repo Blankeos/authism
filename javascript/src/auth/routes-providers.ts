@@ -121,30 +121,34 @@ async function comeIn(c: Ctx, name: string, person: Person): Promise<{ user: Use
 }
 
 async function comeInOnce(c: Ctx, name: string, person: Person) {
-  const { user, made, joined } = await db.transaction().execute(async (tx) => {
+  const { user, made, joined, others } = await db.transaction().execute(async (tx) => {
     const known = await findIdentity(tx, name, person)
     if (known) {
       const user = await tx.updateTable("auth_user").set({ updated_at: now() }).where("id", "=", known.user_id).returningAll().executeTakeFirst()
       // Unlinked while we waited for the row?
       if (!user || (await findIdentity(tx, name, person))?.user_id !== known.user_id) throw new Failed("sign_in_failed")
-      return { user, joined: false, made: mustProve(user) ? null : await makeSession(tx, c, user.id) }
+      return { user, joined: false, others: [], made: mustProve(user) ? null : await makeSession(tx, c, user.id) }
     }
-    const joined = person.email && person.vouched && settings.linkByEmail ? await openAccount(tx, person.email) : undefined
+    const joined = person.email && settings.linkByEmail ? await openAccount(tx, person.email) : undefined
     // An address that nobody proved is not kept: it would take the place of whoever it belongs to.
     if (person.claimed && (await hasAccount(tx, person.claimed))) throw new Failed("account_exists")
     const user = joined ?? (await addUser(tx, {
-      email: person.email, email_confirmed_at: person.email ? now() : null, auto_link: person.vouched ? 1 : 0,
+      email: person.email, email_confirmed_at: person.email ? now() : null, email_confirmed_by: person.email ? name : null, auto_link: 1,
       name: person.name, picture: person.picture, password_hash: null,
     }))
     // Taken, by an account that this may not open, or that has another one of this provider.
     if (!user || !(await addIdentity(tx, name, person, user.id))) throw new Failed("account_exists")
-    return { user, joined: Boolean(joined), made: await makeSession(tx, c, user.id) }
+    const others = joined ? (await identitiesOf(tx, user.id)).filter((one) => one !== name) : []
+    return { user, joined: Boolean(joined), others, made: await makeSession(tx, c, user.id) }
   })
-  if (joined) mailNotice(user, `${nameOf(name)} was linked to your account, because it has the same email.`, "unlink")
+  if (joined) mailNotice(user, `${nameOf(name)} was linked to your account, because it has the same email.`, "unlink", others.map(nameOf))
   return { user, made }
 }
 
-/** The account a vouched-for email opens. One write, so that it is still true while we hold the row. */
+const identitiesOf = async (tx: Tx, userId: string) =>
+  (await tx.selectFrom("auth_identity").select("provider").where("user_id", "=", userId).orderBy("provider").execute()).map((one) => one.provider)
+
+/** The account a proven email opens. One write, so that it is still true while we hold the row. */
 const openAccount = (tx: Tx, email: string) =>
   tx.updateTable("auth_user").set({ updated_at: now() })
     .where("email", "=", email).where("email_confirmed_at", "is not", null).where("auto_link", "=", 1)
@@ -167,7 +171,9 @@ async function linkTo(c: Ctx, name: string, person: Person, userId: string) {
   const current = await currentUser(c)
   if (current?.user.id !== userId) throw new Failed("sign_in_expired")
   const added = await db.transaction().execute(async (tx) => {
-    await holdUser(tx, current)
+    await holdUser(tx, current).catch((error) => {
+      throw error instanceof Refusal ? new Failed("sign_in_expired") : error // Signed out a moment ago.
+    })
     if (await addIdentity(tx, name, person, userId)) return true
     if ((await findIdentity(tx, name, person))?.user_id !== userId) throw new Failed("already_linked")
     return false
