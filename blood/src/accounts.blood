@@ -1,0 +1,291 @@
+/// Everything done with an email and a password, and to an account.
+namespace authism
+
+/// `POST /auth/sign-up`
+pub fn sign_up(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Passwords, Later, std.sys.Clock } fails { No, sql.Error, Broken } {
+    let typed = v.text("email")?
+    if s.must_confirm() {
+        // The answer comes before anyone looks the address up, so it cannot tell who has an account.
+        let email = need_email(typed)?
+        count_mail(v.network(), .SignUp, email)?
+        Later.put(.SignUp { email })
+        return fine()
+    }
+    let password = v.text("password")?
+    let typed_name = v.maybe_text("name")?
+    let email = need_email(typed)?
+    need_good_password(password, email)?
+    let name = need_name(typed_name)?
+    count_sign_up(v.network())?
+    let hash = Passwords.hash(password)?
+    let (user, made) = sql.tx_write(|mut tx: sql.Tx| -> (User, NewSession) {
+        provide { sql.InTx(tx.id()) } {
+            let user = create_user(email, name, hash, false)?
+            let made = make_session(v, user.id)?
+            (move user, move made)
+        }
+    })?
+    start_session(s, v, made, mut cookies)?
+    signed_in_answer(user, made.session)?
+}
+
+/// Two at once: the unique email decides, and the other is told it is taken.
+priv fn create_user(email: str, name: Option<str>, hash: str, confirmed: bool) -> User needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let time = now()
+    let proven: Option<i64> = if confirmed { .Some(time) } else { .None }
+    let created = sql"INSERT INTO auth_user (id, email, email_confirmed_at, name, password_hash, created_at, updated_at)
+        VALUES (${new_id()}, $email, $proven, $name, $hash, $time, $time) ON CONFLICT (email) DO NOTHING RETURNING *".returning_opt<User>()?
+    let .Some(user) = created else { fail No { why: .EmailTaken } }
+    user
+}
+
+/// `POST /auth/sign-up/finish`
+pub fn finish_sign_up(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Passwords, std.sys.Clock } fails { No, sql.Error, Broken } {
+    let token = v.text("token")?
+    let password = v.text("password")?
+    let typed_name = v.maybe_text("name")?
+    let link = find_link(token, .Some(.SignUp))?
+    need_good_password(password, link.email)?
+    let name = need_name(typed_name)?
+    let hash = Passwords.hash(password)?
+    let (user, made) = sql.tx_write(|mut tx: sql.Tx| -> (User, NewSession) {
+        provide { sql.InTx(tx.id()) } {
+            // The user first: its unique email makes two links for one address wait here, before
+            // either holds a link the other needs.
+            let user = create_user(link.email, name, hash, true)?
+            use_link(token, .SignUp)?
+            let _ = sql"DELETE FROM auth_token WHERE purpose = 'sign_up' AND email = ${link.email}".exec()?
+            let made = make_session(v, user.id)?
+            (move user, move made)
+        }
+    })?
+    start_session(s, v, made, mut cookies)?
+    signed_in_answer(user, made.session)?
+}
+
+/// What one look at a password came to.
+priv enum Tried {
+    In { user: User, made: NewSession },
+    /// Right, but nobody has proven that address yet.
+    MustConfirm,
+    Wrong,
+    /// The hash changed between checking it and signing in.
+    Changed,
+}
+
+priv fn try_password(s: Settings, v: Visit, email: str, password: str) -> Tried needs { sql.Db, Native, Passwords, std.sys.Clock } fails { sql.Error, Broken } {
+    let found = user_by_email(email)?
+    let stored: Option<str> = if found is .Some(user) { user.password_hash.clone() } else { .None }
+    if !Passwords.matches(password, stored) { return .Wrong }
+    let (.Some(user), .Some(checked)) = (found, stored) else { return .Wrong }
+    let kept = if Passwords.is_outdated(checked) { Passwords.hash(password)? } else { checked.clone() }
+    sql.tx_write(|mut tx: sql.Tx| -> Tried {
+        provide { sql.InTx(tx.id()) } {
+            // Only if the hash is still the one that was checked: a reset may have come in between.
+            let held = sql"UPDATE auth_user SET updated_at = ${now()}, password_hash = $kept WHERE id = ${user.id} AND password_hash = $checked RETURNING *".returning_opt<User>()?
+            match move held {
+                .None => .Changed,
+                .Some(same) => {
+                    if s.must_confirm() && same.email_confirmed_at is .None { .MustConfirm } else {
+                        let made = make_session(v, same.id)?
+                        .In { user: move same, made }
+                    }
+                },
+            }
+        }
+    })?
+}
+
+/// `POST /auth/sign-in`. A wrong password, an unknown address and an account without a password all
+/// look the same and take as long.
+pub fn sign_in(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Passwords, Later, std.sys.Clock } fails { No, sql.Error, Broken } {
+    let email = as_email(v.text("email")?)
+    let password = v.text("password")?
+    count_sign_in(v.network(), email)?
+    // An address in a bad form is nobody's.
+    let who = email ?? ""
+    let tried = try_password(s, v, who, password)?
+    if tried is .Changed { tried = try_password(s, v, who, password)? }
+    match move tried {
+        .In { user, made } => {
+            forgive_sign_in(v.network(), who)?
+            start_session(s, v, made, mut cookies)?
+            signed_in_answer(user, made.session)?
+        },
+        .MustConfirm => {
+            forgive_sign_in(v.network(), who)?
+            confirm_later(v.network(), who)?
+            fail No { why: .ConfirmEmail }
+        },
+        .Wrong | .Changed => fail No { why: .InvalidCredentials },
+    }
+}
+
+/// `POST /auth/sign-out`
+pub fn sign_out(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native } fails { sql.Error } {
+    end_this(v)?
+    cookies.clear_session(s)
+    fine()
+}
+
+/// `POST /auth/reset-password`
+pub fn reset_password(s: Settings, v: Visit) -> http.Response needs { sql.Db, Later, std.sys.Clock } fails { No, sql.Error } {
+    let typed = v.text("email")?
+    if !s.mails() { fail No { why: .MethodOff } }
+    let email = need_email(typed)?
+    count_mail(v.network(), .ResetPassword, email)?
+    Later.put(.Reset { email })
+    fine()
+}
+
+/// `POST /auth/reset-password/finish`
+pub fn finish_reset(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Passwords, Later, std.sys.Clock } fails { No, sql.Error, Broken } {
+    let token = v.text("token")?
+    let password = v.text("password")?
+    let link = find_link(token, .Some(.ResetPassword))?
+    need_good_password(password, link.email)?
+    let hash = Passwords.hash(password)?
+    let id = link.user_id ?? ""
+    let (user, linked) = sql.tx_write(|mut tx: sql.Tx| -> (User, Vec<str>) {
+        provide { sql.InTx(tx.id()) } {
+            // Only while the address is still the account's: a link to an old inbox opens nothing.
+            let held = sql"UPDATE auth_user SET password_hash = $hash, updated_at = ${now()} WHERE id = $id AND email = ${link.email} RETURNING *".returning_opt<User>()?
+            let .Some(user) = held else { fail No { why: .InvalidToken } }
+            use_link(token, .ResetPassword)?
+            if user.email_confirmed_at is .None {
+                // Until now this may have been someone else's account, with their Google linked to it.
+                let _ = sql"DELETE FROM auth_identity WHERE user_id = $id".exec()?
+                let _ = sql"UPDATE auth_user SET email_confirmed_at = ${now()} WHERE id = $id".exec()?
+                user.email_confirmed_at = .Some(now())
+            }
+            end_everything(user, "")?
+            let linked = linked_to(id)?
+            (move user, move linked)
+        }
+    })?
+    forgive_reset(v.network(), user.email)?
+    cookies.clear_session(s)
+    notify(user, .PasswordReset { linked })
+    fine()
+}
+
+@derive(std.Json) priv struct LinkView { purpose: str, email: str }
+
+/// `POST /auth/link`: what a link is for, without using it up.
+pub fn look_at_link(v: Visit) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let link = find_link(v.text("token")?, .None)?
+    http.Response.json(200, LinkView { purpose: link.purpose.clone(), email: link.email.clone() })
+}
+
+@derive(std.Json) priv struct SessionList { sessions: Vec<SessionView> }
+
+/// `GET /auth/sessions`
+pub fn list_sessions(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let who = need_user(s, v, mut cookies)?
+    let all = sql"SELECT * FROM auth_session WHERE user_id = ${who.user.id} AND expires_at > ${now()} ORDER BY created_at DESC, id".query_as<Session>()?
+    http.Response.json(200, SessionList { sessions: [view_session(one, who.session.id) for one in all] })
+}
+
+/// `DELETE /auth/sessions/:id`. Someone else's is as unknown as one that never was.
+pub fn end_session(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let who = need_user(s, v, mut cookies)?
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> bool {
+        provide { sql.InTx(tx.id()) } {
+            let user = need_held(who)?
+            if sql"DELETE FROM auth_session WHERE id = $id AND user_id = ${user.id}".exec()? == 0 { fail No { why: .NotFound } }
+            true
+        }
+    })?
+    if id == who.session.id { cookies.clear_session(s) }
+    fine()
+}
+
+/// `DELETE /auth/sessions`: everywhere, here too.
+pub fn end_sessions(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let who = need_user(s, v, mut cookies)?
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        provide { sql.InTx(tx.id()) } {
+            let user = need_held(who)?
+            sql"DELETE FROM auth_session WHERE user_id = ${user.id}".exec()?
+        }
+    })?
+    cookies.clear_session(s)
+    fine()
+}
+
+/// `POST /auth/password`
+pub fn change_password(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Passwords, Later, std.sys.Clock } fails { No, sql.Error, Broken } {
+    let password = v.text("password")?
+    let who = need_fresh_user(s, v, mut cookies)?
+    if s.must_confirm() && who.user.email_confirmed_at is .None {
+        // It would make a new session, and an unproven address gets none any more.
+        confirm_later(v.network(), who.user.email)?
+        fail No { why: .ConfirmEmail }
+    }
+    need_good_password(password, who.user.email)?
+    let hash = Passwords.hash(password)?
+    let (user, made) = sql.tx_write(|mut tx: sql.Tx| -> (User, NewSession) {
+        provide { sql.InTx(tx.id()) } {
+            let user = need_held(who)?
+            let _ = sql"UPDATE auth_user SET password_hash = $hash WHERE id = ${user.id}".exec()?
+            user.password_hash = .Some(hash.clone())
+            end_everything(user, "")?
+            let made = make_session(v, user.id)?
+            (move user, move made)
+        }
+    })?
+    start_session(s, v, made, mut cookies)?
+    notify(user, .PasswordSet)
+    signed_in_answer(user, made.session)?
+}
+
+/// `POST /auth/email`
+pub fn change_email(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Later, std.sys.Clock } fails { No, sql.Error } {
+    let typed = v.text("email")?
+    if !s.mails() { fail No { why: .MethodOff } }
+    let who = need_fresh_user(s, v, mut cookies)?
+    let email = need_email(typed)?
+    count_mail(v.network(), .ChangeEmail, email)?
+    Later.put(.ChangeEmail { user_id: who.user.id.clone(), email })
+    fine()
+}
+
+/// `POST /auth/email/finish`. Signed in as the one who asked: when the address was mistyped, a
+/// stranger holds this link.
+pub fn finish_email(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Later, std.sys.Clock } fails { No, sql.Error } {
+    let token = v.text("token")?
+    let who = need_user(s, v, mut cookies)?
+    let link = find_link(token, .Some(.ChangeEmail))?
+    if link.user_id != .Some(who.user.id.clone()) { fail No { why: .InvalidToken } }
+    let (old, user, made) = try {
+        sql.tx_write(|mut tx: sql.Tx| -> (User, User, NewSession) {
+            provide { sql.InTx(tx.id()) } {
+                let old = need_held(who)?
+                use_link(token, .ChangeEmail)?
+                let time = now()
+                let user = sql"UPDATE auth_user SET email = ${link.email}, email_confirmed_at = $time WHERE id = ${old.id} RETURNING *".returning_one<User>()?
+                end_everything(user, "")?
+                let made = make_session(v, user.id)?
+                (move old, move user, move made)
+            }
+        })?
+    } catch { sql.Error.UniqueViolation => fail No { why: .EmailTaken }, _ => ? }
+    start_session(s, v, made, mut cookies)?
+    notify(old, .EmailChanged)
+    signed_in_answer(user, made.session)?
+}
+
+/// `DELETE /auth/user`. Everything else goes with the row.
+pub fn delete_user(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Later, std.sys.Clock } fails { No, sql.Error } {
+    let who = need_fresh_user(s, v, mut cookies)?
+    let user = sql.tx_write(|mut tx: sql.Tx| -> User {
+        provide { sql.InTx(tx.id()) } {
+            let user = need_held(who)?
+            let _ = sql"DELETE FROM auth_user WHERE id = ${user.id}".exec()?
+            user
+        }
+    })?
+    cookies.clear_session(s)
+    notify(user, .Deleted)
+    fine()
+}
