@@ -78,7 +78,7 @@ test("weak passwords are refused and the link still works", async () => {
   const email = newEmail()
   const { token } = await app.link(browser, "/auth/sign-up", email)
   const finish = (password: string, name?: string) => browser.post("/auth/sign-up/finish", { token, password, name })
-  for (const weak of ["", "short", "fourteen chars", "👍".repeat(4) + "🎉🎈🎂🎁🎄🎃🎆🎇🎍🎎", "PasswordPassword", "123456789123456789", "aabbccddaabbccdd", email, email.toUpperCase(), "x1y2z3".repeat(200)])
+  for (const weak of ["", "kx 7vqm", "👍🎉🎈🎂🎁🎄🎃", "password", "Football1", "1q2w3e4r", "P@ssw0rd", "Welcome@123", "PasswordPassword", "123456789123456789", "aabbccddaabb", email, email.toUpperCase(), email.split("@")[0]!, "x1y2z3".repeat(200)])
     expect([weak.slice(0, 30), (await finish(weak)).body.error?.code]).toEqual([weak.slice(0, 30), "weak_password"])
   for (const name of ["", "   ", "a".repeat(101), "two\nlines"])
     expect((await finish(PASSWORD, name)).body.error.code).toBe("invalid_request")
@@ -86,7 +86,7 @@ test("weak passwords are refused and the link still works", async () => {
 })
 
 test("a password is kept exactly: spaces, any letters, up to 1024 bytes", async () => {
-  for (const password of ["  leading and trailing  ", "密码要很长才可以的对不对呀好吧", "🎉🎈🎂🎁🎄🎃🎆🎇🎍🎎🎏🎐🎑🎒🎓", "y1z2-".repeat(204) + "abcd"]) {
+  for (const password of ["kx 7vqmz", "密码要很长才可以", "  leading and trailing  ", "🎉🎈🎂🎁🎄🎃🎆🎇🎍🎎🎏🎐🎑🎒🎓", "y1z2-".repeat(204) + "abcd"]) {
     const { email } = await app.member({ password })
     expect((await app.browser().signIn(email, password)).status).toBe(200)
     expect((await app.browser().signIn(email, password.trim().slice(0, -1))).status).toBe(401)

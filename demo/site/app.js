@@ -94,7 +94,7 @@ function passwordField(label, autocomplete) {
   return el("div.password", {},
     el("label", { htmlFor: id }, label),
     el("div", {}, input, toggle),
-    isNew && el("p.quiet", { id: `${id}-hint` }, "15 characters or more. A few unrelated words work well."))
+    isNew && el("p.quiet", { id: `${id}-hint` }, "8 characters or more. A few unrelated words work well."))
 }
 
 const saidLine = () => el("p.said", { role: "status" })

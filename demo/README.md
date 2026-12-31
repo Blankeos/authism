@@ -15,7 +15,7 @@ Open http://localhost:4420/sign-up. Ctrl+C stops it and deletes everything.
 
 ## Things to try
 
-- Sign up, open the mail beside the page, and pick `password12345678`.
+- Sign up, open the mail beside the page, and try `password123` before a good password.
 - Sign in with a wrong password six times.
 - Continue with Google as someone whose email already has an account.
 - Ask to reset an email that has no account: the page says the same, and no mail comes.

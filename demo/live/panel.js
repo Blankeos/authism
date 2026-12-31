@@ -26,7 +26,7 @@ const REFUSED = {
   not_found: [ROUTES, "Nothing by that name."],
   method_off: [WAYS, "That way in isn't set up."],
   invalid_credentials: [WAYS, "No match. A wrong password and an unknown email look the same."],
-  weak_password: [WAYS, "Too easy to guess. The link still works."],
+  weak_password: [WAYS, "Too easy to guess."],
   invalid_token: [WAYS, "That link is old or already used."],
   email_taken: [WAYS, "Someone has that email already."],
   last_way_in: [WAYS, "It's the only way in, so it stays."],
@@ -86,7 +86,7 @@ function meaning(visit) {
   if (path === "/auth/session" && visit.status === 200 && !visit.got.body?.user) return { title, reach: SESSIONS, text: "Nobody is signed in." }
   if (code) {
     const [reach, text] = REFUSED[code] ?? [ROUTES, "Something went wrong in the backend."]
-    return { title, reach, text }
+    return { title, reach, text: code === "weak_password" && path.endsWith("/finish") ? `${text} The link still works.` : text }
   }
   const [reach, text] = good ?? [ROUTES, ""]
   return { title, reach, text }
