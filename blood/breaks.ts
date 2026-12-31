@@ -246,7 +246,7 @@ const BREAKS: Break[] = [
 
   b("apps", "an app address may only start like one on the list", ["providers", "let for_app = s.app_urls.contains(asked)", "let for_app = [one.clone() for one in s.app_urls if asked.starts_with(one)].len() > 0"]),
   b("apps", "any address may be an app's", ["providers", "let for_app = s.app_urls.contains(asked)", `let for_app = asked.contains(":/")`]),
-  b("apps", "an app needs no challenge", ["providers", `as_secret(challenge ?? "") is .Some(_) && (method`, `challenge ?? "none" != "" && (method`]),
+  b("apps", "an app needs no challenge", ["providers", `as_secret(challenge ?? "") is .Some(_) && (method`, `(challenge ?? "none") != "" && (method`]),
   b("apps", "a plain challenge will do", ["providers", ` && (method ?? "S256") == "S256"`, ""]),
   b("apps", "a page may ask for a code in its address", ["providers", "else { challenge is .None && method is .None }", "else { true }"]),
   b("apps", "the verifier isn't looked at", ["apps", "AND code_challenge = ${challenge_of(verifier)}", "AND code_challenge <> ${verifier}"]),
