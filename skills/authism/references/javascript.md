@@ -105,7 +105,7 @@ server.on("request", (req, res) => void (req.url?.startsWith("/auth/") ? toAuth(
 server.listen(port, process.env.HOST || "127.0.0.1")
 ```
 
-`npm run dev` and `npm start` run that file with tsx instead of `next`, `start` with `NODE_ENV=production`, and `"type": "module"` in `package.json`. The [headers](../references/frontend.md#headers) need a nonce for Next's own scripts: make it in `proxy.ts`. Run the tests on a build, because `next dev` runs only once per folder.
+`npm run dev` and `npm start` run that file with tsx instead of `next`, `start` with `NODE_ENV=production`, and `"type": "module"` in `package.json`. The [headers](../references/frontend.md#headers) need a nonce for Next's own scripts: make it in `proxy.ts`. While developing, Next also needs `'unsafe-eval'` for scripts and `'unsafe-inline'` for styles. Run the tests on a build, because `next dev` runs only once per folder.
 
 ## Your own tables
 
