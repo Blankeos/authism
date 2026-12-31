@@ -38,10 +38,12 @@ priv fn make_link(purpose: Purpose, email: str, user_id: Option<str>, seconds: i
 /// What a notice tells someone about their account.
 pub enum News {
     PasswordSet,
-    /// After a reset: which providers are still linked.
-    PasswordReset { linked: Vec<str> },
+    /// After a reset: which providers are still linked, and which it took out.
+    PasswordReset { linked: Vec<str>, unlinked: Vec<str> },
     EmailChanged,
     Linked { provider: str },
+    /// It linked itself, by the email. `others` can open the account too.
+    Joined { provider: str, others: Vec<str> },
     Unlinked { provider: str },
     Deleted,
 }
@@ -96,7 +98,7 @@ priv fn drop_line(move jobs: std.sync.Channel<Job>) { std.sync.Channel.release<J
 
 /// Tells someone what happened to their account, unless nobody proved the address is theirs.
 pub fn notify(user: User, move news: News) needs { Later } {
-    if user.email_confirmed_at is .Some(_) { Later.put(.Notice { email: user.email.clone(), news: move news }) }
+    if user.email_confirmed_at is .Some(_) { if user.email is .Some(email) { Later.put(.Notice { email: email.clone(), news: move news }) } }
 }
 
 /// The mail an unconfirmed account gets instead of a session. It counts as a reset, and when that
@@ -123,9 +125,9 @@ priv fn do_job(s: Settings, job: Job) needs { sql.Db, Native, std.sys.Clock, std
         .Notice { email, news } => if s.mails() { send(s, email, notice(s, news))? },
         .SignUp { email } => match user_by_email(email)? {
             .None => send(s, email, sign_up_mail(s, make_link(.SignUp, email, .None, DAY)?))?,
-            .Some(user) => if user.email_confirmed_at is .Some(_) { send(s, email, already_mail(s))? } else { send_reset(s, user)? },
+            .Some(user) => if user.email_confirmed_at is .Some(_) { send(s, email, already_mail(s))? } else { send_reset(s, user, email)? },
         },
-        .Reset { email } => if user_by_email(email)? is .Some(user) { send_reset(s, user)? },
+        .Reset { email } => if user_by_email(email)? is .Some(user) { send_reset(s, user, email)? },
         .ChangeEmail { user_id, email } => match user_by_email(email)? {
             .None => send(s, email, change_mail(s, make_link(.ChangeEmail, email, .Some(user_id.clone()), HOUR)?))?,
             .Some(_) => send(s, email, already_mail(s))?,
@@ -134,9 +136,9 @@ priv fn do_job(s: Settings, job: Job) needs { sql.Db, Native, std.sys.Clock, std
 }
 
 /// The same link either way. While the address is unproven, opening it is what proves it.
-priv fn send_reset(s: Settings, user: User) needs { sql.Db, Native, std.sys.Clock, std.sys.Stdio } fails { sql.Error, Broken } {
-    let token = make_link(.ResetPassword, user.email, .Some(user.id.clone()), HOUR)?
-    send(s, user.email, if user.email_confirmed_at is .Some(_) { reset_mail(s, token) } else { confirm_mail(s, token) })?
+priv fn send_reset(s: Settings, user: User, email: str) needs { sql.Db, Native, std.sys.Clock, std.sys.Stdio } fails { sql.Error, Broken } {
+    let token = make_link(.ResetPassword, email, .Some(user.id.clone()), HOUR)?
+    send(s, email, if user.email_confirmed_at is .Some(_) { reset_mail(s, token) } else { confirm_mail(s, token) })?
 }
 
 pub fn user_by_email(email: str) -> Option<User> needs { sql.Db } fails { sql.Error } {

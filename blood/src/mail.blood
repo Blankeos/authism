@@ -27,17 +27,27 @@ pub fn notice(s: Settings, news: News) -> Letter {
     let contact = "If this wasn't you, contact whoever runs ${s.host}: a password reset from this address no longer helps."
     match news {
         .PasswordSet => told(s, "Your password was changed", "The password of your account was changed.", reset),
-        .PasswordReset { linked } => {
-            let names = [label(name) for name in linked]
-            let still = if names.is_empty() { "" } else { "\n\nStill linked, and able to sign in: ${std.text.join(names, " and ")}. Unlink what you don't know." }
-            told(s, "Your password was changed", "The password of your account was changed with a link from this inbox.$still", reset)
+        .PasswordReset { linked, unlinked } => {
+            let gone = if unlinked.is_empty() { "" } else { ", and ${named(s, unlinked)} unlinked" }
+            told(s, "Your password was changed", "Your password was changed with a link from this inbox$gone.${still(s, linked)}", reset)
         },
         .EmailChanged => told(s, "Your email was changed", "The email of your account was changed to another address.", contact),
-        .Linked { provider } => told(s, "$provider was linked", "$provider was linked to your account and can sign in to it.",
-            "If this wasn't you, choose a new password first: ${s.url}/reset-password\nThen sign in and unlink $provider, which a new password leaves in place."),
-        .Unlinked { provider } => told(s, "$provider was unlinked", "$provider was unlinked from your account.", reset),
+        .Linked { provider } => linked_mail(s, s.label(provider), "."),
+        .Joined { provider, others } => linked_mail(s, s.label(provider), ", because it has the same email.${still(s, others)}"),
+        .Unlinked { provider } => told(s, "${s.label(provider)} was unlinked", "${s.label(provider)} was unlinked from your account.", reset),
         .Deleted => told(s, "Your account was deleted", "Your account and its sessions were deleted.", contact),
     }
+}
+
+priv fn linked_mail(s: Settings, name: str, how: str) -> Letter {
+    told(s, "$name was linked", "$name was linked to your account$how",
+        "If this wasn't you, choose a new password first: ${s.url}/reset-password\nThen sign in and unlink $name, which a new password may leave in place.")
+}
+
+priv fn named(s: Settings, providers: Vec<str>) -> str { std.text.join([s.label(one) for one in providers], " and ") }
+
+priv fn still(s: Settings, providers: Vec<str>) -> str {
+    if providers.is_empty() { "" } else { "\n\n${named(s, providers)} can still open this account. Unlink what you don't know." }
 }
 
 priv fn told(s: Settings, subject: str, what: str, help: str) -> Letter {
