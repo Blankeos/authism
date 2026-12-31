@@ -1,4 +1,5 @@
 // What every request passes before anything else, and what every answer looks like.
+import { setTimeout as sleep } from "node:timers/promises"
 import type { Context, MiddlewareHandler } from "hono"
 import { isIP } from "node:net"
 import { settings } from "./settings"
@@ -26,6 +27,9 @@ export function answerError(error: Error, c: Ctx) {
   return c.json({ error: { code: "internal", message: "Something went wrong. Try again." } }, 500)
 }
 
+// On Node, a log that nobody reads any more would otherwise end the server with the next line.
+for (const log of [process.stdout, process.stderr]) log.on("error", () => {})
+
 /** Only the kind and message: never a body, a query's values or a header. */
 export function report(what: string, error: unknown) {
   console.error(`auth: ${what}: ${error instanceof Error ? `${error.name}: ${error.message}` : "unknown"}`)
@@ -35,29 +39,41 @@ const going = new Set<Promise<unknown>>()
 
 /** Work that happens after the answer, so nobody can time it. */
 export function afterAnswering(what: string, work: () => Promise<unknown>) {
-  const done = Bun.sleep(0).then(work).catch((error) => report(what, error)).finally(() => going.delete(done))
+  const done = sleep(0).then(work).catch((error) => report(what, error)).finally(() => going.delete(done))
   going.add(done)
 }
 
 /** Waits for the mails that are on their way, 10 seconds at most. Call it before the process ends. */
 export async function finish() {
-  const late = Bun.sleep(10_000)
+  const late = sleep(10_000)
   while (going.size && (await Promise.race([Promise.all(going).then(() => true), late.then(() => false)])));
 }
 
 /** For what comes after a change is saved: trouble with it is logged, because the change itself worked. */
 export const quietly = (what: string, work: Promise<unknown>) => work.catch((error) => report(what, error))
 
-/** Refuses changes that another site asks for. Put it on your own endpoints too. */
+/** What follows `Bearer` in the Authorization header. Undefined without one: other kinds are not for us. */
+export const bearerOf = (c: Ctx) => /^bearer(| .*)$/i.exec(c.req.header("authorization") ?? "")?.[1]?.trim()
+
+/**
+ * A phone app: it holds the token itself, and says so. Its cookies are never read and it gets none. No page
+ * can pass for one: `sameSiteOnly` refuses whatever has a browser's headers, which a script can't take away.
+ */
+export const isApp = (c: Ctx) => bearerOf(c) !== undefined || c.req.header("auth-client") === "app"
+
+/** Refuses changes that another site asks for, and pages that pass for an app. Put it on your own endpoints too. */
 export const sameSiteOnly: MiddlewareHandler<Env> = async (c, next) => {
-  if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+  if (isApp(c)) {
+    if (c.req.header("origin") !== undefined || c.req.header("sec-fetch-site") !== undefined) throw crossSite()
+  } else if (c.req.method !== "GET" && c.req.method !== "HEAD") {
     const origin = c.req.header("origin")
     const site = c.req.header("sec-fetch-site")
     if ((origin !== undefined && origin !== settings.url) || (site !== undefined && site !== "same-origin" && site !== "none"))
-      throw new Refusal(403, "cross_site", "This request came from another site.")
+      throw crossSite()
   }
   await next()
 }
+const crossSite = () => new Refusal(403, "cross_site", "This request came from another site.")
 
 const LARGEST_BODY = 16 * 1024
 

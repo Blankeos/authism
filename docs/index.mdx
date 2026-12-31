@@ -1,10 +1,28 @@
 ---
 title: Authism
-description: A small auth backend you copy into your app and keep. Your tables, your code, no auth package.
+description: A well-tested auth spec for your agents.
 toc: false
 ---
 
-*noun.* The belief that you should own your auth.
+🍰 Authism is a spec your coding agent follows to build auth right into your app: sign-up, sign-in, password reset, Google and more. When it's done, a deterministic test checks that it's good to go.
+
+**The best part?** It works in any language, and you completely own your auth: the code, the database and the users. No auth service, no auth package.
+
+**To add it, open your app in a coding agent and say:**
+
+```text
+Add auth to this app using https://github.com/Blankeos/authism
+```
+
+## What's in it
+
+| Part | What it is |
+|---|---|
+| 📖 **Spec**<br />(recipe) | [The rules](/spec) for doing auth well, the same in every language |
+| 🍰 **Examples**<br />(cakes) | [JavaScript](/javascript), [Rust](/rust), [Go](/go) and [Blood](/blood), ready-made. Copy one and own it |
+| 😋 **Test**<br />(taster) | [Checks your app](/testing) against the recipe, whatever it's written in |
+
+Use the framework and database library you like. Google sign-in is the default, and there are [33 more providers](/provider-list) to pick from.
 
 <div class="cake">
   <img class="cake-light" src="/static/cake-light.svg" width="720" height="724" alt="A layer cake cut in half. Layers from the top: Page, Routes, Ways in, Sessions, Database. Jam labelled Auth runs through all of them. A key goes down, a cookie comes back up." />
@@ -13,18 +31,10 @@ toc: false
 
 Sponge is your stack. Jam is auth.
 
-## What it does
+## For the curious
 
-- Sign-up with a confirmed email, passwords, and [34 providers](/provider-list) such as Google, GitHub and Apple
-- Password reset, changing email, linking accounts, deleting the account
-- Seeing and ending sessions
-- Limits on guessing
+- [The beliefs](/beliefs): *Authism, noun.* The belief that you should own your auth
+- [Add it by hand](/add): the steps, without an agent
+- [What it does not cover](/not-covered): what was checked, and what wasn't
 
-It is only a backend: bring any frontend. The rules are the same in every language, and one set of tests checks them all.
-
-## Where to go
-
-- [Start here](/start) to try it in a minute
-- [Add it to your app](/add), yourself or with a coding agent
-- [The beliefs](/beliefs), if you want to know why
-- [The spec](/spec), if you want every detail
+This is an early version: a round of fixes to account linking and recovery is still on its way, so don't put it in a live app yet.

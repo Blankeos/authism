@@ -13,27 +13,27 @@ const SESSION_CHANGES: [string, string, unknown?][] = [
   ["POST", "/auth/password", { password: PASSWORD }],
   ["POST", "/auth/email", { email: "x@example.com" }],
   ["POST", "/auth/email/finish", { token: "x" }],
-  ["POST", "/auth/google/start", {}],
-  ["POST", "/auth/github/start", {}],
+  ["POST", "/auth/providers/google", {}],
+  ["POST", "/auth/providers/github", {}],
   ["POST", "/auth/token", {}],
   ["DELETE", "/auth/sessions"],
   ["DELETE", "/auth/sessions/x"],
-  ["DELETE", "/auth/identities/google"],
+  ["DELETE", "/auth/providers/google"],
   ["DELETE", "/auth/user"],
 ]
 
 test("says what is on, and who is signed in", async () => {
   const browser = app.browser()
   const methods = await browser.get("/auth/methods")
-  expect(methods.body).toEqual({ confirm_email: true, mail: true, providers: Object.entries(PROVIDERS).map(([id, { name }]) => ({ id, name })) })
-  const session = await browser.get("/auth/session")
+  expect(methods.body).toEqual({ confirm_email: true, mail: true, code: true, organizations: false, providers: Object.entries(PROVIDERS).map(([id, { name }]) => ({ id, name })) })
+  const session = await browser.get("/auth")
   expect(session.body).toEqual({ user: null, session: null })
   expect(session.headers.get("cache-control")).toBe("no-store")
 })
 
 test("an unknown path and an unknown provider are not_found in the usual shape", async () => {
   const browser = app.browser()
-  for (const answer of [await browser.get("/auth/nothing"), await browser.post("/auth/myspace/start")]) {
+  for (const answer of [await browser.get("/auth/nothing"), await browser.click("/auth/sign-in/myspace"), await browser.post("/auth/providers/myspace")]) {
     expect(answer.status).toBe(404)
     expect(answer.body.error.code).toBe("not_found")
     expect(typeof answer.body.error.message).toBe("string")
@@ -69,7 +69,7 @@ test("a program that sends neither header is let through, and no other site may 
     json: { email, password: PASSWORD }, headers: { origin: undefined, "sec-fetch-site": undefined },
   })
   expect(answer.status).toBe(200)
-  const read = await app.browser().send("GET", "/auth/session", { headers: { origin: "https://evil.example" } })
+  const read = await app.browser().send("GET", "/auth", { headers: { origin: "https://evil.example" } })
   expect(read.headers.get("access-control-allow-origin")).toBeNull()
 })
 
@@ -138,8 +138,8 @@ test("when several things are wrong, everyone hears the same one", async () => {
   await app.through(browser, "google", { id: newId(), email: newEmail() })
   const of = async (who: typeof browser, path: string, json: object) => (await who.post(path, json)).body.error.code
   await app.db`INSERT INTO auth_limit (key, count, resets_at) VALUES (${`start_address:${stranger.address}`}, 60, ${now() + 600})`
-  expect(await of(stranger, "/auth/google/start", { link: true })).toBe("signed_out")
-  expect(await of(stranger, "/auth/google/start", { link: 1 })).toBe("invalid_request")
+  expect(await of(stranger, "/auth/providers/google", {})).toBe("signed_out")
+  expect(await of(stranger, "/auth/providers/google", { redirect_url: 1 })).toBe("invalid_request")
   expect(await of(stranger, "/auth/email", { email: "ana" })).toBe("signed_out")
   expect(await of(stranger, "/auth/sign-up/finish", { token: "x", password: "x" })).toBe("invalid_token")
   expect(await of(browser, "/auth/password", { password: "x" })).toBe("confirm_email")
@@ -147,7 +147,7 @@ test("when several things are wrong, everyone hears the same one", async () => {
 
 test("odd cookies and paths are refused, never a crash", async () => {
   for (const cookie of ["auth_session=", "auth_session=%00", "auth_session=' OR 1=1 --", `auth_session=${"a".repeat(4000)}`, "=;;=", "auth_session=é"]) {
-    const answer = await app.browser().send("GET", "/auth/session", { headers: { cookie } })
+    const answer = await app.browser().send("GET", "/auth", { headers: { cookie } })
     expect([cookie.slice(0, 30), answer.status, answer.body?.user]).toEqual([cookie.slice(0, 30), 200, null])
   }
   const { browser } = await app.member()
@@ -161,8 +161,8 @@ test("what needs a session says signed_out without one", async () => {
   for (const [method, path, json] of [
     ["GET", "/auth/sessions"], ["DELETE", "/auth/sessions"], ["DELETE", "/auth/sessions/x"],
     ["POST", "/auth/password", { password: PASSWORD }], ["POST", "/auth/email", { email: newEmail() }],
-    ["POST", "/auth/email/finish", { token }], ["DELETE", "/auth/user"], ["DELETE", "/auth/identities/google"],
-    ["POST", "/auth/google/start", { link: true }], ["POST", "/auth/token", {}],
+    ["POST", "/auth/email/finish", { token }], ["DELETE", "/auth/user"], ["DELETE", "/auth/providers/google"],
+    ["POST", "/auth/providers/google", {}], ["POST", "/auth/token", {}],
   ] as [string, string, unknown?][]) {
     const answer = await browser.send(method, path, json === undefined ? {} : { json })
     expect([path, answer.status, answer.body.error.code]).toEqual([path, 401, "signed_out"])
