@@ -32,7 +32,8 @@ CREATE TABLE auth_session (
   last_used_at     INTEGER NOT NULL,
   expires_at       INTEGER NOT NULL,
   ip               TEXT,
-  user_agent       TEXT
+  user_agent       TEXT,
+  provider         TEXT                      -- the provider that opened it, or NULL when a password or a link did
 );
 CREATE INDEX auth_session_user ON auth_session (user_id);
 CREATE INDEX auth_session_expires ON auth_session (expires_at);
@@ -42,7 +43,7 @@ CREATE TABLE auth_token (
   token_hash TEXT   PRIMARY KEY,
   purpose    TEXT   NOT NULL,                -- 'sign_up', 'reset_password' or 'change_email'
   email      TEXT   NOT NULL,                -- where the link was sent
-  user_id    TEXT   REFERENCES auth_user (id) ON DELETE CASCADE,  -- NULL for 'sign_up'
+  user_id    TEXT   REFERENCES auth_user (id) ON DELETE SET NULL, -- NULL for 'sign_up'. A link outlives a deleted account: docs/spec/unconfirmed.md
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );
