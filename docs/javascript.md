@@ -74,7 +74,7 @@ Leave out `hono`, `kysely` and `kysely-postgres-js`, and put what the app uses i
 | What | Where |
 |---|---|
 | Hono | `index.ts` `http.ts` `sessions.ts` and `routes-*.ts` |
-| Kysely | `db.ts`, and the queries in `sessions.ts` `limits.ts` `links.ts` `mail.ts` `index.ts` and `routes-*.ts` |
+| Kysely | `db.ts`, and the queries in `accounts.ts` `apps.ts` `codes.ts` `index.ts` `limits.ts` `links.ts` `mail.ts` `organizations.ts` `sessions.ts` and `routes-*.ts` |
 
 The rest has neither. Keep everything that isn't a call to a library: the order of the checks, what is inside each transaction, the conditions of each query, the status codes and the headers. Then [run the tests](/testing): they don't care what is underneath.
 
@@ -95,7 +95,9 @@ The code is written for Bun, and three things differ on Node. The snippets keep 
    const { default: Database } = await import("better-sqlite3")
    const file = new Database(url.slice("file:".length))
    file.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL")
-   return new SqliteDialect({ database: file })
+   // As with Bun: a transaction that reads first and then writes would otherwise be refused at a busy moment.
+   const prepare = (sql: string) => file.prepare(sql === "begin" ? "begin immediate" : sql)
+   return new SqliteDialect({ database: { prepare, close: () => file.close() } })
    ```
 
    `setup.ts` reads its file with `readFile` from `node:fs/promises`. When it runs as `prestart`, and only makes what isn't there, `npm start` stays the only command.
@@ -113,12 +115,13 @@ The code is written for Bun, and three things differ on Node. The snippets keep 
        request = new Request(request.url, { method: request.method, headers: request.headers })
      return api.fetch(request, { address: incoming.socket.remoteAddress })
    })
-   app.use((req, res, next) => (req.path.startsWith("/auth/") ? toAuth(req, res) : next()))
+   // `/auth` itself is one of them: it says who is signed in.
+   app.use((req, res, next) => (/^\/auth(\/|$)/.test(req.path) ? toAuth(req, res) : next()))
    ```
 
 ### Next.js
 
-`/auth` lives in route handlers, `app/auth/[...path]/route.ts`, as in [your own framework](/javascript#with-your-own-framework-or-orm). But they can't see the connection's address, and without it everyone shares one limit. So a small server starts Next and tells them. It also means the app can't run on serverless hosting such as Vercel:
+`/auth` lives in route handlers, `app/auth/[[...path]]/route.ts` (two brackets, because `/auth` itself is one), as in [your own framework](/javascript#with-your-own-framework-or-orm). But they can't see the connection's address, and without it everyone shares one limit. So a small server starts Next and tells them. It also means the app can't run on serverless hosting such as Vercel:
 
 ```js title="server.mjs"
 import { createServer } from "node:http"
