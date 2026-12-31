@@ -11,7 +11,10 @@
     "token": "https://{domain}/oauth2/token",
     "issuer": "{issuer}",
     "nonce": true,
-    "user_id": "claims.sub",
+    "user_id": [
+      "settings.issuer",
+      "claims.sub"
+    ],
     "display_name": "claims.name",
     "picture": "claims.picture",
     "email": "claims.email",
@@ -19,7 +22,7 @@
       "proves_email": "never",
       "why": "An administrator of the pool can mark any address as verified.",
       "source": "https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-attributes.html",
-      "setup": "COGNITO_DOMAIN is the pool's domain, COGNITO_ISSUER its exact issuer.",
+      "setup": "COGNITO_DOMAIN is the pool's domain, COGNITO_ISSUER its exact issuer. After a change of issuer everyone is someone new here.",
       "docs": [
         "https://docs.aws.amazon.com/cognito/latest/developerguide/authorization-endpoint.html",
         "https://docs.aws.amazon.com/cognito/latest/developerguide/token-endpoint.html",
@@ -42,6 +45,9 @@
     "form_post": true,
     "callback": [
       "name"
+    ],
+    "cancelled": [
+      "user_cancelled_authorize"
     ],
     "token": "https://appleid.apple.com/auth/token",
     "signed_secret": "https://appleid.apple.com",
@@ -67,7 +73,8 @@
       "docs": [
         "https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server.",
         "https://developer.apple.com/documentation/signinwithapplerestapi/generate-and-validate-tokens",
-        "https://developer.apple.com/documentation/signinwithapplerestapi/tokenresponse"
+        "https://developer.apple.com/documentation/signinwithapplerestapi/tokenresponse",
+        "https://developer.apple.com/documentation/signinwithapple/configuring-your-webpage-for-sign-in-with-apple"
       ],
       "checked": "2026-12-31",
       "tried": false
@@ -327,7 +334,10 @@
     "token": "https://{domain}/oauth/token",
     "issuer": "https://{domain}",
     "nonce": true,
-    "user_id": "claims.sub",
+    "user_id": [
+      "settings.domain",
+      "claims.sub"
+    ],
     "display_name": "claims.name",
     "picture": "claims.picture",
     "email": "claims.email",
@@ -349,7 +359,7 @@
       "proves_email": "on gitlab.com, when it says verified",
       "why": "On your own GitLab an administrator can skip the check.",
       "source": "https://docs.gitlab.com/integration/openid_connect_provider/",
-      "setup": "GITLAB_DOMAIN is for your own GitLab. Never change it later: the ids belong to that server.",
+      "setup": "GITLAB_DOMAIN is for your own GitLab. After a change everyone from the old one is someone new here.",
       "docs": [
         "https://docs.gitlab.com/api/oauth2/",
         "https://docs.gitlab.com/integration/openid_connect_provider/",
@@ -504,6 +514,9 @@
     "authorize": "https://access.line.me/oauth2/v2.1/authorize",
     "scope": "openid profile email",
     "pkce": true,
+    "cancelled": [
+      "ACCESS_DENIED"
+    ],
     "token": "https://api.line.me/oauth2/v2.1/token",
     "issuer": "https://access.line.me",
     "nonce": true,
@@ -563,6 +576,10 @@
     "authorize": "https://www.linkedin.com/oauth/v2/authorization",
     "scope": "openid profile email",
     "pkce": false,
+    "cancelled": [
+      "user_cancelled_login",
+      "user_cancelled_authorize"
+    ],
     "token": "https://www.linkedin.com/oauth/v2/accessToken",
     "requests": {
       "user": {
@@ -1183,14 +1200,17 @@
     "token": "",
     "issuer": "{issuer}",
     "nonce": true,
-    "user_id": "claims.sub",
+    "user_id": [
+      "settings.issuer",
+      "claims.sub"
+    ],
     "display_name": "user.name",
     "picture": "user.picture",
     "email": "user.email",
     "about": {
       "proves_email": "never",
       "why": "Nobody can say in advance what an unknown provider's word is worth.",
-      "setup": "Any other provider with OpenID Connect discovery. OIDC_NAME is what its button says.",
+      "setup": "Any other provider with OpenID Connect discovery. OIDC_NAME is what its button says. After a change of OIDC_ISSUER everyone is someone new here.",
       "docs": [
         "https://openid.net/specs/openid-connect-discovery-1_0.html",
         "https://openid.net/specs/openid-connect-core-1_0.html"
