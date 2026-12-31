@@ -1,0 +1,25 @@
+{
+  "name": "authism-javascript",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/server.ts",
+    "start": "bun src/server.ts",
+    "setup": "bun src/setup.ts ../schema",
+    "check": "tsc -p .",
+    "test": "cd ../suite && AUTHISM_CMD='bun src/server.ts' AUTHISM_DIR=../javascript bun run.ts"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "^2.2.2",
+    "hono": "^5.0.7",
+    "kysely": "^0.29.10",
+    "kysely-postgres-js": "^5.1.0",
+    "nodemailer": "^11.4.1",
+    "postgres": "^4.4.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/nodemailer": "^8.0.2",
+    "typescript": "^7.1.2"
+  }
+}

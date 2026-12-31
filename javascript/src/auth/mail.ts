@@ -37,12 +37,14 @@ const link = (page: string, token: string) => `${url}${page}#token=${token}`
 
 const findUser = (email: string) => db.selectFrom("auth_user").selectAll().where("email", "=", email).executeTakeFirst()
 
+type Proving = { id: string; email: string }
+
 // The answer goes out before anyone looks the address up, so it can't tell whether there is an account.
 
 export const mailSignUp = (email: string) =>
   afterAnswering("the sign-up mail was not sent", async () => {
     const user = await findUser(email)
-    if (user) return user.email_confirmed_at ? send(email, accountExists, { url: `${url}/sign-in` }) : sendConfirm(user)
+    if (user) return user.email_confirmed_at ? send(email, accountExists, { url: `${url}/sign-in` }) : sendConfirm({ id: user.id, email })
     await send(email, signUp, { url: link("/sign-up/finish", await makeLink("sign_up", email, null)) })
   })
 
@@ -62,14 +64,14 @@ export const mailChangeEmail = (email: string, userId: string) =>
  * For an account whose address nobody proved. The link is a reset: whoever holds the inbox chooses the
  * password, and whoever made the account with someone else's address is out.
  */
-const sendConfirm = async ({ id, email }: UserRow) =>
+const sendConfirm = async ({ id, email }: Proving) =>
   send(email, confirmEmail, { url: link("/reset-password/finish", await makeLink("reset_password", email, id)) })
 
-export const mailConfirm = (user: UserRow) => afterAnswering("the confirm mail was not sent", () => sendConfirm(user))
+export const mailConfirm = (user: Proving) => afterAnswering("the confirm mail was not sent", () => sendConfirm(user))
 
 /** Tells the owner what changed, in case it wasn't them. */
 export const mailNotice = (user: Pick<UserRow, "email" | "email_confirmed_at">, what: string, advice: notice.Props["advice"], linked: string[] = []) =>
   afterAnswering("a notice was not sent", async () => {
     // An unproven address may be a stranger's.
-    if (mailIsOn && user.email_confirmed_at) await send(user.email, notice, { what, advice, linked, app: url })
+    if (mailIsOn && user.email && user.email_confirmed_at) await send(user.email, notice, { what, advice, linked, app: url })
   })

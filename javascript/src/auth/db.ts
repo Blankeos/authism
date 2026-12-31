@@ -5,7 +5,10 @@ import postgres from "postgres"
 import { settings } from "./settings"
 
 export type Tables = {
-  auth_user: { id: string; email: string; email_confirmed_at: number | null; name: string | null; password_hash: string | null; created_at: number; updated_at: number }
+  auth_user: {
+    id: string; email: string | null; email_confirmed_at: number | null; from_mail: 0 | 1; auto_link: 0 | 1
+    name: string | null; picture: string | null; password_hash: string | null; created_at: number; updated_at: number
+  }
   auth_identity: { provider: string; provider_user_id: string; user_id: string; created_at: number }
   auth_session: {
     id: string; token_hash: string; user_id: string; created_at: number; last_used_at: number; expires_at: number

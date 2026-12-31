@@ -1,0 +1,58 @@
+/* The page on the left, what it just did on the right; below it on a phone. */
+#live { padding: 0 24px 56px; background: var(--soft) }
+#live > div { max-width: 480px; margin: 0 auto; display: grid; gap: 24px; min-width: 0 }
+#live pre, #live code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.55 }
+#live pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+#live section { border: 0; padding: 0; gap: 8px }
+/* A long path must not push the page wider than the phone. */
+#live > div, #live section { grid-template-columns: minmax(0, 1fr) }
+#live [hidden] { display: none }
+#live h3 { margin: 0; font-size: 14px; color: var(--quiet) }
+#live button { background: var(--page) }
+#live button:hover { background: var(--hairline) }
+#live .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; padding-top: 24px }
+#live .top b { font-size: 14px }
+#live .top p { flex-basis: 100% }
+#live .top p:empty { display: none }
+
+#live .letter { display: flex; align-items: center; gap: 16px; justify-content: space-between; width: 100%; min-height: 64px; padding: 10px 20px; border-radius: 16px; background: var(--page); text-align: left }
+#live .letter span { display: grid; min-width: 0; overflow-wrap: anywhere }
+#live .letter small { font-weight: 400; font-size: 14px; color: var(--quiet) }
+#live .letter i { font-style: normal; color: var(--jam); flex: none }
+@media (prefers-color-scheme: dark) { #live .letter i { color: #ff8aa0 } }
+
+#live svg { display: block; width: 100%; max-width: 400px; height: auto; margin: 0 auto; font-family: Figtree, system-ui, sans-serif }
+/* Covers the layers a request never reached. */
+#live svg .veil { fill: var(--soft); opacity: 0; transition: opacity .35s ease-out }
+#live svg .veil.on { opacity: .72 }
+#live svg .goes { transition: transform .8s cubic-bezier(.45,.05,.25,1), opacity .2s ease-out }
+
+#live .what { display: grid; gap: 4px; text-align: center; text-wrap: balance; min-height: 52px; align-content: start }
+#live .line { display: flex; gap: 12px; align-items: baseline; justify-content: space-between }
+#live .line code { overflow-wrap: anywhere; font-weight: 700 }
+#live .status { flex: none; font: 700 13px ui-monospace, SFMono-Regular, Menlo, monospace }
+
+#live .past-list button { display: flex; width: 100%; min-height: 40px; padding: 0 12px; margin: 0; border-radius: 10px; background: transparent; gap: 12px; align-items: center; justify-content: space-between; text-align: left; font-weight: 400 }
+#live .past-list button:hover { background: var(--soft-hover) }
+#live .past-list button[aria-current=true] { background: var(--page) }
+#live .past-list { margin: 0 -12px }
+#live .past-list:not(.reads) .read { display: none }
+#live label.reads { display: flex; align-items: center; gap: 8px; min-height: 32px; font-weight: 400; font-size: 14px; color: var(--quiet); cursor: pointer }
+#live label.reads input { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--jam) }
+#live .past-list small { flex: none; margin-left: auto; color: var(--quiet) }
+#live .past-list code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+#letter { width: min(560px, calc(100vw - 32px)); height: min(460px, calc(100dvh - 64px)); padding: 0; border: 0; border-radius: 20px; background: #fff; color: #2b1a14; overflow: hidden }
+#letter[open] { display: grid; grid-template-rows: auto 1fr }
+#letter::backdrop { background: rgb(43 26 20 / .55) }
+#letter header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 16px 16px 24px; border-bottom: 1px solid #eee2d0 }
+#letter header div { min-width: 0; overflow-wrap: anywhere }
+#letter header p { font-size: 14px; color: #755443 }
+#letter header button { background: #f7edda; color: #2b1a14 }
+#letter iframe { width: 100%; height: 100%; border: 0; background: #fff }
+
+@media (max-width: 480px) { #live { padding-inline: 20px } }
+@media (min-width: 900px) {
+  body:has(#live) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(440px, 46%) }
+  #live { min-height: 100dvh; padding: 0 40px 56px }
+}

@@ -7,7 +7,7 @@ import { invalidToken, readLink, useLink } from "./links"
 import { mailConfirm, mailNotice, mailReset, mailSignUp } from "./mail"
 import { checkPassword, hashPassword, isOutdated } from "./password"
 import { nameOf } from "./providers"
-import { addUser, clearSession, endEverything, makeSession, showSession, showUser, signIn } from "./sessions"
+import { addUser, clearSession, endEverything, makeSession, mustProve, showSession, showUser, signIn } from "./sessions"
 import { mailIsOn, mustConfirm } from "./settings"
 import { needEmail, needGoodPassword, needName, readEmail } from "./words"
 
@@ -36,7 +36,7 @@ async function signUpAtOnce(c: Ctx) {
   await countSignUp(networkOf(addressOf(c)))
   const password_hash = await hashPassword(fields.password)
   const { user, made } = await db.transaction().execute(async (tx) => {
-    const user = await addUser(tx, { email, email_confirmed_at: null, name, password_hash })
+    const user = await addUser(tx, { email, email_confirmed_at: null, from_mail: 0, auto_link: 1, name, picture: null, password_hash })
     if (!user) throw emailTaken()
     return { user, made: await makeSession(tx, c, user.id) }
   })
@@ -53,7 +53,7 @@ emailRoutes.post("/sign-up/finish", async (c) => {
 
   const { user, made } = await db.transaction().execute(async (tx) => {
     // The user first: its unique email makes two links for one address wait here, before either holds a link.
-    const user = await addUser(tx, { email, email_confirmed_at: now(), name, password_hash })
+    const user = await addUser(tx, { email, email_confirmed_at: now(), from_mail: 1, auto_link: 1, name, picture: null, password_hash })
     if (!user) throw emailTaken()
     await useLink(tx, fields.token, "sign_up")
     await tx.deleteFrom("auth_token").where("purpose", "=", "sign_up").where("email", "=", email).execute()
@@ -78,14 +78,14 @@ async function tryPassword(c: Ctx, email: string | null, password: string) {
       .where("id", "=", found.id).where("password_hash", "=", verified).returningAll()
       .executeTakeFirst()
     if (!user) return null
-    return { user, made: mustConfirm && !user.email_confirmed_at ? null : await makeSession(tx, c, user.id) }
+    return { user, made: mustProve(user) ? null : await makeSession(tx, c, user.id) }
   })
 }
 
 export const confirmFirst = () => new Refusal(403, "confirm_email", "Confirm your email first. We sent you a link.")
 
 /** An account from when confirmation was off. Five mails an hour are enough: the answer stays the same after that. */
-export async function askToConfirm(c: Ctx, user: UserRow) {
+export async function askToConfirm(c: Ctx, user: UserRow & { email: string }) {
   try {
     await countMail(networkOf(addressOf(c)), "reset_password", user.email)
   } catch (error) {
@@ -107,7 +107,7 @@ emailRoutes.post("/sign-in", async (c) => {
   const { user, made } = done
   await forgiveSignIn(network, email)
   if (!made) {
-    await askToConfirm(c, user)
+    await askToConfirm(c, { ...user, email })
     throw confirmFirst()
   }
   await signIn(c, made)
@@ -129,24 +129,30 @@ emailRoutes.post("/reset-password/finish", async (c) => {
   needGoodPassword(password, link.email)
   const password_hash = await hashPassword(password)
 
-  const linked = await db.transaction().execute(async (tx) => {
+  const { linked, unlinked } = await db.transaction().execute(async (tx) => {
     // The address must still be the account's: a link to an old inbox opens nothing.
     const user = await tx
       .updateTable("auth_user").set({ password_hash, updated_at: now() })
-      .where("id", "=", link.user_id).where("email", "=", link.email).returning(["id", "email_confirmed_at"])
+      .where("id", "=", link.user_id).where("email", "=", link.email).returning(["id", "from_mail"])
       .executeTakeFirst()
     if (!user) throw invalidToken()
     await useLink(tx, token, "reset_password")
-    if (!user.email_confirmed_at) {
-      // The inbox is proven only now, so whoever used the account before may have been someone else.
-      await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).execute()
-      await tx.updateTable("auth_user").set({ email_confirmed_at: now() }).where("id", "=", user.id).execute()
-    }
+    // Nobody has shown this account an inbox yet. Whoever used it before may have been someone else, such as
+    // an earlier holder of the address, so their providers go and none links itself again.
+    const first = !user.from_mail
+    const unlinked = first ? await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).returning("provider").execute() : []
+    if (first) await tx.updateTable("auth_user").set({ email_confirmed_at: now(), from_mail: 1, ...(unlinked.length && { auto_link: 0 }) }).where("id", "=", user.id).execute()
     await endEverything(tx, user.id)
-    return tx.selectFrom("auth_identity").select("provider").where("user_id", "=", user.id).orderBy("provider").execute()
+    return { unlinked, linked: await tx.selectFrom("auth_identity").select("provider").where("user_id", "=", user.id).orderBy("provider").execute() }
   })
   await forgiveReset(networkOf(addressOf(c)), link.email)
-  mailNotice({ email: link.email, email_confirmed_at: now() }, "Your password was changed.", "reset", linked.map((one) => nameOf(one.provider)))
+  const gone = unlinked.map((one) => nameOf(one.provider)).sort().join(" and ")
+  mailNotice(
+    { email: link.email, email_confirmed_at: now() },
+    gone ? `Your password was changed, and ${gone} unlinked.` : "Your password was changed.",
+    "reset",
+    linked.map((one) => nameOf(one.provider)),
+  )
   clearSession(c)
   return c.json({ ok: true })
 })

@@ -1,0 +1,97 @@
+:root {
+  --background: #fffdf9;
+  --foreground: #2b1a14;
+  --card: #fffdf9;
+  --card-foreground: #2b1a14;
+  --popover: #fffdf9;
+  --popover-foreground: #2b1a14;
+  --primary: #a81d3a;
+  --primary-foreground: #fff6e6;
+  --secondary: #f8efdf;
+  --secondary-foreground: #43241a;
+  --muted: #f8efdf;
+  --muted-foreground: #755443;
+  --accent: #f8efdf;
+  --accent-foreground: #43241a;
+  --border: #ecdfca;
+  --input: #ecdfca;
+  --ring: #a81d3a;
+  --sidebar: #fdf8ee;
+  --sidebar-foreground: #43241a;
+  --sidebar-primary: #a81d3a;
+  --sidebar-primary-foreground: #fff6e6;
+  --sidebar-accent: #f6ead4;
+  --sidebar-accent-foreground: #2b1a14;
+  --sidebar-border: #ecdfca;
+  --sidebar-ring: #a81d3a;
+}
+
+:root.dark {
+  --background: #17100d;
+  --foreground: #f6eadb;
+  --card: #17100d;
+  --card-foreground: #f6eadb;
+  --popover: #1f1612;
+  --popover-foreground: #f6eadb;
+  --primary: #f08ba0;
+  --primary-foreground: #2a0a12;
+  --secondary: #2a1e18;
+  --secondary-foreground: #f6eadb;
+  --muted: #2a1e18;
+  --muted-foreground: #c4a994;
+  --accent: #2a1e18;
+  --accent-foreground: #f6eadb;
+  --border: #3a2a22;
+  --input: #3a2a22;
+  --ring: #f08ba0;
+  --sidebar: #1b130f;
+  --sidebar-foreground: #ead9c6;
+  --sidebar-primary: #f08ba0;
+  --sidebar-primary-foreground: #2a0a12;
+  --sidebar-accent: #2a1e18;
+  --sidebar-accent-foreground: #fdf3e3;
+  --sidebar-border: #3a2a22;
+  --sidebar-ring: #f08ba0;
+}
+
+.cake {
+  max-width: 480px;
+  margin: 32px 0;
+}
+.cake img {
+  width: 100%;
+  height: auto;
+  margin: 0;
+}
+.cake-dark,
+.dark .cake-light {
+  display: none;
+}
+.dark .cake-dark {
+  display: block;
+}
+
+/* The current page is told by its background alone. */
+.border-l-2 {
+  border-left-color: transparent !important;
+}
+/* One flat button instead of a box around a box. */
+.bg-black\/10:has(> button) {
+  background: transparent !important;
+}
+
+/* Tables: lines between rows only. */
+.prose .table-scroll th,
+.prose .table-scroll td {
+  border-width: 0 0 1px;
+  padding: 10px 16px 10px 0;
+  vertical-align: top;
+}
+.prose .table-scroll th {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.prose .table-scroll td:first-child code {
+  overflow-wrap: normal;
+  word-break: normal;
+}
