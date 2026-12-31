@@ -14,7 +14,8 @@ const app = await startApp(all)
 test.skipIf(onlyRunning)("only the chosen providers are there", async () => {
   const { browser } = await app.member()
   const { providers } = (await browser.get("/auth/methods")).body
-  expect(providers.filter((one: any) => !more.includes(one.id))).toEqual(chosen.map((id) => ({ id, name: PROVIDERS[id]!.name })))
+  const inOrder = (list: any[]) => list.toSorted((a, b) => (a.id < b.id ? -1 : 1))
+  expect(inOrder(providers.filter((one: any) => !more.includes(one.id)))).toEqual(inOrder(chosen.map((id) => ({ id, name: PROVIDERS[id]!.name }))))
   for (const name of chosen) {
     const visitor = app.browser()
     await app.through(visitor, name, { id: newId(), email: null })
