@@ -130,30 +130,58 @@ test("choosing passwords is slow work for the server, so it is counted", async (
   }
 })
 
-test("an inbox gets at most five mails an hour of each kind, whoever asks", async () => {
-  const { email: known, browser } = await app.member() // one sign-up mail so far
+/** How many mails with this in them have come to an address since. */
+const came = async (email: string, words: string, since: number) => {
+  await Bun.sleep(300)
+  return app.mail.mails.slice(since).filter((mail) => mail.to === email && mail.text.includes(words)).length
+}
+
+test("an inbox gets at most five mails an hour of each kind, and the answer never tells", async () => {
+  const { email: known, browser } = await app.member()
   const unknown = newEmail()
-  await app.browser().post("/auth/sign-up", { email: unknown })
   for (const email of [known, unknown]) {
-    const ask = async (path: string, as = email) => (await app.browser().post(path, { email: as })).status
-    expect([await ask("/auth/sign-up"), await ask("/auth/sign-up"), await ask("/auth/sign-up"), await ask("/auth/sign-up")]).toEqual([200, 200, 200, 200])
-    expect(await ask("/auth/sign-up", email.toUpperCase())).toBe(429)
-    // Someone else used the sign-ups up; the owner's way back in must stay open.
     const since = app.mail.mails.length
+    const ask = async (path: string, as = email) => (await app.browser().post(path, { email: as })).status
+    for (let i = 0; i < 7; i++) expect(await ask("/auth/sign-up", i % 2 ? email : email.toUpperCase())).toBe(200)
     for (let i = 0; i < 7; i++) expect(await ask("/auth/reset-password")).toBe(200)
     for (let i = 0; i < 5; i++) expect((await browser.post("/auth/email", { email })).status).toBe(200)
     expect((await browser.post("/auth/email", { email })).status).toBe(429)
-    await Bun.sleep(300)
-    const resets = app.mail.mails.slice(since).filter((mail) => mail.to === email && linkIn(mail)?.page.includes("reset"))
-    expect(resets).toHaveLength(email === known ? 5 : 0)
+    const isKnown = email === known
+    expect([await came(email, "/reset-password/finish#", since), await came(email, "/sign-up/finish#", since), await came(email, "/change-email/finish#", since)])
+      .toEqual(isKnown ? [5, 0, 0] : [0, 5, 5])
+    expect(await came(email, `${app.origin}/sign-in`, since)).toBe(isKnown ? 5 : 0)
   }
+})
+
+test("sign-ups asked for while someone else has the address do not use up the owner's", async () => {
+  const email = newEmail()
+  const squatter = app.browser()
+  await app.through(squatter, "discord", { id: newId(), email })
+  const since = app.mail.mails.length
+  for (let i = 0; i < 5; i++) await app.browser().post("/auth/sign-up", { email })
+  expect(await came(email, `${app.origin}/sign-in`, since)).toBe(5)
+  await squatter.delete("/auth/user")
+  const { token } = await app.link(app.browser(), "/auth/sign-up", email)
+  expect((await app.browser().post("/auth/sign-up/finish", { token, password: PASSWORD })).status).toBe(200)
+})
+
+test("a finished reset makes room for the next one", async () => {
+  const { email } = await app.member()
+  const since = app.mail.mails.length
+  for (let i = 0; i < 5; i++) await app.browser().post("/auth/reset-password", { email })
+  expect(await came(email, "/reset-password/finish#", since)).toBe(5)
+  const { token } = linkIn(app.mail.mails.findLast((mail) => mail.to === email)!)!
+  expect((await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
+  await app.link(app.browser(), "/auth/reset-password", email)
 })
 
 test("nobody can use up someone's resets before there is an account, nor their change of email", async () => {
   const email = newEmail()
   for (let i = 0; i < 6; i++) await app.browser().post("/auth/reset-password", { email })
   const [stranger, owner] = [(await app.member()).browser, app.browser()]
+  const since = app.mail.mails.length
   for (let i = 0; i < 6; i++) await stranger.post("/auth/email", { email })
+  expect(await came(email, "/change-email/finish#", since)).toBe(5)
   await app.through(owner, "github", { id: newId(), email: null })
   const { token } = await app.link(owner, "/auth/email", email)
   expect((await owner.post("/auth/email/finish", { token })).status).toBe(200)

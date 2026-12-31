@@ -260,6 +260,17 @@ describe("an email that has an account already", () => {
     expect((await browser.delete("/auth/identities/gitlab")).status).toBe(200)
   })
 
+  test.skipIf(onlyRunning)("nor is another company's Microsoft", async () => {
+    const own = await startApp()
+    const browser = own.browser()
+    await own.through(browser, "github", { id: newId(), email: null })
+    await own.through(browser, "microsoft", { id: newId(), email: null }, { link: true })
+    await own.restart({ MICROSOFT_TENANT: "99999999-2222-3333-4444-555555555555" })
+    expect((await browser.delete("/auth/identities/github")).body.error?.code).toBe("last_way_in")
+    await own.restart({ MICROSOFT_TENANT: "11111111-2222-3333-4444-555555555555" })
+    expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+  })
+
   test.skipIf(onlyRunning)("one setting turns it off", async () => {
     const strict = await startApp({ AUTH_LINK_BY_EMAIL: "off" })
     const { email } = await strict.member()
