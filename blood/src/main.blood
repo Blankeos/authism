@@ -25,16 +25,42 @@ priv layer Site: http.App {
     fn handle(mut _req: http.Request) -> http.Response { http.Response.status(404) }
 }
 
-priv layer Work(page: str): http.WorkerHandler needs { Desk, Peers } {
+/// The demo's pages, when this runs beside them. Your own app brings its own.
+priv const PAGES: str = "../demo/site"
+priv struct Page { name: str, kind: str, bytes: Vec<u8> }
+
+priv fn read_pages() -> Vec<Page> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pages: Vec<Page> = []
+    if !std.sys.Fs.exists(PAGES)? { return pages }
+    for file in std.sys.Fs.list(PAGES)? {
+        let name = file.name.clone()
+        let kind = if name.ends_with(".html") { "text/html; charset=utf-8" } else if name.ends_with(".js") { "text/javascript; charset=utf-8" } else if name.ends_with(".css") { "text/css; charset=utf-8" } else if name.ends_with(".woff2") { "font/woff2" } else { "text/plain; charset=utf-8" }
+        pages.push(Page { bytes: std.sys.Fs.read("$PAGES/$name")?, name: "/$name", kind })
+    }
+    pages
+}
+
+/// Whatever isn't one of the files is a page's address, and app.js knows which.
+priv fn page_at(pages: Vec<Page>, path: str) -> http.Response {
+    for wanted in [path.clone(), "/index.html"] {
+        for page in pages {
+            if page.name == wanted {
+                return http.Response.bytes(200, page.bytes.clone()).with_content_type(page.kind)
+                    .with_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+                    .with_header("Referrer-Policy", "no-referrer")
+                    .with_header("X-Content-Type-Options", "nosniff")
+            }
+        }
+    }
+    http.Response.status(404)
+}
+
+priv layer Work(pages: Vec<Page>): http.WorkerHandler needs { Desk, Peers } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let path = std.text.from_utf8_lossy(req.path())
         if path == "/auth" || path.starts_with("/auth/") { return .Reply(Desk.ask(req.clone(), Peers.of(meta.conn_id))) }
         if req.method() != .Get && req.method() != .Head { return .Reply(http.Response.status(404)) }
-        .Reply(http.Response.text(200, page.clone())
-            .with_content_type("text/html; charset=utf-8")
-            .with_header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
-            .with_header("Referrer-Policy", "no-referrer")
-            .with_header("X-Content-Type-Options", "nosniff"))
+        .Reply(page_at(pages, path))
     }
 }
 
@@ -54,7 +80,7 @@ priv fn serve(s: Settings) needs { sql.Db, Native, std.tasks.Tasks, std.sys.Host
     defer http.WorkerPool.release(move pool)
     let stop = std.sync.WaitFlag.new()
     defer std.sync.WaitFlag.close(move stop)
-    let page = std.text.from_utf8_lossy(whole_file({ mut out => Native.page(mut out).to_u64() }))
+    let pages = read_pages()?
 
     provide { Passwords.Live(std.tasks.Tasks.width()), Web.Live(AT_PROVIDERS), Later.Queue, Peers.Live, Desk.Live, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
         if s.confirm == .Off { std.sys.Stdio.eprintln("AUTH_CONFIRM_EMAIL is off: anyone can sign up with an address that isn't theirs.") }
@@ -64,7 +90,7 @@ priv fn serve(s: Settings) needs { sql.Db, Native, std.tasks.Tasks, std.sys.Host
         defer http.ServerHandle.release(move handle)
         std.sys.Stdio.eprintln("Authism is at ${s.url}, listening on port $port")
         scope {
-            let web = fork { provide { Work(page) } { pool.run() } }
+            let web = fork { provide { Work(pages) } { pool.run() } }
             let desks = std.Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             for _ in 0..AT_ONCE { desks.push_linear(fork { answer_all(s) }) }
             let mails = std.Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -111,8 +137,8 @@ priv fn open_and_serve(s: Settings) needs { Native, std.tasks.Tasks, std.sys.Hos
 
 pub fn main() -> u8 needs { std.sys.Host } {
     try {
-        let s = read_settings()?
         provide { Native, std.tasks.PoolTasks } {
+            let s = read_settings()?
             start_native()?
             open_and_serve(s)?
         }
