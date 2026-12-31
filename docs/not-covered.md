@@ -7,7 +7,7 @@ Passing the tests means these checks pass, not that nothing can go wrong.
 
 ## What was checked
 
-On 31 December 2026 the JavaScript version passed all 144 tests on PostgreSQL 17, and the 143 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 161 of 161 on PostgreSQL and 155 of 155 on SQLite. The Go version passed the same tests, and they caught 160 of 160 and 154 of 154.
+On 31 December 2026 the JavaScript version passed all 144 tests on PostgreSQL 17, and the 143 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 161 of 161 on PostgreSQL and 155 of 155 on SQLite. The Go version passed the same tests, and they caught 160 of 160 and 154 of 154. One of those, a deadlock at sign-up, depends on timing: a later run on a busy machine missed it once.
 
 Two reviews by AI agents found 18 problems. 17 are fixed, and one is [written down](/spec/unconfirmed) as a cost of leaving emails unconfirmed. A third attacked signing in with providers, and then the fixes. What it found is fixed, except for two things that are written down: [what linking by email costs](/spec/providers#what-this-costs), and a Microsoft setting in [the list](/provider-list).
 
