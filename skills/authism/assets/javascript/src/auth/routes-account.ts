@@ -8,10 +8,9 @@ import { mailChangeEmail, mailNotice } from "./mail"
 import { hashPassword } from "./password"
 import { askToConfirm, confirmFirst, emailTaken, needMail } from "./routes-email"
 import {
-  clearSession, currentUser, endEverything, holdUser, makeSession, needFreshUser, needUser, showSession, showUser, signIn, signOut,
+  clearSession, currentUser, endEverything, holdUser, makeSession, mustProve, needFreshUser, needUser, showSession, showUser, signIn, signOut,
 } from "./sessions"
 import { isOn, nameOf } from "./providers"
-import { mustConfirm } from "./settings"
 import { needEmail, needGoodPassword } from "./words"
 
 export const accountRoutes = new Hono<Env>()
@@ -64,12 +63,14 @@ accountRoutes.delete("/sessions/:id", async (c) => {
 accountRoutes.post("/password", async (c) => {
   const { password } = readFields(c, "password")
   const current = await needFreshUser(c)
-  if (mustConfirm && !current.user.email_confirmed_at) {
+  const { email } = current.user
+  if (!email) throw new Refusal(409, "no_email", "Add an email first. A password needs one to go with it.")
+  if (mustProve(current.user)) {
     // A new session here would keep an unproven account open for good.
     await askToConfirm(c, current.user)
     throw confirmFirst()
   }
-  needGoodPassword(password, current.user.email)
+  needGoodPassword(password, email)
   const password_hash = await hashPassword(password)
 
   const { user, made } = await db.transaction().execute(async (tx) => {
@@ -106,7 +107,10 @@ accountRoutes.post("/email/finish", async (c) => {
       const old = await holdUser(tx, current)
       await useLink(tx, token, "change_email")
       const user = await tx
-        .updateTable("auth_user").set({ email: link.email, email_confirmed_at: now() }).where("id", "=", old.id).returningAll()
+        .updateTable("auth_user")
+        // The first address of an account was nobody else's before. Any other one leaves things as they were.
+        .set({ email: link.email, email_confirmed_at: now(), ...(!old.email && { from_mail: 1 }) })
+        .where("id", "=", old.id).returningAll()
         .executeTakeFirstOrThrow()
       await endEverything(tx, user.id)
       return { old, user, made: await makeSession(tx, c, user.id) }
@@ -141,7 +145,8 @@ accountRoutes.delete("/identities/:provider", async (c) => {
     if (!user.password_hash && !linked.some((one) => one.provider !== provider && isOn(one.provider)))
       throw new Refusal(409, "last_way_in", "This is your only way to sign in. Set a password first.")
     await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).where("provider", "=", provider).execute()
-    // Whoever linked it may be signed in too, and would link it again.
+    // Whoever linked it may be signed in too, and would link it again. Or it would link itself.
+    await tx.updateTable("auth_user").set({ auto_link: 0 }).where("id", "=", user.id).execute()
     await endEverything(tx, user.id, current.session.id)
     return user
   })

@@ -41,6 +41,13 @@ export function cleanName(name: unknown): string | null {
   return [...name.replace(/\p{Cc}/gu, "").trim()].slice(0, 100).join("").trim() || null
 }
 
+/** Only what is safe to put in an <img>. */
+export function cleanPicture(address: unknown): string | null {
+  if (typeof address !== "string" || address.length > 2048 || !URL.canParse(address)) return null
+  const url = new URL(address)
+  return url.protocol === "https:" && !url.username ? url.href : null
+}
+
 function refuse(code: string, message: string): never {
   throw new Refusal(400, code, message)
 }

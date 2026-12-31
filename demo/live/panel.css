@@ -4,6 +4,8 @@
 #live pre, #live code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.55 }
 #live pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
 #live section { border: 0; padding: 0; gap: 8px }
+/* A long path must not push the page wider than the phone. */
+#live > div, #live section { grid-template-columns: minmax(0, 1fr) }
 #live [hidden] { display: none }
 #live h3 { margin: 0; font-size: 14px; color: var(--quiet) }
 #live button { background: var(--page) }

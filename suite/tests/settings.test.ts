@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { PASSWORD, linkIn, newEmail, onlyRunning, startApp, tryToStart } from "../lib/harness"
+import { NO_PROVIDERS, PASSWORD, linkIn, newEmail, onlyRunning, startApp, tryToStart } from "../lib/harness"
 
 /** An app on https, where pretend providers are not allowed. */
-const HTTPS = { AUTH_URL: "https://app.example.com", GOOGLE_ISSUER: undefined, GITHUB_URL: undefined, GITHUB_API_URL: undefined }
+const HTTPS = { AUTH_URL: "https://app.example.com", AUTH_TEST_PROVIDERS: undefined }
 
 describe.skipIf(onlyRunning)("settings", () => {
   test("half a setting, or a dangerous one, stops the server and is named", async () => {
@@ -24,10 +24,15 @@ describe.skipIf(onlyRunning)("settings", () => {
       ["SMTP_PASSWORD", { SMTP_USER: "someone" }],
       ["SMTP_TLS", { SMTP_HOST: "smtp.example.com" }],
       ["SMTP_TLS", { SMTP_TLS: "maybe" }],
-      ["GOOGLE_ISSUER", { GOOGLE_ISSUER: "https://evil.example" }],
-      ["GITHUB_API_URL", { GITHUB_API_URL: "http://127.0.0.1.evil.example/api" }],
-      ["GOOGLE_ISSUER", { ...HTTPS, GOOGLE_ISSUER: "http://127.0.0.1:1" }],
-      ["GITHUB_URL", { ...HTTPS, GITHUB_URL: "http://127.0.0.1:1" }],
+      ["AUTH_LINK_BY_EMAIL", { AUTH_LINK_BY_EMAIL: "yes" }],
+      ["COGNITO_DOMAIN", { COGNITO_DOMAIN: undefined }],
+      ["COGNITO_DOMAIN", { COGNITO_DOMAIN: "evil.example/?x=" }],
+      ["APPLE_PRIVATE_KEY", { APPLE_PRIVATE_KEY: "google-secret-0123456789" }],
+      ["MICROSOFT_TENANT", { MICROSOFT_TENANT: "acme.example.com" }],
+      ["OIDC_ISSUER", { OIDC_ISSUER: "http://id.example.com" }],
+      ["AUTH_TEST_PROVIDERS", { AUTH_TEST_PROVIDERS: "https://evil.example" }],
+      ["AUTH_TEST_PROVIDERS", { AUTH_TEST_PROVIDERS: "http://127.0.0.1.evil.example" }],
+      ["AUTH_TEST_PROVIDERS", { ...HTTPS, AUTH_TEST_PROVIDERS: "http://127.0.0.1:1" }],
       ["AUTH_TRUSTED_PROXIES", { AUTH_TRUSTED_PROXIES: "yes" }],
       ["AUTH_TOKEN_KEY", { AUTH_TOKEN_KEY: "c2hvcnQ=" }],
       ["AUTH_TOKEN_AUDIENCE", { AUTH_TOKEN_AUDIENCE: undefined }],
@@ -69,10 +74,9 @@ describe.skipIf(onlyRunning)("settings", () => {
   })
 
   test("what is not set up is off, and says so", async () => {
-    const off = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE"]
-    const app = await startApp(Object.fromEntries(off.map((k) => [k, undefined])))
+    const app = await startApp({ ...NO_PROVIDERS, AUTH_TOKEN_KEY: undefined, AUTH_TOKEN_AUDIENCE: undefined })
     const browser = app.browser()
-    expect((await browser.get("/auth/methods")).body).toMatchObject({ google: false, github: false })
+    expect((await browser.get("/auth/methods")).body).toMatchObject({ providers: [] })
     for (const provider of ["google", "github"]) {
       const answer = await browser.post(`/auth/${provider}/start`)
       expect([answer.status, answer.body.error.code]).toEqual([404, "method_off"])

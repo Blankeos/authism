@@ -26,6 +26,7 @@
         { "label": "Add it to your app", "path": "/add" },
         { "label": "JavaScript", "path": "/javascript" },
         { "label": "Rust", "path": "/rust" },
+        { "label": "Providers", "path": "/provider-list" },
         { "label": "Your frontend", "path": "/frontend" },
         { "label": "JWT add-on", "path": "/tokens" },
         { "label": "Test your app", "path": "/testing" }
@@ -42,7 +43,8 @@
         { "label": "Requests and answers", "path": "/spec/requests" },
         { "label": "Sessions and cookies", "path": "/spec/sessions" },
         { "label": "Endpoints", "path": "/spec/endpoints" },
-        { "label": "Google and GitHub", "path": "/spec/providers" },
+        { "label": "Signing in with a provider", "path": "/spec/providers" },
+        { "label": "The provider file", "path": "/spec/provider-data" },
         { "label": "Mail", "path": "/spec/mail" },
         { "label": "Limits", "path": "/spec/limits" },
         { "label": "Races", "path": "/spec/races" }

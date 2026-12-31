@@ -2,7 +2,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { type SessionRow, type Tx, type UserRow, db, now } from "./db"
 import { type Ctx, Refusal, addressOf } from "./http"
 import { hashSecret, newId, newSecret } from "./secrets"
-import { settings } from "./settings"
+import { mustConfirm, settings } from "./settings"
 
 const HOUR = 3600
 const DAY = 24 * HOUR
@@ -86,6 +86,10 @@ export async function holdUser(tx: Tx, { user, session }: Current): Promise<User
 /** Headers arrive as one character per byte. What is not UTF-8 becomes U+FFFD. */
 const readUserAgent = (raw: string | undefined) => (raw ? [...Buffer.from(raw, "latin1").toString("utf8")].slice(0, 400).join("") : null)
 
+/** An address somebody typed, that nobody proved. An account without an email has nothing to prove. */
+export const isUnproven = (user: UserRow): user is UserRow & { email: string } => user.email !== null && user.email_confirmed_at === null
+export const mustProve = (user: UserRow): user is UserRow & { email: string } => mustConfirm && isUnproven(user)
+
 /** Undefined when the email has an account already: the unique column decides between two at once. */
 export function addUser(tx: Tx, user: Omit<UserRow, "id" | "created_at" | "updated_at">) {
   const time = now()
@@ -132,14 +136,14 @@ async function deleteSession(c: Ctx) {
 }
 
 /**
- * Every session, except perhaps this one, and every link: whoever held one is out. While nobody has
- * proven the address its reset links stay: they are how the real owner of the inbox gets in.
+ * Every session, except perhaps this one, and every link: whoever held one is out. Until a mailed link
+ * made the account or took it back, its reset links stay: they are how the owner of the inbox gets in.
  */
 export async function endEverything(tx: Tx, userId: string, except = "") {
   await tx.deleteFrom("auth_session").where("user_id", "=", userId).where("id", "!=", except).execute()
-  const { email_confirmed_at } = await tx.selectFrom("auth_user").select("email_confirmed_at").where("id", "=", userId).executeTakeFirstOrThrow()
+  const user = await tx.selectFrom("auth_user").selectAll().where("id", "=", userId).executeTakeFirstOrThrow()
   let links = tx.deleteFrom("auth_token").where("user_id", "=", userId)
-  if (!email_confirmed_at) links = links.where("purpose", "!=", "reset_password")
+  if (!user.from_mail) links = links.where("purpose", "!=", "reset_password")
   await links.execute()
 }
 
@@ -160,6 +164,7 @@ export async function showUser(user: UserRow) {
     email: user.email,
     email_confirmed: user.email_confirmed_at !== null,
     name: user.name,
+    picture: user.picture,
     created_at: user.created_at,
     has_password: user.password_hash !== null,
     providers: identities.map((identity) => identity.provider),

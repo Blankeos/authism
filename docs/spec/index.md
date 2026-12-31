@@ -18,7 +18,8 @@ Everything an implementation needs, in any language, with no need to read anothe
 | [Requests and answers](/spec/requests) | Checks on every request, error codes, the shape of a user |
 | [Sessions and cookies](/spec/sessions) | Cookie names, how long a session lives, what *fresh* means |
 | [Endpoints](/spec/endpoints) | Every path under `/auth`, step by step |
-| [Google and GitHub](/spec/providers) | Going there, coming back, linking |
+| [Signing in with a provider](/spec/providers) | Going there, coming back, linking |
+| [The provider file](/spec/provider-data) | What each provider needs, as data |
 | [Mail](/spec/mail) | Which mails, to whom, holding what |
 | [Limits](/spec/limits) | What is counted, and how to find the caller's address |
 | [Races](/spec/races) | Two requests at the same moment |

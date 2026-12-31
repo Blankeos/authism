@@ -1,4 +1,4 @@
-// Starts the server under test with an empty database and pretend mail, Google and GitHub.
+// Starts the server under test with an empty database, pretend mail and pretend providers.
 import { SQL } from "bun"
 import { afterAll } from "bun:test"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
@@ -6,7 +6,7 @@ import net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { MailServer, linkIn } from "./mail"
-import { CLIENTS, Providers } from "./providers"
+import { type Person, Providers, providerSettings } from "./providers"
 
 export { linkIn } from "./mail"
 export type { Person } from "./providers"
@@ -18,10 +18,12 @@ const DATABASE = process.env.AUTHISM_DATABASE ?? "sqlite"
 const HAS_ENV_FILE = existsSync(join(FOLDER, ".env"))
 /** Every name in references/settings.md but PORT. */
 const SETTINGS = [
-  "DATABASE_URL", "AUTH_URL", "AUTH_CONFIRM_EMAIL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET",
+  "DATABASE_URL", "AUTH_URL", "AUTH_CONFIRM_EMAIL", "AUTH_LINK_BY_EMAIL", ...Object.keys(providerSettings("")),
   "SMTP_HOST", "SMTP_FROM", "SMTP_PORT", "SMTP_TLS", "SMTP_USER", "SMTP_PASSWORD", "AUTH_TRUSTED_PROXIES",
-  "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE", "HOST", "GOOGLE_ISSUER", "GITHUB_URL", "GITHUB_API_URL",
+  "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE", "HOST",
 ]
+/** Every provider off. */
+export const NO_PROVIDERS = Object.fromEntries(Object.keys(providerSettings("")).map((name) => [name, undefined]))
 /** A server that is running already, instead of a command. */
 const RUNNING = process.env.AUTHISM_URL
 
@@ -47,13 +49,7 @@ function settings(port: number, database: string, mail: MailServer, providers: P
     PORT: String(port),
     AUTH_URL: `http://localhost:${port}`,
     AUTH_TRUSTED_PROXIES: "1",
-    GOOGLE_CLIENT_ID: CLIENTS.google.id,
-    GOOGLE_CLIENT_SECRET: CLIENTS.google.secret,
-    GOOGLE_ISSUER: providers.url,
-    GITHUB_CLIENT_ID: CLIENTS.github.id,
-    GITHUB_CLIENT_SECRET: CLIENTS.github.secret,
-    GITHUB_URL: providers.url,
-    GITHUB_API_URL: `${providers.url}/api`,
+    ...providerSettings(providers.url),
     SMTP_HOST: "127.0.0.1",
     SMTP_PORT: String(mail.port),
     SMTP_TLS: "none",
@@ -115,7 +111,7 @@ export class App {
   }
 
   leaked() {
-    return [...this.secrets].filter((s) => this.output.includes(s))
+    return [...this.secrets, ...this.providers.secrets].filter((s) => this.output.includes(s))
   }
 
   /** The same database, started again with other settings. */
@@ -168,8 +164,8 @@ export class App {
     return link
   }
 
-  /** Goes through Google or GitHub as `person`, and returns the callback's answer. */
-  async through(browser: Browser, provider: "google" | "github", person: Person, body: object = {}) {
+  /** Goes through a provider as `person`, and returns the callback's answer. */
+  async through(browser: Browser, provider: string, person: Person = {}, body: object = {}) {
     const start = await browser.post(`/auth/${provider}/start`, body)
     if (start.status !== 200) throw new Error(`Start answered ${start.status} ${start.text}`)
     return browser.visit(this.providers.approve(start.body.url, person))
@@ -184,8 +180,6 @@ export class App {
     return this.db`SELECT * FROM auth_session WHERE user_id = ${userId}`
   }
 }
-
-type Person = import("./providers").Person
 
 /** A browser: keeps cookies, and says where a request comes from like a real one. */
 export class Browser {

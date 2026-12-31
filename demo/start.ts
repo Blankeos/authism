@@ -2,7 +2,7 @@
 //
 // Your browser ──▶ this file ──▶ the backend, unchanged
 //                     ├── the pages, plus the live panel
-//                     └── pretend Google, GitHub and mail
+//                     └── pretend providers and mail
 //
 // The panel and everything pretend live here, in front of the backend and never inside it. A backend
 // has no switch for them, and refuses pretend providers unless it runs on this machine without https.
@@ -12,7 +12,7 @@ import net from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { type Mail, MailServer } from "../suite/lib/mail"
-import { CLIENTS, Providers } from "../suite/lib/providers"
+import { PROVIDERS, Providers, providerSettings } from "../suite/lib/providers"
 import { providerPage } from "./live/provider"
 import { type SeenCookie, shortenBody, shortenCookie, shortenText } from "./live/shorten"
 
@@ -39,6 +39,10 @@ const port = await firstFree(Number(process.env.DEMO_PORT) || 4420)
 const backendPort = await firstFree(0)
 const origin = `http://localhost:${port}`
 
+/** `DEMO_PROVIDERS=all`, or a few by name. These show each kind: sure of the email, sometimes sure, and never telling it. */
+const wanted = process.env.DEMO_PROVIDERS || "google,github,roblox"
+const shown = wanted === "all" ? Object.keys(PROVIDERS) : wanted.split(",")
+for (const one of shown) if (!Object.hasOwn(PROVIDERS, one)) stop(`There is no provider "${one}". Try: ${Object.keys(PROVIDERS).join(", ")}`)
 const providers = await new Providers().start()
 providers.page = providerPage(providers)
 const mail = await new MailServer().start()
@@ -48,7 +52,7 @@ const database = new Database(join(scratch, "demo.db"), { create: true })
 database.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000")
 database.exec(readFileSync(join(root, "schema/sqlite.sql"), "utf8"))
 
-// ---- The backend, with its own settings: only AUTH_CONFIRM_EMAIL is yours ---------------------------------
+// ---- The backend, with its own settings: only AUTH_CONFIRM_EMAIL and AUTH_LINK_BY_EMAIL are yours ---------------------------------
 
 const { PATH = "", HOME = "" } = process.env
 const backend = Bun.spawn(["sh", "-c", `exec ${language.run}`], {
@@ -62,10 +66,9 @@ const backend = Bun.spawn(["sh", "-c", `exec ${language.run}`], {
     AUTH_URL: origin,
     AUTH_TRUSTED_PROXIES: "1",
     AUTH_CONFIRM_EMAIL: process.env.AUTH_CONFIRM_EMAIL || "on",
+    AUTH_LINK_BY_EMAIL: process.env.AUTH_LINK_BY_EMAIL || "on",
     DATABASE_URL: `file:${join(scratch, "demo.db")}`,
-    GOOGLE_CLIENT_ID: CLIENTS.google.id, GOOGLE_CLIENT_SECRET: CLIENTS.google.secret, GOOGLE_ISSUER: providers.url,
-    GITHUB_CLIENT_ID: CLIENTS.github.id, GITHUB_CLIENT_SECRET: CLIENTS.github.secret,
-    GITHUB_URL: providers.url, GITHUB_API_URL: `${providers.url}/api`,
+    ...Object.fromEntries(Object.entries(providerSettings(providers.url)).filter(([name]) => name === "AUTH_TEST_PROVIDERS" || shown.some((one) => name.startsWith(`${one.toUpperCase()}_`)))),
     SMTP_HOST: "127.0.0.1", SMTP_PORT: String(mail.port), SMTP_TLS: "none", SMTP_FROM: "Authism demo <demo@example.com>",
   },
 })
@@ -207,7 +210,7 @@ function live(req: Request, name: string, server: Bun.Server<undefined>): Respon
       start(controller) {
         mine = controller
         listeners.set(mine, browserOf(req))
-        mine.enqueue(`event: start\ndata: ${JSON.stringify({ run, language: language.name, history: history.map((one) => seenFrom(browserOf(req), one)) })}\n\n`)
+        mine.enqueue(`event: start\ndata: ${JSON.stringify({ run, language: language.name, providers: Object.fromEntries(Object.entries(PROVIDERS).map(([id, { name }]) => [id, name])), history: history.map((one) => seenFrom(browserOf(req), one)) })}\n\n`)
       },
       cancel: () => void listeners.delete(mine),
     })
@@ -245,7 +248,7 @@ console.log(`
 
   Open  ${origin}/sign-up
 
-  Google, GitHub and mail are pretend. Everything is deleted when you stop it with Ctrl+C.
+  Providers and mail are pretend. Everything is deleted when you stop it with Ctrl+C.
 `)
 
 function stop(why: string): never {

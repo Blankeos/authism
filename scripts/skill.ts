@@ -12,9 +12,11 @@ const NOT_FOR_AGENTS = ["index.mdx", "start.md", "add.md"]
 /** What an agent copies or runs. Everything else stays in the repo. */
 const ASSETS = ["data", "demo/site", "schema", "suite", "javascript", "rust"]
 const LEAVE_OUT = /(^|\/)(node_modules|bun\.lock|target|Cargo\.lock|\.DS_Store|suite\/README\.md|rust\/README\.md)(\/|$)|\.db|\/figtree-/
-/** A long list, wanted beside the code that reads it. The skill holds it only there. */
-const LIST = "data/common-passwords.txt"
-const LISTS_IN_CODE = ["javascript", "rust"].map((language) => `${language}/src/auth/common-passwords.txt`)
+/** Wanted beside the code that reads it, in every language. The skill holds it only there. */
+const DATA = ["data/common-passwords.txt", "data/providers.json"]
+const besideCode = (path: string) => ["javascript", "rust"].map((language) => path.replace("data", `${language}/src/auth`))
+/** Its table is made from the provider file. */
+const PROVIDER_PAGE = "docs/provider-list.md"
 
 const read = (path: string) => readFileSync(join(root, path), "utf8")
 const filesIn = (folder: string): string[] =>
@@ -24,10 +26,30 @@ const filesIn = (folder: string): string[] =>
     return statSync(join(root, path)).isDirectory() ? filesIn(path) : [path]
   }).sort()
 
+type Entry = {
+  name: string; settings?: Record<string, { default?: string }>;
+  about: { proves_email: string; why: string; setup?: string; docs: string[]; checked: string; tried: boolean | string }
+}
+/** The page with one row for each provider. */
+function withTable() {
+  const providers: Record<string, Entry> = JSON.parse(read("data/providers.json"))
+  const rows = Object.entries(providers).filter(([id]) => id !== "oidc").map(([id, { name, settings = {}, about }]) => {
+    const say = (what: string, parts: string[]) => parts.length && `${what} ${parts.map((part) => `\`${`${id}_${part}`.toUpperCase()}\``).join(", ")}.`
+    const parts = Object.keys(settings)
+    const optional = (part: string) => settings[part]!.default !== undefined
+    const know = [about.why, say("Also needs", parts.filter((part) => !optional(part))), say("May have", parts.filter(optional)), about.setup]
+    const code = (text: string) => text.replace(/(?<!`)\b([a-z]+(_[a-z]+)+|[A-Z]+(_[A-Z]+)+)\b/g, "`$1`")
+    const docs = about.docs.find((url) => !url.includes("/.well-known/")) ?? about.docs[0]
+    return `| [${name}](${docs}) | \`${id}\` | ${code(about.proves_email)} | ${code(know.filter(Boolean).join(" "))} | ${about.checked} | ${about.tried || "no"} |`
+  })
+  const table = ["| Provider | Id | Proves the email | Good to know | Checked | Tried |", "|---|---|---|---|---|---|", ...rows].join("\n")
+  return read(PROVIDER_PAGE).replace(/(\[\/\/\]: # \(providers\)\n)[\s\S]*?(\[\/\/\]: # \(end\))/, (_, start: string, end: string) => `${start}\n${table}\n\n${end}`)
+}
+
 type Page = { source: string; route: string; name: string; title: string; description: string; body: string }
 const pages: Page[] = filesIn("docs").filter((path) => /\.mdx?$/.test(path)).map((path) => {
   const source = relative("docs", path)
-  const [, head = "", body = ""] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(read(path)) ?? []
+  const [, head = "", body = ""] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(path === PROVIDER_PAGE ? withTable() : read(path)) ?? []
   const field = (key: string) => new RegExp(`^${key}: (.+)$`, "m").exec(head)?.[1] ?? ""
   const route = "/" + source.replace(/\.mdx?$/, "").replace(/(^|\/)index$/, "")
   return { source, route, name: route.split("/").at(-1)! + ".md", title: field("title"), description: field("description"), body: body.trim() }
@@ -42,7 +64,7 @@ function links(text: string, from: string, up: string) {
     if (inRepo) {
       if (!existsSync(join(root, inRepo))) problems.push(`${from} links to ${inRepo}, which is not in the repo`)
       if (!ASSETS.some((asset) => `${inRepo}/`.startsWith(`${asset}/`))) return whole
-      return `](${up}assets/${inRepo === LIST ? LISTS_IN_CODE[0] : inRepo})`
+      return `](${up}assets/${DATA.includes(inRepo) ? besideCode(inRepo)[0] : inRepo})`
     }
     if (!target.startsWith("/") || target === "/llms.txt") return whole
     const [path = "", anchor] = target.split("#")
@@ -65,7 +87,7 @@ function section(route: string, heading: string) {
 const BLOCKS: Record<string, () => string> = {
   add: () => section("/add", "Steps"),
   confirm: () => section("/add", "Turn on email confirmation"),
-  providers: () => section("/add", "Google and GitHub"),
+  providers: () => section("/add", "Providers"),
   proxy: () => section("/add", "Behind a proxy"),
   rows: () => section("/add", "Rows from before"),
   port: () => section("/porting", "Steps"),
@@ -82,8 +104,9 @@ for (const page of references) {
   const text = links(page.body, `docs/${page.source}`, "../")
   out[`${skill}/references/${page.name}`] = `# ${page.title}\n\n${text}\n`
 }
-for (const path of LISTS_IN_CODE) out[path] = out[`${skill}/assets/${path}`] = read(LIST)
-for (const path of ASSETS.flatMap(filesIn)) if (path !== LIST && !LISTS_IN_CODE.includes(path)) out[`${skill}/assets/${path}`] = pointers(read(path))
+for (const from of DATA) for (const to of besideCode(from)) out[to] = out[`${skill}/assets/${to}`] = read(from)
+out[PROVIDER_PAGE] = withTable()
+for (const path of ASSETS.flatMap(filesIn)) if (!DATA.includes(path) && !DATA.flatMap(besideCode).includes(path)) out[`${skill}/assets/${path}`] = pointers(read(path))
 // SKILL.md is written by hand, apart from the blocks between its markers.
 out[`${skill}/SKILL.md`] = read(`${skill}/SKILL.md`).replace(
   /(<!-- from the docs: (\w+) -->\n)[\s\S]*?(<!-- end -->)/g,

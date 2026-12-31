@@ -25,17 +25,14 @@ test("a reset changes the password and signs everyone out", async () => {
   await app.mail.wait(email, since)
 })
 
-test("someone who only used Google adds a password this way", async () => {
-  const email = newEmail()
-  const google = app.browser()
-  await app.through(google, "google", { id: newId(), email })
+test("a reset leaves what the owner linked, and names it", async () => {
+  const { email } = await app.member()
+  await app.through(app.browser(), "github", { id: newId(), email })
   const { token } = await app.link(app.browser(), "/auth/reset-password", email)
   const since = app.mail.mails.length
-  await app.browser().post("/auth/reset-password/finish", { token, password: PASSWORD })
-  // An earlier holder of the address may have linked it.
-  expect((await app.mail.wait(email, since)).text).toContain("Google")
-  const browser = app.browser()
-  expect((await browser.signIn(email)).body.user).toMatchObject({ has_password: true, providers: ["google"] })
+  await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
+  expect((await app.mail.wait(email, since)).text).toContain("GitHub can still open this account")
+  expect((await app.browser().signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual(["github"])
 })
 
 test("an unknown address gets no mail", async () => {

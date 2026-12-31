@@ -7,13 +7,11 @@ Passing the tests means these checks pass, not that nothing can go wrong.
 
 ## What was checked
 
-On 31 December 2026 the JavaScript version passed all 98 tests on PostgreSQL 17, and the 97 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 129 of 129 on PostgreSQL and 124 of 124 on SQLite.
+On 31 December 2026 the JavaScript version passed all 144 tests on PostgreSQL 17, and the 143 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 161 of 161 on PostgreSQL and 155 of 155 on SQLite.
 
-The Rust version passed the same tests on both that day, and they caught 132 of 132 flaws on PostgreSQL and 126 of 126 on SQLite. An AI agent's review of it found 8 problems, all fixed.
+Two reviews by AI agents found 18 problems. 17 are fixed, and one is [written down](/spec/unconfirmed) as a cost of leaving emails unconfirmed. A third attacked signing in with providers, and then the fixes. What it found is fixed, except for two things that are written down: [what linking by email costs](/spec/providers#what-this-costs), and a Microsoft setting in [the list](/provider-list).
 
-Two reviews of the JavaScript version by AI agents found 18 problems. 17 are fixed, and one is [written down](/spec/unconfirmed) as a cost of leaving emails unconfirmed.
-
-No person has audited it yet. Real Google, GitHub and mail servers are played by pretend ones.
+No person has audited it yet. Pretend servers play the providers and the mail: [no provider has been tried for real](/provider-list).
 
 ## What no test here can see
 

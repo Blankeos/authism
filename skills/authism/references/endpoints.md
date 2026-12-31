@@ -4,7 +4,7 @@ Anyone may call these, unless one says *signed in* or *[fresh](../references/ses
 
 | Endpoint | What it does |
 |---|---|
-| `GET /auth/methods` | `{"confirm_email": true, "mail": true, "google": true, "github": false}`. `mail`: reset and changing an email work. `confirm_email`: which kind of sign-up to show. |
+| `GET /auth/methods` | `{"confirm_email": true, "mail": true, "providers": [{"id": "google", "name": "Google"}]}`. `providers`: the ones that are on, in the order of [the file](../references/provider-data.md). `mail`: reset and changing an email work. `confirm_email`: which kind of sign-up to show. |
 | `GET /auth/session` | `{"user": …, "session": …}`, or `{"user": null, "session": null}` when signed out. |
 | `POST /auth/sign-up` | `{"email"}` → sends a link. With [confirmation off](../references/unconfirmed.md): `{"email", "password", "name"?}` → makes the account, signs in. |
 | `POST /auth/sign-up/finish` | `{"token", "password", "name"?}` → makes the account, signs in. |
@@ -21,8 +21,9 @@ Anyone may call these, unless one says *signed in* or *[fresh](../references/ses
 | `POST /auth/email/finish` | *Signed in.* `{"token"}` → changes the email. |
 | `DELETE /auth/user` | *Fresh.* Deletes the account. |
 | `POST /auth/:provider/start` | *Fresh, only to link.* `{"return_to"?, "link"?}` → `{"url"}` to go to. |
-| `GET /auth/:provider/callback` | *The browser that started.* Comes back from Google or GitHub. |
-| `DELETE /auth/identities/:provider` | *Fresh.* Unlinks Google or GitHub. |
+| `GET /auth/:provider/callback` | *The browser that started.* Comes back from the provider. |
+| `POST /auth/:provider/callback` | *Only a provider that [posts a form](../references/providers.md).* Leads to the line above. |
+| `DELETE /auth/identities/:provider` | *Fresh.* Unlinks a provider. |
 
 Without a session, *signed in* and *fresh* answer `401 signed_out`. Anything else under `/auth` is `404 not_found`.
 
@@ -47,15 +48,15 @@ Count the attempt ([limits](../references/limits.md)), then look up the user, th
 
 `POST /auth/reset-password` works like sign-up: answer first. Only a known address gets mail, with a `reset_password` token good for 1 hour. An account without a password gets one too: this is how it adds one.
 
-`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction, in this order, set the password if the token's address is still the account's (otherwise `invalid_token`), use the token up, delete **all** of the user's sessions and **all** of their tokens. An address proven [for the first time](../references/unconfirmed.md) also loses its linked identities here. Send the notice. It does **not** sign in. Answers `{"ok": true}`, and clears the session cookie.
+`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction, in this order, set the password if the token's address is still the account's (otherwise `invalid_token`), use the token up, delete **all** of the user's sessions and **all** of their tokens. If `from_mail` was 0, the account also [loses its identities](../references/providers.md#who-comes-in) here. Send the notice. It does **not** sign in. Answers `{"ok": true}`, and clears the session cookie.
 
 ## Change the password or email
 
-`POST /auth/password`: in one transaction set the hash, delete every session including this one, delete the user's tokens ([one exception](../references/unconfirmed.md)), and make a new session for this browser. Answers `{"user": …, "session": …}`. Send the notice.
+`POST /auth/password`: `409 no_email` when the account has none, since nobody could sign in with the password. Otherwise in one transaction set the hash, delete every session including this one, delete the user's tokens ([one exception](../references/unconfirmed.md)), and make a new session for this browser. Answers `{"user": …, "session": …}`. Send the notice.
 
 `POST /auth/email`: answers `{"ok": true}` first, like sign-up. A free address gets a `change_email` token (1 hour, with `user_id`). A taken one gets the "you already have an account" mail.
 
-`POST /auth/email/finish`: the token must belong to the signed-in user, otherwise `400 invalid_token`, and it stays usable for its owner. *Why signed in: when the new address was mistyped, a stranger holds the link, and could take the account with it.* In one transaction, in this order, update the user's row, use the token up, change the email, delete every session and token of the user, and make a new session. `409 email_taken` if the address got an account meanwhile. The notice goes to the **old** address. Answers `{"user": …, "session": …}`.
+`POST /auth/email/finish`: the token must belong to the signed-in user, otherwise `400 invalid_token`, and it stays usable for its owner. *Why signed in: when the new address was mistyped, a stranger holds the link, and could take the account with it.* In one transaction, in this order, update the user's row, use the token up, change the email, delete every session and token of the user, and make a new session. `409 email_taken` if the address got an account meanwhile. The notice goes to the **old** address, if there was one. Answers `{"user": …, "session": …}`.
 
 ## Sessions
 

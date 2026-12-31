@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { type App, type Browser, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp } from "../lib/harness"
+import { type App, type Browser, NO_PROVIDERS, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp } from "../lib/harness"
 
 const NO_MAIL = { SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_TLS: undefined, SMTP_FROM: undefined }
 const NOTHING = {
   ...NO_MAIL, AUTH_URL: undefined, AUTH_TRUSTED_PROXIES: undefined, AUTH_TOKEN_KEY: undefined, AUTH_TOKEN_AUDIENCE: undefined,
-  GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, GOOGLE_ISSUER: undefined,
-  GITHUB_CLIENT_ID: undefined, GITHUB_CLIENT_SECRET: undefined, GITHUB_URL: undefined, GITHUB_API_URL: undefined,
+  ...NO_PROVIDERS,
 }
 const codeOf = (answer: { status: number; body: any }) => [answer.status, answer.body?.error?.code]
 const errorIn = (answer: { headers: Headers }) => new URL(answer.headers.get("location")!, "http://localhost").searchParams.get("error")
@@ -29,7 +28,7 @@ describe.skipIf(onlyRunning)("with email confirmation off", () => {
     expect(await browser.user()).toMatchObject({ email, email_confirmed: false })
     expect((await app.browser().signIn(email)).body.user.email_confirmed).toBe(false)
 
-    expect((await browser.get("/auth/methods")).body).toEqual({ confirm_email: false, mail: false, google: false, github: false })
+    expect((await browser.get("/auth/methods")).body).toEqual({ confirm_email: false, mail: false, providers: [] })
     expect(codeOf(await browser.post("/auth/reset-password", { email }))).toEqual([404, "method_off"])
     expect(codeOf(await browser.post("/auth/email", { email: newEmail() }))).toEqual([404, "method_off"])
   })
@@ -146,14 +145,14 @@ describe.skipIf(onlyRunning)("turning confirmation on later", () => {
   })
 })
 
-describe.skipIf(onlyRunning).each(["off", "on"])("Google or GitHub with an address someone took, confirmation %s", (mode) => {
+describe.skipIf(onlyRunning).each(["off", "on"])("a provider with an address someone took, confirmation %s", (mode) => {
   test("never opens or joins that account", async () => {
     const app = await startApp({ AUTH_CONFIRM_EMAIL: "off" })
     const { email, id, browser: squatter } = await signUp(app)
     if (mode === "on") await app.restart({ AUTH_CONFIRM_EMAIL: "on" })
-    for (const provider of ["google", "github"] as const) {
+    for (const [provider, more] of [["google", { set: { "claims.hd": "example.com" } }], ["github", {}]] as const) {
       const owner = app.browser()
-      expect(errorIn(await app.through(owner, provider, { id: newId(), email }))).toBe("account_exists")
+      expect(errorIn(await app.through(owner, provider, { id: newId(), email, ...more }))).toBe("account_exists")
       expect(await owner.user()).toBeNull()
     }
     expect(await app.db`SELECT * FROM auth_identity WHERE user_id = ${id}`).toHaveLength(0)

@@ -4,7 +4,7 @@
 
 A small auth backend you copy into your app and keep, instead of a library you depend on. Your tables, your code, no auth package. The rules are the same in every language, and one set of tests checks them all.
 
-**What it does:** sign-up with a confirmed email, passwords, Google, GitHub, password reset, changing email, linking accounts, seeing and ending sessions, limits on guessing, and deleting the account. It is only a backend: bring any frontend.
+**What it does:** sign-up with a confirmed email, passwords, 34 providers such as Google, GitHub and Apple, password reset, changing email, linking accounts, seeing and ending sessions, limits on guessing, and deleting the account. It is only a backend: bring any frontend.
 
 | | |
 |---|---|
@@ -31,7 +31,7 @@ You need [Bun](https://bun.sh), and no keys or accounts:
 bun demo/start.ts
 ```
 
-Open http://localhost:4420/sign-up. Google, GitHub and mail are pretend. Beside each page you see the request, the answer, the cookie, and how deep into the cake it went.
+Open http://localhost:4420/sign-up. The providers and the mail are pretend. Beside each page you see the request, the answer, the cookie, and how deep into the cake it went.
 
 ## Use it
 

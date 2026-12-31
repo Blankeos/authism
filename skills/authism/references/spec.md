@@ -15,7 +15,8 @@ Everything an implementation needs, in any language, with no need to read anothe
 | [Requests and answers](../references/requests.md) | Checks on every request, error codes, the shape of a user |
 | [Sessions and cookies](../references/sessions.md) | Cookie names, how long a session lives, what *fresh* means |
 | [Endpoints](../references/endpoints.md) | Every path under `/auth`, step by step |
-| [Google and GitHub](../references/providers.md) | Going there, coming back, linking |
+| [Signing in with a provider](../references/providers.md) | Going there, coming back, linking |
+| [The provider file](../references/provider-data.md) | What each provider needs, as data |
 | [Mail](../references/mail.md) | Which mails, to whom, holding what |
 | [Limits](../references/limits.md) | What is counted, and how to find the caller's address |
 | [Races](../references/races.md) | Two requests at the same moment |

@@ -1,5 +1,5 @@
-// The page of the pretend Google and GitHub: pick who you are, no questions asked.
-import type { Person, Providers } from "../../suite/lib/providers"
+// The page of the pretend providers: pick who you are, no questions asked.
+import { PROVIDERS, type Person, type Providers } from "../../suite/lib/providers"
 
 const PEOPLE = [
   { name: "Alex Rivers", email: "alex@example.com" },
@@ -14,7 +14,9 @@ const idOf = (email: string) => String(new Bun.CryptoHasher("sha256").update(ema
 export function providerPage(providers: Providers) {
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url)
-    const name = url.pathname === "/authorize" ? "Google" : "GitHub"
+    const id = providers.whose(req.url)
+    if (!id) return new Response("?", { status: 404 })
+    const { name, email: tells, verified } = PROVIDERS[id]!
     if (req.method === "POST") {
       const form = await req.formData()
       if (form.has("cancel")) {
@@ -28,13 +30,13 @@ export function providerPage(providers: Providers) {
       const person: Person = { id: idOf(email), email, name: known?.name ?? email.split("@")[0], verified: Boolean(known) || form.has("verified") }
       return Response.redirect(providers.approve(req.url, person), 303)
     }
-    return new Response(page(name), {
+    return new Response(page(name, { email: Boolean(tells), verified: Boolean(verified) }), {
       headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" },
     })
   }
 }
 
-const page = (name: string) => `<!doctype html>
+const page = (name: string, tells: { email: boolean; verified: boolean }) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -63,14 +65,14 @@ input[type=checkbox] { width: 20px; height: 20px; margin: 0; accent-color: #4652
 <body>
 <main>
 <h1>Pretend ${name}</h1>
-<p>Part of the demo. It isn't ${name}, and nothing leaves this computer.</p>
+<p>Part of the demo. It isn't ${name}, and nothing leaves this computer.${tells.email ? "" : ` ${name} never tells the email.`}</p>
 <form method="post">
 ${PEOPLE.map((one) => `<button class="person" name="person" value="${escape(one.email)}">${escape(one.name)}<span>${escape(one.email)}</span></button>`).join("\n")}
 </form>
 <form method="post">
 <label>Someone else<input type="email" name="email" required autocomplete="off" placeholder="name@example.com"></label>
-<label class="check"><input type="checkbox" name="verified" checked> ${name} verified this email</label>
-<button>Continue</button>
+${tells.verified ? `<label class="check"><input type="checkbox" name="verified" checked> ${name} verified this email</label>
+` : ""}<button>Continue</button>
 </form>
 <form method="post"><button name="cancel" value="1">Cancel</button></form>
 </main>

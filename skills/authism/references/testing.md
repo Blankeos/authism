@@ -1,6 +1,6 @@
 # Test your app
 
-One set of tests for every language. It starts your server with an empty database, plays the browser, Google, GitHub and the mail server, attacks it over HTTP, and looks into the database. It knows nothing about your code.
+One set of tests for every language. It starts your server with an empty database, plays the browser, every provider and the mail server, attacks it over HTTP, and looks into the database. It knows nothing about your code.
 
 ## Run it
 
@@ -44,4 +44,4 @@ A pass means these checks pass, no more: see [what it does not cover](../referen
 
 ## Do the tests notice?
 
-`bun breaks.ts` in [`javascript`](../assets/javascript) or [`rust`](../assets/rust) breaks the code about a hundred ways, one at a time, and checks that a test fails each time.
+`bun breaks.ts` in [`javascript`](../assets/javascript) or [`rust`](../assets/rust) breaks the code about 150 ways, one at a time, and checks that a test fails each time.

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { PASSWORD, newEmail, startApp } from "../lib/harness"
+import { PROVIDERS } from "../lib/providers"
 
 const app = await startApp()
 const SESSION_CHANGES: [string, string, unknown?][] = [
@@ -24,7 +25,7 @@ const SESSION_CHANGES: [string, string, unknown?][] = [
 test("says what is on, and who is signed in", async () => {
   const browser = app.browser()
   const methods = await browser.get("/auth/methods")
-  expect(methods.body).toEqual({ confirm_email: true, mail: true, google: true, github: true })
+  expect(methods.body).toEqual({ confirm_email: true, mail: true, providers: Object.entries(PROVIDERS).map(([id, { name }]) => ({ id, name })) })
   const session = await browser.get("/auth/session")
   expect(session.body).toEqual({ user: null, session: null })
   expect(session.headers.get("cache-control")).toBe("no-store")
