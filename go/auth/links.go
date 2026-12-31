@@ -30,9 +30,19 @@ func makeLink(ctx context.Context, q queryer, purpose, email string, userID *str
 }
 
 // makeCountedLink returns "" when this inbox got enough of them. The count and the link are saved
-// together or not at all: a count without its link would shut the owner out.
+// together or not at all: a count without its link would shut the owner out. When the account is deleted
+// meanwhile, the link belongs to the address alone, like the ones that were there before.
 func (a *Auth) makeCountedLink(ctx context.Context, purpose, email string, userID *string) (token string, err error) {
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if userID != nil {
+			user, err := touchUser(ctx, tx, *userID)
+			if err != nil {
+				return err
+			}
+			if user == nil {
+				userID = nil
+			}
+		}
 		room, err := hasRoom(ctx, tx, purpose, email)
 		if err != nil || !room {
 			return err

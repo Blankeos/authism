@@ -121,21 +121,26 @@ func hold(ctx context.Context, tx *sql.Tx, who *signedIn) (*userRow, error) {
 
 // newSession carries a session out of its transaction, to be sent once that is done.
 type newSession struct {
-	token   string
-	session *Session
+	token     string
+	session   *Session
+	providers []string // the user's, for the answer: a read after the commit could still fail
 }
 
 // makeSession always makes a new token. provider is what opened it, or nil for a password or a link.
 func (a *Auth) makeSession(ctx context.Context, tx *sql.Tx, r *http.Request, userID string, provider *string) (*newSession, error) {
 	time, ip := now(), a.addressOf(r)
+	providers, err := linkedProviders(ctx, tx, userID)
+	if err != nil {
+		return nil, err
+	}
 	made := &newSession{newSecret(), &Session{
 		ID: newID(), CreatedAt: time, LastUsedAt: time, ExpiresAt: time + idle, IP: &ip, Current: true,
-	}}
+	}, providers}
 	if agent := cut(r.UserAgent(), 400); agent != "" {
 		made.session.UserAgent = &agent
 	}
 	s := made.session
-	_, err := tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO auth_session (id, token_hash, user_id, created_at, last_used_at, expires_at, ip, user_agent, provider)
 		VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8)`,
 		s.ID, hashSecret(made.token), userID, time, s.ExpiresAt, s.IP, s.UserAgent, provider)
@@ -149,7 +154,7 @@ func endSession(ctx context.Context, q queryer, token string) error {
 
 // changeToken gives a session a new token. A copy of the old cookie opens nothing after that.
 func changeToken(ctx context.Context, tx *sql.Tx, session *Session) (*newSession, error) {
-	made := &newSession{newSecret(), session}
+	made := &newSession{token: newSecret(), session: session}
 	_, err := tx.ExecContext(ctx, "UPDATE auth_session SET token_hash = $1 WHERE id = $2", hashSecret(made.token), session.ID)
 	return made, err
 }
@@ -180,11 +185,7 @@ func endEverything(ctx context.Context, tx *sql.Tx, userID, exceptSession string
 // answerSignedIn sends the cookie, the user and the session.
 func (a *Auth) answerSignedIn(w http.ResponseWriter, r *http.Request, user *userRow, made *newSession) error {
 	a.signIn(w, r, made)
-	shown, err := a.show(r.Context(), user)
-	if err != nil {
-		return err
-	}
-	return answerJSON(w, 200, map[string]any{"user": shown, "session": made.session})
+	return answerJSON(w, 200, map[string]any{"user": user.shown(made.providers), "session": made.session})
 }
 
 func (a *Auth) show(ctx context.Context, u *userRow) (*User, error) {
@@ -192,7 +193,11 @@ func (a *Auth) show(ctx context.Context, u *userRow) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &User{u.id, orNull(u.email), u.confirmedAt != nil, u.name, u.picture, u.createdAt, u.passwordHash != nil, providers}, nil
+	return u.shown(providers), nil
+}
+
+func (u *userRow) shown(providers []string) *User {
+	return &User{u.id, orNull(u.email), u.confirmedAt != nil, u.name, u.picture, u.createdAt, u.passwordHash != nil, providers}
 }
 
 // signIn follows the transaction: it ends the session this browser had, and gives it the new one.

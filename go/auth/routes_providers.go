@@ -74,6 +74,11 @@ func (a *Auth) postStart(w http.ResponseWriter, r *http.Request) error {
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		hashSecret(state), hashSecret(browser), p.id, verifier, nonce, returnTo, userID, now()+10*minute)
 	if err != nil {
+		if userID != nil { // the account may have been deleted a moment ago
+			if _, gone := a.needUser(w, r); gone != nil {
+				return gone
+			}
+		}
 		return err
 	}
 	a.setCookie(w, a.flowCookie(), browser, 10*minute)
@@ -246,7 +251,6 @@ func (a *Auth) comeIn(ctx context.Context, r *http.Request, p *provider, who *pe
 
 func (a *Auth) comeInOnce(ctx context.Context, r *http.Request, p *provider, who *person) (user *userRow, made *newSession, err error) {
 	joined := false
-	var others []string
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		owner, err := identityOwner(ctx, tx, p, who)
 		if err != nil {
@@ -278,9 +282,6 @@ func (a *Auth) comeInOnce(ctx context.Context, r *http.Request, p *provider, who
 			if !added { // known by now, or the account has another one of this provider
 				return accountExists
 			}
-			if others, err = linkedProviders(ctx, tx, user.id); err != nil {
-				return err
-			}
 		}
 		made, err = a.makeSession(ctx, tx, r, user.id, &p.id)
 		return err
@@ -289,7 +290,7 @@ func (a *Auth) comeInOnce(ctx context.Context, r *http.Request, p *provider, who
 		return nil, nil, err
 	}
 	if joined {
-		others = slices.DeleteFunc(others, func(id string) bool { return id == p.id })
+		others := slices.DeleteFunc(slices.Clone(made.providers), func(id string) bool { return id == p.id })
 		names := a.namesOf(others)
 		if user.passwordHash != nil { // whoever had the account before may know it
 			names = slices.Insert(names, 0, emails.Password)

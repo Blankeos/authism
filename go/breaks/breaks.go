@@ -210,7 +210,7 @@ var flaws = []flaw{
 	b("limits", "guesses are not counted", "limits.go", "if count > most {", "if false {", "limits.go", "\treturn tooMany(resetsAt)\n}\n\nfunc count(", "\treturn nil\n}\n\nfunc count("),
 	onPostgres(b("limits", "guesses at the same moment are not counted", "limits.go", "if count > most {", "if false {")),
 	b("limits", "a full limit still writes", "limits.go", "\tif err := look(ctx, q, key, most); err != nil {\n\t\treturn err\n\t}\n", ""),
-	onPostgres(b("limits", "guesses are counted after a look", "limits.go", "	var count, resetsAt int64\n", "	var count, resetsAt, before int64\n	a.db.QueryRowContext(ctx, \"SELECT count FROM auth_limit WHERE key = $1\", key).Scan(&before)\n",
+	onPostgres(b("limits", "guesses are counted after a look", "limits.go", "	var count, resetsAt int64\n", "	var count, resetsAt, before int64\n	q.QueryRowContext(ctx, \"SELECT count FROM auth_limit WHERE key = $1\", key).Scan(&before)\n",
 		"limits.go", "ELSE auth_limit.count + 1 END", "ELSE $4 END", "limits.go", "key, time+seconds, time)", "key, time+seconds, time, before+1)")),
 	b("limits", "limits never end", "limits.go", "count     = CASE WHEN auth_limit.resets_at <= $3", "count     = CASE WHEN auth_limit.resets_at <= $3 AND 1 = 0"),
 	b("limits", "a correct password doesn't clear the count", "limits.go", "\ta.forgive(ctx, signInKey(network, email))\n", ""),

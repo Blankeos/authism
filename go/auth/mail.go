@@ -257,6 +257,8 @@ func (s *smtpSettings) deliver(ctx context.Context, to string, message []byte) e
 	if err := w.Close(); err != nil {
 		return err
 	}
-	client.Quit() // the mail is theirs now, whatever they say to this
+	// The mail is theirs now, whatever they say to this, and however long they take.
+	conn.SetDeadline(time.Now().Add(time.Second))
+	client.Quit()
 	return nil
 }
