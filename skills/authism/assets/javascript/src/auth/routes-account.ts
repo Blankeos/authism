@@ -54,9 +54,9 @@ accountRoutes.delete("/sessions", async (c) => {
 })
 
 accountRoutes.delete("/sessions/:id", async (c) => {
-  const current = await needUser(c)
   const id = c.req.param("id")
   if (!/^[a-z0-9]{1,64}$/.test(id)) throw notFound()
+  const current = await needUser(c)
   await db.transaction().execute(async (tx) => {
     const user = await holdUser(tx, current)
     const ended = await tx.deleteFrom("auth_session").where("id", "=", id).where("user_id", "=", user.id).returning("id").executeTakeFirst()
