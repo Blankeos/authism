@@ -16,11 +16,11 @@ The agent adds the code, the tables and the pages to your project, then runs the
 
 ## What's in it
 
-| | | |
-|---|---|---|
-| 📖 **Spec** | the recipe | [The rules](docs/spec/index.md) for doing auth well, the same in every language |
-| 🍰 **Examples** | the cakes | [JavaScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) and [Blood](docs/blood.md), ready-made. Copy one and own it |
-| 😋 **Test** | the taster | [Checks your app](docs/testing.md) against the recipe, whatever it's written in |
+| Part | What it is |
+|---|---|
+| 📖 **Spec**<br />the recipe | [The rules](docs/spec/index.md) for doing auth well, the same in every language |
+| 🍰 **Examples**<br />the cakes | [JavaScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) and [Blood](docs/blood.md), ready-made. Copy one and own it |
+| 😋 **Test**<br />the taster | [Checks your app](docs/testing.md) against the recipe, whatever it's written in |
 
 The libraries in the examples are only our picks. Use the framework and database library you like: the recipe is what matters.
 

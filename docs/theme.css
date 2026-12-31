@@ -106,3 +106,7 @@
 article:has(.cake) div:has(> button.w-\[110px\]) {
   display: none;
 }
+
+.prose .table-scroll td:first-child strong {
+  white-space: nowrap;
+}
