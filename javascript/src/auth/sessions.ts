@@ -136,14 +136,14 @@ async function deleteSession(c: Ctx) {
 }
 
 /**
- * Every session, except perhaps this one, and every link: whoever held one is out. While nobody has
- * proven the address its reset links stay: they are how the real owner of the inbox gets in.
+ * Every session, except perhaps this one, and every link: whoever held one is out. Until a mailed link
+ * made the account or took it back, its reset links stay: they are how the owner of the inbox gets in.
  */
 export async function endEverything(tx: Tx, userId: string, except = "") {
   await tx.deleteFrom("auth_session").where("user_id", "=", userId).where("id", "!=", except).execute()
   const user = await tx.selectFrom("auth_user").selectAll().where("id", "=", userId).executeTakeFirstOrThrow()
   let links = tx.deleteFrom("auth_token").where("user_id", "=", userId)
-  if (isUnproven(user)) links = links.where("purpose", "!=", "reset_password")
+  if (!user.from_mail) links = links.where("purpose", "!=", "reset_password")
   await links.execute()
 }
 

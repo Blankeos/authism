@@ -107,7 +107,10 @@ accountRoutes.post("/email/finish", async (c) => {
       const old = await holdUser(tx, current)
       await useLink(tx, token, "change_email")
       const user = await tx
-        .updateTable("auth_user").set({ email: link.email, email_confirmed_at: now(), email_confirmed_by: "mail" }).where("id", "=", old.id).returningAll()
+        .updateTable("auth_user")
+        // The first address of an account was nobody else's before. Any other one leaves things as they were.
+        .set({ email: link.email, email_confirmed_at: now(), ...(!old.email && { from_mail: 1 }) })
+        .where("id", "=", old.id).returningAll()
         .executeTakeFirstOrThrow()
       await endEverything(tx, user.id)
       return { old, user, made: await makeSession(tx, c, user.id) }
