@@ -46,7 +46,7 @@ test("the database holds nothing that signs anyone in", async () => {
   }
   const [{ token_hash }] = await app.db`SELECT token_hash FROM auth_session WHERE token_hash = ${new Bun.CryptoHasher("sha256").update(browser.token!).digest("hex")}`
   expect(token_hash).toHaveLength(64)
-  const [{ password_hash }] = await app.db`SELECT password_hash FROM auth_user WHERE email = ${email}`
+  const [{ password_hash }] = await app.db`SELECT password_hash FROM auth_account WHERE provider = 'password' AND user_id = (SELECT id FROM auth_user WHERE email = ${email})`
   const [, m, t] = /^\$argon2id\$v=19\$m=(\d+),t=(\d+),p=\d+\$[^$]{22,}\$[^$]{22,}$/.exec(password_hash)!.map(Number)
   expect(m).toBeGreaterThanOrEqual(19456)
   expect(t).toBeGreaterThanOrEqual(2)

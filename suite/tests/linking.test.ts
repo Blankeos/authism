@@ -4,7 +4,7 @@ import { PROVIDERS, moved } from "../lib/providers"
 
 const app = await startApp()
 const errorOf = (answer: Pick<Answer, "headers">) => new URL(answer.headers.get("location")!, app.origin).searchParams.get("error")
-const identities = (id: string) => app.db`SELECT provider FROM auth_identity WHERE user_id = ${id}`
+const identities = (id: string) => app.db`SELECT provider FROM auth_account WHERE provider <> 'password' AND user_id = ${id}`
 
 /** Whose word for an email is enough. Adding one here needs a source in the data file. */
 const SURE = ["apple", "discord", "github", "gitlab", "google", "linkedin", "microsoft", "twitch"]
@@ -368,8 +368,8 @@ describe("a provider that proves no email", () => {
     const person = { id: newId(), email: null }
     const errors = await Promise.all(Array.from({ length: 4 }, async () => errorOf(await app.through(app.browser(), "github", person))))
     expect(errors).toEqual([null, null, null, null])
-    expect(await app.db`SELECT u.id FROM auth_user u JOIN auth_identity i ON i.user_id = u.id WHERE i.provider_user_id = ${person.id}`).toHaveLength(1)
-    expect(await app.db`SELECT id FROM auth_user WHERE email IS NULL AND id NOT IN (SELECT user_id FROM auth_identity)`).toHaveLength(0)
+    expect(await app.db`SELECT u.id FROM auth_user u JOIN auth_account i ON i.user_id = u.id WHERE i.provider_user_id = ${person.id}`).toHaveLength(1)
+    expect(await app.db`SELECT id FROM auth_user WHERE email IS NULL AND id NOT IN (SELECT user_id FROM auth_account)`).toHaveLength(0)
   })
 })
 
@@ -429,7 +429,7 @@ test.skipIf(app.db.options.adapter === "sqlite")("a link removed while its Googl
       if (i === 300) throw new Error("The callback does not update the user's row first")
       await Bun.sleep(10)
     }
-    await tx`DELETE FROM auth_identity WHERE user_id = ${id}`
+    await tx`DELETE FROM auth_account WHERE provider <> 'password' AND user_id = ${id}`
   })
   expect(new URL((await coming).headers.get("location")!).searchParams.get("error")).toBe("sign_in_failed")
   expect(await other.user()).toBeNull()

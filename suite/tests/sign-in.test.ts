@@ -60,11 +60,11 @@ test("a hash made with other settings still works, and is made again", async () 
   for (const [memoryCost, timeCost] of [[8192, 1], [65536, 3]] as const) {
     const { email, id } = await app.member()
     const old = await Bun.password.hash(PASSWORD, { algorithm: "argon2id", memoryCost, timeCost })
-    await app.db`UPDATE auth_user SET password_hash = ${old} WHERE id = ${id}`
+    await app.db`UPDATE auth_account SET password_hash = ${old} WHERE provider = 'password' AND user_id = ${id}`
     // Two at once: the first stores the new hash while the second still checks the old one.
     const answers = await Promise.all([app.browser().signIn(email), app.browser().signIn(email)])
     expect(answers.map((a) => a.status)).toEqual([200, 200])
-    const stored = async () => (await app.db`SELECT password_hash FROM auth_user WHERE id = ${id}`)[0].password_hash as string
+    const stored = async () => (await app.db`SELECT password_hash FROM auth_account WHERE provider = 'password' AND user_id = ${id}`)[0].password_hash as string
     for (let i = 0; i < 150 && (await stored()) === old; i++) await Bun.sleep(20)
     expect(await stored()).not.toContain(`m=${memoryCost},`)
     expect((await app.browser().signIn(email)).status).toBe(200)

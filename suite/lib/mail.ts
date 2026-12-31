@@ -113,6 +113,12 @@ export function linkIn(mail: Mail) {
   return found ? { page: found[1]!, token: found[2]! } : null
 }
 
+/** The eight digits in a mail, shown as two groups. */
+export function codeIn(mail: Mail) {
+  const found = /\b(\d{4}) (\d{4})\b/.exec(mail.text)
+  return found ? `${found[1]}${found[2]}` : null
+}
+
 function read(raw: string) {
   const { headers, body } = split(raw)
   return { subject: headers.subject ?? "", text: part("text/plain", headers, body) ?? "", html: part("text/html", headers, body) ?? "" }

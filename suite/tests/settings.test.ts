@@ -22,7 +22,7 @@ describe.skipIf(onlyRunning)("settings", () => {
       ["SMTP_FROM", { SMTP_FROM: undefined }],
       ["SMTP_HOST", { SMTP_HOST: undefined }],
       ["AUTH_CONFIRM_EMAIL=off", { SMTP_HOST: undefined, SMTP_FROM: undefined }],
-      ["SMTP_HOST", { AUTH_CONFIRM_EMAIL: "off", SMTP_HOST: undefined, SMTP_FROM: undefined }],
+      ["SMTP_HOST", { AUTH_CONFIRM_EMAIL: "off", SMTP_HOST: undefined, SMTP_FROM: undefined, AUTH_CODE_KEY: undefined }],
       ["AUTH_CONFIRM_EMAIL", { AUTH_CONFIRM_EMAIL: "no" }],
       ["AUTH_CONFIRM_EMAIL", { AUTH_CONFIRM_EMAIL: "terminal", ...HTTPS, SMTP_HOST: undefined, SMTP_FROM: undefined }],
       ["SMTP_PASSWORD", { SMTP_USER: "someone" }],
@@ -73,6 +73,8 @@ describe.skipIf(onlyRunning)("settings", () => {
     expect(await planted.user()).toBeNull()
     const start = await browser.leave("google")
     expect(start.cookies[0]).toMatchObject({ name: "__Host-auth_flow", attributes: { path: "/", secure: "", httponly: "" } })
+    const asked = await browser.post("/auth/sign-in/code", { email })
+    expect(asked.cookies[0]).toMatchObject({ name: "__Host-auth_code", attributes: { path: "/", secure: "", httponly: "", samesite: "Lax" } })
     const out = await browser.post("/auth/sign-out")
     expect(out.cookies[0]).toMatchObject({ name: "__Host-auth_session", attributes: { secure: "", path: "/" } })
   })

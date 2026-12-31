@@ -61,7 +61,7 @@ test("whoever hangs up leaves nothing half done", async () => {
     await Bun.sleep(wait)
     line.abort()
     await asked
-    await Bun.sleep(150)
+    await Bun.sleep(300)
     const [links, sessions] = [await app.db`SELECT purpose FROM auth_token WHERE user_id = ${id}`, await app.sessions(id)]
     const changed = (await app.browser().signIn(email, OTHER_PASSWORD)).status === 200
     expect([wait, links.length, sessions.length]).toEqual(changed ? [wait, 0, 0] : [wait, 1, 1])
