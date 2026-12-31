@@ -116,7 +116,7 @@ const BREAKS: Break[] = [
   b("providers linking", "a word counts as true", ["providers.rs", "wanted.contains(value)", `wanted.iter().any(|one| one.to_string().trim_matches('"') == value.to_string().trim_matches('"'))`]),
   b("providers", "another Microsoft tenant comes in", ["providers.rs", "if !any && look(&told, claim) != wanted", "if false && look(&told, claim) != wanted"]),
   b("settings", "a tenant's name that can never match", ["settings.rs", "if setting.claim.is_some() && ", "if false && "]),
-  b("providers", "a token in the log, inside a parser's error", ["providers.rs", `map_err(|_| "the answer isn't JSON".into())`, "map_err(|_| String::from_utf8_lossy(&body).into())"]),
+  b("providers", "a token in the log, inside a parser's error", ["providers.rs", `.ok_or("the answer isn't JSON".into())`, ".ok_or(String::from_utf8_lossy(&body).into())"]),
   b("providers", "a code in the log", ["providers.rs", "        let token = self.trade_code(", "        println!(\"{}\", trade.code);\n        let token = self.trade_code("]),
   b("providers", "ids run into each other", ["providers.rs", "(parts.len() > 1 && parts.iter().any(|part| part.contains(':')))", "false"]),
   b("providers", "a missing id becomes a word", ["providers.rs", "        .map(|path| match look(told, path)? {", "        .map(|path| match look(told, path).unwrap_or(&Value::Null) {"], ["providers.rs", ".map(|id| id.to_string()),\n            _ => None", ".map(|id| id.to_string()),\n            other => Some(other.to_string())"]),
