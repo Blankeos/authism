@@ -31,6 +31,8 @@ export class Providers {
   trouble: "none" | "broken" | "huge" | "redirect" = "none"
   /** Whether someone followed a redirect, which would carry the secret along. */
   followed = false
+  /** What a browser sees at the provider. The suite needs none: it calls `approve`. */
+  page = (_: Request): Response | Promise<Response> => new Response("?", { status: 404 })
   private codes = new Map<string, Grant>()
   private tokens = new Map<string, Person>()
   private server?: ReturnType<typeof Bun.serve>
@@ -64,6 +66,7 @@ export class Providers {
 
   private async answer(req: Request): Promise<Response> {
     const { pathname } = new URL(req.url)
+    if (pathname === "/authorize" || pathname === "/login/oauth/authorize") return this.page(req)
     if (pathname === "/token" || pathname === "/login/oauth/access_token") {
       if (this.trouble === "broken") return new Response("<h1>Oops</h1>", { status: 502 })
       if (this.trouble === "redirect") return Response.redirect(`${this.url}/elsewhere`, 307)
