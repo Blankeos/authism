@@ -21,6 +21,8 @@ const LANGUAGES: Record<string, { name: string; run: string; prepare?: string; n
   javascript: { name: "JavaScript", run: "bun src/server.ts", prepare: "bun install", needs: "node_modules" },
   // Nothing has this name, so it is built at every start and never an old one. Go only builds what changed.
   go: { name: "Go", run: "./server", prepare: "go build -o server .", needs: "a build of this moment" },
+  rust: { name: "Rust", run: "target/release/authism", prepare: "cargo build --quiet --release --target-dir target", needs: "a build of this moment" },
+  blood: { name: "Blood", run: "./authism", prepare: "blood build authism.main -o authism", needs: "a build of this moment" },
 }
 
 const root = resolve(import.meta.dir, "..")

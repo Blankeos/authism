@@ -10,12 +10,12 @@ const REPO = "https://github.com/Blankeos/authism/"
 /** Only for people reading the site. */
 const NOT_FOR_AGENTS = ["index.mdx", "start.md", "add.md"]
 /** What an agent copies or runs. Everything else stays in the repo. */
-const ASSETS = ["data", "demo/site", "schema", "suite", "javascript", "go"]
-const LEAVE_OUT = /(^|\/)(node_modules|bun\.lock|\.DS_Store|suite\/README\.md|go\/server)(\/|$)|\.db|\/figtree-/
+const ASSETS = ["data", "demo/site", "schema", "suite", "javascript", "rust", "go", "blood"]
+const LEAVE_OUT = /(^|\/)(node_modules|bun\.lock|target|Cargo\.lock|\.DS_Store|suite\/README\.md|rust\/README\.md|go\/server|blood\/authism)(\/|$)|\.db|\/figtree-/
 /** Wanted beside the code that reads it, in each language. The skill holds it only there, and links to the first. */
 const DATA: Record<string, string[]> = {
-  "data/common-passwords.txt": ["javascript/src/auth/common-passwords.txt", "go/auth/common-passwords.txt"],
-  "data/providers.json": ["javascript/src/auth/providers.json", "go/auth/providers.json"],
+  "data/common-passwords.txt": ["javascript/src/auth/common-passwords.txt", "rust/src/auth/common-passwords.txt", "go/auth/common-passwords.txt", "blood/native/common-passwords.txt"],
+  "data/providers.json": ["javascript/src/auth/providers.json", "rust/src/auth/providers.json", "go/auth/providers.json", "blood/native/providers.json"],
 }
 /** Its table is made from the provider file. */
 const PROVIDER_PAGE = "docs/provider-list.md"

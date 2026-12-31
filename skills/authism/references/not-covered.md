@@ -6,6 +6,10 @@ Passing the tests means these checks pass, not that nothing can go wrong.
 
 On 31 December 2026 the JavaScript version passed all 144 tests on PostgreSQL 17, and the 143 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 161 of 161 on PostgreSQL and 155 of 155 on SQLite. The Go version passed the same tests, and they caught 160 of 160 and 154 of 154. One of those, a deadlock at sign-up, depends on timing: a later run on a busy machine missed it once.
 
+The Blood version passed the same tests on 1 January 2027, on macOS only, and they caught 136 of 136 flaws on PostgreSQL and 132 of 132 on SQLite. The Go version passed them the same day; they caught 154 of 154 flaws on SQLite and 159 of 160 on PostgreSQL. The one missed depends on timing.
+
+Writing the other versions turned up weak spots in the shared rules, around linking accounts and taking one back. The fixes are being checked and are not in the code yet.
+
 Two reviews of the JavaScript version by AI agents found 18 problems. 17 are fixed, and one is [written down](../references/unconfirmed.md) as a cost of leaving emails unconfirmed. A third attacked signing in with providers, and then the fixes. What it found is fixed, except for two things that are written down: [what linking by email costs](../references/providers.md#what-this-costs), and a Microsoft setting in [the list](../references/provider-list.md).
 
 The Rust version passed the same tests on both on 1 January 2027, and they caught 164 of 164 flaws on PostgreSQL and 157 of 157 on SQLite. Two reviews of it by AI agents found 13 problems, all fixed.
