@@ -632,7 +632,7 @@
       "proves_email": "with the xms_edov claim",
       "why": "A company can put any address on an account. Only this claim says that the domain is proven.",
       "source": "https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference",
-      "setup": "Add the optional claims email and xms_edov to the ID token, or no Microsoft email ever counts. MICROSOFT_TENANT limits who may come in: organizations, consumers, or a tenant's id.",
+      "setup": "Add the optional claims email and xms_edov to the ID token, or no Microsoft email ever counts. MICROSOFT_TENANT limits who may come in: organizations, consumers, or a tenant's id. With organizations, only Microsoft itself keeps personal accounts out.",
       "docs": [
         "https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference",
         "https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference",
