@@ -1,5 +1,5 @@
-/// The C libraries, and nothing else: libsodium for everything secret, libcurl for Google, GitHub
-/// and mail. `native/authism.c` holds the little C there is.
+/// The C libraries, and nothing else: libsodium for everything secret, libcurl for the
+/// providers and mail, and OpenSSL for the one signature Apple wants. `native/authism.c` holds the little C there is.
 namespace authism
 
 /// `[u8]` arrives in C as a pointer and a size, `@ptr` as the pointer alone.
@@ -15,12 +15,13 @@ pub shareable extern service Native {
 
     fn net_start() -> i32 = "authism_net_start"
     fn peer(fd: i32, mut out: [u8]) -> std.ffi.CSize = "authism_peer"
-    fn fetch(@ptr url: [u8], form: [u8], @ptr bearer: [u8], mut out: [u8], @ptr mut len: [u64]) -> i32 = "authism_fetch"
+    fn fetch(@ptr url: [u8], post: i32, @ptr headers: [u8], body: [u8], mut out: [u8], @ptr mut len: [u64]) -> i32 = "authism_fetch"
+    fn sign_es256(pem: [u8], text: [u8], @ptr mut out: [u8]) -> i32 = "authism_es256"
     fn mail(@ptr url: [u8], starttls: i32, @ptr user: [u8], @ptr password: [u8], @ptr from: [u8], @ptr to: [u8], message: [u8]) -> i32 = "authism_mail"
     fn mail_error(code: i32, mut out: [u8]) -> std.ffi.CSize = "authism_mail_error"
 
     fn common_passwords(mut out: [u8]) -> std.ffi.CSize = "authism_common_passwords"
-    fn page(mut out: [u8]) -> std.ffi.CSize = "authism_page"
+    fn providers(mut out: [u8]) -> std.ffi.CSize = "authism_providers"
 }
 
 /// A C library said no, which should never happen: out of memory, or text C cannot take.
