@@ -1,8 +1,10 @@
 # 🍰 Authism
 
-**An auth recipe for any language, with a test that checks you followed it.**
+**A well-tested auth spec for your agents.**
 
-You may know [Better Auth](https://www.better-auth.com), a package you install in a TypeScript app, or [Clerk](https://clerk.com), a service that runs auth and holds your users for you. Authism is neither. It's a recipe your agent follows, so the code and the users are yours, in any language.
+Your agent implements it in your app, then a deterministic test checks that it's good to go.
+
+**The best part?** Implement it in any language, and completely own your auth.
 
 To add it, open your app in a coding agent and say:
 
