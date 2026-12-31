@@ -11,7 +11,7 @@ Counted in `auth_limit`, in fixed windows, **before** the work. First look, and 
 | `sign_in_address:<address>` | 100 in 15 minutes | `/auth/sign-in` |
 | `sign_in_email:<email>` | 100 in 24 hours | `/auth/sign-in` |
 | `sign_up_address:<address>` | 20 in 1 hour | `/auth/sign-up` with confirmation off |
-| `mail_address:<address>` | 20 in 1 hour | sign-up, reset and change email, together |
+| `mail_address:<address>` | 20 in 1 hour | sign-up, reset, change email, and [confirm mails](/spec/unconfirmed), together. When it is full, a confirm mail is not sent and the answer stays `403 confirm_email` |
 | `mail:change_email:<user id>:<email>` | 5 in 1 hour | `/auth/email` |
 | `mail:sign_up:<email>` | 5 in 1 hour | mails with a sign-up link |
 | `mail:reset_password:<email>` | 5 in 1 hour | mails with a reset link: reset and confirm |
@@ -21,7 +21,7 @@ Counted in `auth_limit`, in fixed windows, **before** the work. First look, and 
 
 A correct password deletes the first key, for that email from that address. Only a finished reset deletes the third too, and `mail:reset_password:<email>`, because the other links are gone with it. *Why not both after a correct password: the owner signing in would hand a guesser a new hundred each time. Why both limits: the first stops one guesser without locking the owner out; the third stops thousands of machines guessing at one account. When it is full, a linked provider still works, and so does a password reset, which is why mail counts each purpose by itself. What it costs: someone with twenty networks can fill it again before the owner has typed the new password, and keep an account that has only a password shut for as long as they go on.* An email in a bad form counts against the address only.
 
-**The last three limits on mail never answer `429`.** Count them after the lookup, by the mail that would really go out. When one is full, send nothing and answer the same. A link and its count are saved in one transaction, or neither is. *Why: an owner who gets no link must never be the one who is counted. Otherwise a stranger who only knows an address uses up mails that hold no link, or that nobody gets, and shuts its owner out. This way five resets are five working links in the owner's inbox.*
+**The last three limits on mail never answer `429`.** Count them after the lookup, by the mail that would really go out. When one is full, send nothing and answer the same. A link and its count are saved in one transaction, or neither is. It counts from then on, also when the mail server fails after that. *Why: an owner who gets no link must never be the one who is counted. Otherwise a stranger who only knows an address uses up mails that hold no link, or that nobody gets, and shuts its owner out. This way five resets are five working links in the owner's inbox.*
 
 For a new address the user is part of the key. *Why: otherwise anyone with an account could keep others from adding theirs.*
 
