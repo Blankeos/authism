@@ -19,6 +19,8 @@ export type NewSession = { token: string; session: SessionRow }
 const SESSION = settings.https ? "__Host-auth_session" : "auth_session"
 const CODE = settings.https ? "__Host-auth_code" : "auth_code"
 const FLOW = settings.https ? "__Host-auth_flow" : "auth_flow"
+// A visit for an app has its own: any site can start one, and it must not take the place of a page's.
+const APP_FLOW = settings.https ? "__Host-auth_app_flow" : "auth_app_flow"
 const shared = { path: "/", httpOnly: true, secure: settings.https, sameSite: "Lax" } as const
 
 /** Null for whatever can't be one of ours. */
@@ -38,13 +40,13 @@ export function clearSession(c: Ctx) {
 /** For the answer: only an app ever reads its token there. */
 export const newToken = (c: Ctx, { token }: NewSession) => (isApp(c) ? { token } : {})
 
-export const readFlow = (c: Ctx) => readSecret(c, FLOW)
-export const sendFlow = (c: Ctx, secret: string, maxAge: number) => setCookie(c, FLOW, secret, { ...shared, maxAge })
+export const readFlows = (c: Ctx) => [readSecret(c, FLOW), readSecret(c, APP_FLOW)].filter((secret) => secret !== null)
+export const sendFlow = (c: Ctx, secret: string, maxAge: number, toApp: boolean) => setCookie(c, toApp ? APP_FLOW : FLOW, secret, { ...shared, maxAge })
 /** The browser that asked for a code. */
 export const readCoder = (c: Ctx) => readSecret(c, CODE)
 export const sendCoder = (c: Ctx, secret: string, maxAge: number) => setCookie(c, CODE, secret, { ...shared, maxAge })
 export const clearCoder = (c: Ctx) => void deleteCookie(c, CODE, shared)
-export const clearFlow = (c: Ctx) => void deleteCookie(c, FLOW, shared)
+export const clearFlow = (c: Ctx, toApp: boolean) => void deleteCookie(c, toApp ? APP_FLOW : FLOW, shared)
 
 /** Who is signed in, or null. This is the check for your own endpoints too. */
 export async function currentUser(c: Ctx): Promise<Current | null> {
