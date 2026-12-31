@@ -29,6 +29,7 @@ Add part of a file name to run less: `bun run.ts reset`.
 | `AUTHISM_DATABASE` | `sqlite` (default), or a PostgreSQL address where databases may be made and dropped, such as `postgres://postgres:pretend@127.0.0.1:5432/postgres`. |
 | `AUTHISM_AT_ONCE` | How many files run side by side. Default 4. |
 | `AUTHISM_ORGANIZATIONS` | `on` when your server has [organizations](../references/organizations.md). Otherwise those tests are skipped. |
+| `AUTHISM_PROVIDERS` | The app's own `providers.json`, for the `chosen` file. [More](../references/testing.md#when-your-app-has-only-some-providers) |
 | `AUTHISM_LIST` | Set it to see every test, not only failures. |
 
 ## When your app has only some providers
@@ -36,6 +37,13 @@ Add part of a file name to run less: `bun run.ts reset`.
 The tests sign in with every provider, so they need the whole [`providers.json`](../assets/javascript/src/auth/providers.json). An app keeps only the ones it uses. So run them on a throwaway copy of the app with the whole file put back, and built again: the code is the same, only that list differs.
 
 Run on the app as it is, the tests for missing providers fail, and so do those that use one along the way. With none, that is most of the tests; with Google and GitHub, about a third. It doesn't mean your app is broken, and it isn't a pass.
+
+One file is for the app as it is. It checks that the app starts and works with just its own list, and offers nothing else:
+
+```sh
+AUTHISM_CMD="bun src/server.ts" AUTHISM_DIR=/path/to/your/app AUTHISM_PROVIDERS=/path/to/your/app/src/auth/providers.json bun run.ts chosen
+```
+
 
 ## What your app must do
 

@@ -1,6 +1,6 @@
 // Going to a provider, coming back, and deciding whose account that is.
 import { Hono } from "hono"
-import { waysOf, wayName } from "./accounts"
+import { namesOfWays } from "./accounts"
 import { invalidAppCode, makeAppCode, needVerifier, readAppCode, useAppCode } from "./apps"
 import { type Tables, type Tx, type UserRow, db, now } from "./db"
 import { type Ctx, type Env, Refusal, addressOf, badRequest, bodyOf, isApp, networkOf, readFields, readSoon, report, tooLarge } from "./http"
@@ -226,10 +226,10 @@ async function comeInOnce<T>(name: string, person: Person, open: Open<T>) {
     }))
     // Taken, by an account that this may not open, or that has another one of this provider.
     if (!user || !(await addIdentity(tx, name, person, user.id))) throw new Failed("account_exists")
-    const others = joined ? (await waysOf(tx, user.id)).filter((one) => one !== name) : []
+    const others = joined ? await namesOfWays(tx, user.id, name) : []
     return { user, joined: Boolean(joined), others, made: await open(tx, user.id) }
   })
-  if (joined) mailNotice(user, `${nameOf(name)} was linked to your account, because it has the same email.`, "unlink", others.map(wayName))
+  if (joined) mailNotice(user, `${nameOf(name)} was linked to your account, because it has the same email.`, "unlink", others)
   return { user, made }
 }
 

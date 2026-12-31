@@ -12,6 +12,20 @@ test("trouble after the work is done is logged, not answered", async () => {
     expect((await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
     expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(200)
   })
+  const browser = app.browser()
+  await browser.signIn(email, OTHER_PASSWORD)
+  await app.failing("DELETE", "auth_session", async () => {
+    expect((await browser.signIn(email, OTHER_PASSWORD)).status).toBe(200)
+  })
+})
+
+test.skipIf(onlyRunning)("a log that nobody reads any more ends nothing", async () => {
+  const fresh = await startApp()
+  await fresh.deafen()
+  await fresh.providers.gone(async () => {
+    for (let i = 0; i < 3; i++) expect((await fresh.browser().leave("oidc")).url).toEndWith("?error=sign_in_failed")
+  })
+  expect(await fresh.browser().user()).toBeNull()
 })
 
 test("a mail server that says no is in the log, but not whom it said no to", async () => {
@@ -41,6 +55,17 @@ test("a mail server that takes only a few mails per connection gets the others o
     for (let i = 0; i < 7; i++) await app.link(app.browser(), "/auth/sign-up", newEmail("few"))
   }
   app.mail.each = Infinity
+})
+
+test("a mail server that is too busy for a moment gets the mail a moment later", async () => {
+  // A server that has just started has no connection yet, so none can be reused.
+  const email = newEmail("busy")
+  const fresh = onlyRunning ? app : await startApp()
+  fresh.mail.most = 0
+  setTimeout(() => (fresh.mail.most = Infinity), 600)
+  await fresh.browser().post("/auth/sign-up", { email })
+  await fresh.mail.wait(email)
+  expect(await fresh.mail.none(email, fresh.mail.mails.length)).toBe(true)
 })
 
 test.skipIf(onlyRunning)("a mail server may be an IPv6 address, written as in a web address", async () => {
@@ -94,6 +119,7 @@ test.skipIf(onlyRunning)("an issuer that says nothing keeps nobody longer than t
   expect((await fresh.browser().leave("google")).url).toContain("/o/oauth2/")
   for (const answer of await Promise.all(tries)) expect(answer).toEndWith("/sign-in?error=sign_in_failed")
   expect(Date.now() - started).toBeLessThan(15_000)
+  expect(fresh.providers.discoveries).toBe(1)
   fresh.providers.silent = false
   const before = fresh.providers.discoveries
   for (let i = 0; i < 3; i++) expect((await fresh.browser().leave("oidc")).url).toContain("/authorize")

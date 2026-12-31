@@ -22,6 +22,7 @@ Everything an implementation needs, in any language, with no need to read anothe
 | [Signing in with a provider](../references/providers.md) | Going there, coming back, linking |
 | [The provider file](../references/provider-data.md) | What each provider needs, as data |
 | [Signing in with a code](../references/codes.md) | Eight digits by mail, and what guards them |
+| [Phone apps](../references/apps.md) | Signing in and linking from an app |
 | [Organizations](../references/organizations.md) | Members, roles, invitations. Level 2, off by default |
 | [Mail](../references/mail.md) | Which mails, to whom, holding what |
 | [Limits](../references/limits.md) | What is counted, and how to find the caller's address |

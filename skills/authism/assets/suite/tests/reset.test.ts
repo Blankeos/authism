@@ -111,8 +111,20 @@ test("a reset link opens nothing once the account has another address", async ()
   const { token } = await app.link(app.browser(), "/auth/reset-password", email)
   // As when the mail was still being made while the address changed.
   await app.db`UPDATE auth_user SET email = ${newEmail("moved")} WHERE id = ${id}`
+  // It says so before anyone has thought of a password.
+  expect((await app.browser().post("/auth/link", { token })).body.error?.code).toBe("invalid_token")
   const answer = await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
   expect(answer.body.error.code).toBe("invalid_token")
+})
+
+test("a link that can't be saved doesn't count", async () => {
+  const { email } = await app.member()
+  const before = app.output.length
+  await app.failing("INSERT", "auth_token", async () => {
+    await app.browser().post("/auth/reset-password", { email })
+    for (let i = 0; i < 200 && app.output.length === before; i++) await Bun.sleep(20)
+  })
+  expect(await app.db`SELECT count FROM auth_limit WHERE key = ${`mail:reset_password:${email}`}`).toHaveLength(0)
 })
 
 test("whoever holds a stolen session cannot change the password just after a reset", async () => {

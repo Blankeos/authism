@@ -208,6 +208,15 @@ test("a list that is no list is trouble, not an account without an email", async
   expect(errorOf(answer)).toBe("sign_in_failed")
 })
 
+test("an answer without an access token is trouble, also where only the ID token is read", async () => {
+  for (const token of [undefined, "", 7]) {
+    app.providers.access = () => token
+    const answer = await app.through(app.browser(), "google", { id: newId(), email: newEmail() })
+    app.providers.access = (one) => one
+    expect([token, errorOf(answer)]).toEqual([token, "sign_in_failed"])
+  }
+})
+
 test("the times in an ID token may have a fraction", async () => {
   const set = { "claims.exp": now() + 3600.5, "claims.iat": now() - 0.25 }
   expect(errorOf(await app.through(app.browser(), "google", { id: newId(), email: newEmail(), set }))).toBeNull()
@@ -215,7 +224,7 @@ test("the times in an ID token may have a fraction", async () => {
 
 test("coming back never leaves the app", async () => {
   const browser = app.browser()
-  for (const redirect_url of ["", "inbox", "https://evil.example", "//evil.example", "/\\evil.example", "\\/evil.example", "/\t/evil.example", " /inbox", "/a\r\nset-cookie: x=1", "javascript:alert(1)", "/é", "/a\\b", `/${"a".repeat(600)}`]) {
+  for (const redirect_url of ["", "inbox", "https://evil.example", "//evil.example", "/\\evil.example", "\\/evil.example", "/\t/evil.example", " /inbox", "/a\r\nset-cookie: x=1", "javascript:alert(1)", "/é", "/a\\b", "/a b", `/${"a".repeat(600)}`]) {
     for (const link of [false, true]) {
       const answer = await browser.leave("google", { redirect_url, link })
       expect([redirect_url.slice(0, 30), link, answer.status, answer.body?.error.code]).toEqual([redirect_url.slice(0, 30), link, 400, "invalid_request"])
@@ -226,7 +235,7 @@ test("coming back never leaves the app", async () => {
 test("an ID token is checked claim by claim", async () => {
   const wrong: [string, unknown][] = [
     ["iss", "https://evil.example"], ["iss", undefined], ["aud", "someone-else"], ["aud", ["google-client", "someone-else"]], ["aud", undefined],
-    ["exp", now() - 120], ["exp", undefined], ["iat", now() + 3600], ["nonce", "a".repeat(43)], ["nonce", undefined], ["sub", ""], ["sub", undefined], ["sub", 7],
+    ["exp", now() - 120], ["exp", undefined], ["iat", now() + 3600], ["iat", undefined], ["nonce", "a".repeat(43)], ["nonce", undefined], ["sub", ""], ["sub", undefined], ["sub", 7],
   ]
   for (const [claim, value] of wrong) {
     const email = newEmail()

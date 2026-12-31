@@ -31,7 +31,7 @@ A correct password deletes `sign_in:<email>:<address>`. Only a finished reset de
 
 For a new address the user is part of the key. *Why: otherwise anyone with an account could keep others from adding theirs.*
 
-**What stays counted:** the reset links of a deleted account still count for up to an hour if the address signs up again. *Why: clearing them would let someone make and delete accounts to send an inbox mail without end.*
+**What stays counted:** the reset links of a deleted account still count, for up to an hour from the first, if the address signs up again. That goes for all five too, when an earlier holder of the address asked for them and then deleted the account: its next owner can sign up and in, but gets no reset link until the hour is over. *Why: clearing them would let someone make and delete accounts to send an inbox mail without end. The new owner has just chosen a password, so the hour costs them little.*
 
 Nobody guesses the 256 bits of a link or of [an app's code](../references/apps.md), so only a link that works is counted, right before hashing. *Why at all: a hash is slow on purpose, and a thousand at once would hold up everyone else's sign-in. Why not per address or email: nobody else can fill up your own link.* **Every endpoint that hashes has a limit**, also the next one you add.
 

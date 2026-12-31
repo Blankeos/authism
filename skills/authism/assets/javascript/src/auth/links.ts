@@ -1,5 +1,6 @@
 // The one-time tokens inside mailed links.
-import { type Tx, db, now } from "./db"
+import type { ExpressionBuilder } from "kysely"
+import { type Tables, type Tx, db, now } from "./db"
 import { Refusal } from "./http"
 import { hasRoom } from "./limits"
 import { hashSecret, newSecret } from "./secrets"
@@ -27,14 +28,26 @@ export const makeCountedLink = (purpose: "sign_up" | "reset_password", email: st
     return (await hasRoom(purpose, email, tx)) ? makeLink(purpose, email, user ? user.id : null, tx) : null
   })
 
-/** Looks without using it up. Only at links: what an app gets from the browser is none. */
+type User = ExpressionBuilder<Tables, "auth_user">
+
+/**
+ * The account that a reset link opens. The address must still be the account's: a link to an old inbox opens
+ * nothing. While nobody has shown that inbox, any account that has it will do: whoever took the address may
+ * have made a new one meanwhile.
+ */
+export const opensWith = (link: { email: string; user_id: string | null }) => (is: User) =>
+  is.and([is("email", "=", link.email), is.or([is("id", "=", link.user_id), is("from_mail", "=", 0)])])
+
+/** Looks without using it up, and says so at once when a reset link opens nothing any more. Only at links: what an app gets from the browser is none. */
 export async function readLink(token: string, purpose?: Purpose) {
   const link = await db
     .selectFrom("auth_token").selectAll()
     .where("token_hash", "=", hashSecret(token)).where("purpose", "in", purpose ? [purpose] : Object.keys(HOURS)).where("expires_at", ">", now())
     .executeTakeFirst()
   if (!link?.email) throw invalidToken()
-  return { ...link, email: link.email }
+  const found = { ...link, email: link.email }
+  if (link.purpose === "reset_password" && !(await db.selectFrom("auth_user").select("id").where(opensWith(found)).executeTakeFirst())) throw invalidToken()
+  return found
 }
 
 /** One statement decides who used it: of many at once, one gets the row. */

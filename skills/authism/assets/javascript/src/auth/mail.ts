@@ -41,16 +41,17 @@ type Template<P> = { default: (props: P) => string; subject: (props: P) => strin
 async function send<P>(to: string, template: Template<P>, props: P) {
   const mail = { to, subject: template.subject(props), text: template.text(props), html: template.default(props) }
   if (!transport || !newConnection) return console.log(`\n--- mail to ${to}: ${mail.subject}\n${mail.text}\n---\n`)
-  const from = smtp.from
-  await transport.sendMail({ from, ...mail })
-    .catch((error) => {
-      if (!(error.responseCode >= 400 && error.responseCode < 500)) throw error
-      return newConnection.sendMail({ from, ...mail })
-    })
-    // Its own words often repeat the address, so only the codes go into the log.
-    .catch(({ code, responseCode }) => {
+  for (const [connection, pause, last] of [[transport, 0], [newConnection, 0], [newConnection, 1000], [newConnection, 3000, true]] as const) {
+    await Bun.sleep(pause)
+    try {
+      return void (await connection.sendMail({ from: smtp.from, ...mail }))
+    } catch (error) {
+      const { code, responseCode = 0 } = error as { code?: string; responseCode?: number }
+      if (!last && responseCode >= 400 && responseCode < 500) continue
+      // Its own words often repeat the address, so only the codes go into the log.
       throw new Error(`the mail server: ${[code, responseCode].filter(Boolean).join(" ")}`)
-    })
+    }
+  }
 }
 
 const link = (page: string, token: string) => `${url}${page}#token=${token}`

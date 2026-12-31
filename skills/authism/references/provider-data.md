@@ -2,6 +2,12 @@
 
 [`data/providers.json`](../assets/javascript/src/auth/providers.json) holds every provider, for every language. The code that follows it knows no provider by name. The suite's pretend providers read the same file.
 
+**An app keeps only the entries it chose, perhaps none.** The whole file is there to pick from. An app's own `providers.json` holds the chosen entries, unchanged, or just `{}`, and the app follows this spec with any of them. So with a short list or an empty one the server starts, and everything that isn't about a provider works as before. For a provider that is not on the list:
+
+- `/auth/methods` doesn't name it, and its paths answer `404 not_found`.
+- Its settings do nothing, and none of them stops the server.
+- Someone who linked it while it was there still sees it among their `providers` by its id, and can unlink it. It opens nothing any more.
+
 ## Going there
 
 | Field | |
