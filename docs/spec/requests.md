@@ -22,7 +22,7 @@ Give up on a body that takes longer than 10 seconds to arrive. ◦
 2. `not_found`, `method_off`
 3. `invalid_request` for a field
 4. `signed_out`, then `sign_in_again`
-5. what the account can't do: `no_email`, then `confirm_email`
+5. what the account can't do yet: `no_email`, then `confirm_email`
 6. `invalid_token`
 7. `invalid_email`, `weak_password`, then `invalid_request` for a name
 8. `too_many_requests`

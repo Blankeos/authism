@@ -27,7 +27,7 @@ Decide on `error.code`, never on `message`.
 |---|---|
 | `signed_out` | Go to `/sign-in`. |
 | `sign_in_again` | Ask them to sign in again, with their password or their provider, check that it is still the same account, then repeat what they were doing. |
-| `confirm_email` | Say a mail is on its way: they confirm the address by choosing a password. Also when someone who came with a provider sets their first password: they choose it after opening that mail, best in the same browser, which keeps the provider linked. |
+| `confirm_email` | Say a mail is on its way: they confirm the address by choosing a password. Also when someone who came with a provider sets their first password or changes their email. They choose a password after opening that mail, best in the same browser, which keeps the provider linked. |
 | `invalid_token` | Say the link is old or already used, and offer a new one. |
 | `too_many_requests` | Say how long to wait, from `Retry-After`. |
 | `account_exists` | Say that address already has an account, and that this provider can't open it: sign in the usual way, then link the provider in the account settings. |

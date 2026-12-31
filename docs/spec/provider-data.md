@@ -36,7 +36,7 @@ description: What each field of data/providers.json means, and how to add a prov
 | `nonce` | Whether to send one and demand it back. |
 | `discover` | The addresses come from the issuer's [discovery document](#discovery). |
 | `requests` | Asked **in the order of the file** with the access token as `Bearer`: `url`, `method`, `headers`, a `json` or `form` body. `bearer: false`: the token is in the address or form instead. `pick`: of a list, the entry with these values. |
-| `user_id` | The permanent id. Several, [joined](/spec/providers) with `:`, when one alone is unique only inside a team, or on one server: a provider whose server the developer chooses has that setting as its first part. *Why: after a change of server, user 7 there would open the account of user 7 here.* |
+| `user_id` | The permanent id. Several, [joined](/spec/providers) with `:`, when one alone is unique only inside a team, or on one server: a provider whose server the developer chooses has that setting as its first part (not Salesforce: its organisation ids are the same on all of its servers). *Why: after a change of server, user 7 there would open the account of user 7 here.* |
 | `display_name`, `picture`, `email` | Where they are. Several names are joined with a space. A picture may be an address with `{user.id}` in it. |
 | `verified` | When its word proves the email, well enough to **open an account that has it**: every check must hold. Left out: never. |
 
@@ -53,7 +53,7 @@ A check is `{"path", "is": [...]}` (one of these, of the same type: `"true"` is 
 - `issuer` must be exactly the setting, and `authorization_endpoint` and `token_endpoint` must be there. `userinfo_endpoint` may be missing: then `user` is the ID token's claims.
 - Each address must be `https:`, without a user or a `#`. It may have a query. Keep it, and add yours.
 - `token_auth` is `body` when `token_endpoint_auth_methods_supported` lists `client_secret_post`, else `basic`.
-- Keep the document for a day. Then ask again on the side, and go on with the old one until there is a new one.
+- Keep the document in memory, for a day. Then ask again on the side, and go on with the old one until there is a new one.
 - **When the issuer is down** and there is nothing kept, start answers `500 internal`, within 10 seconds and logged. Everyone waiting shares that one request, and nobody else waits. Don't keep a failure: the next visit asks again.
 
 ## Add one
