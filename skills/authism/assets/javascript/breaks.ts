@@ -26,7 +26,7 @@ const BREAKS: Break[] = [
 
   b("sign-up", "tokens are stored as they are", "secrets.ts", `createHash("sha256").update(secret).digest("hex")`, "secret"),
   b("sign-up", "a weak password hash", "password.ts", "memoryCost: 19456, timeCost: 2", "memoryCost: 4096, timeCost: 1"),
-  b("sign-in", "an unknown address answers at once", "password.ts", "const right =", "if (!stored) return false\n  const right ="),
+  b("everywhere", "an unknown address answers at once", "password.ts", "const right =", "if (!stored) return false\n  const right ="),
   b("sign-in", "hashes with old settings stay", "routes-email.ts", "isOutdated(verified) ?", "false ?"),
   b("sign-up", "short passwords", "words.ts", "characters.length < 8", "characters.length < 6"),
   b("sign-up", "length counted in UTF-16 units", "words.ts", "characters.length < 8", "password.length < 8"),
@@ -40,7 +40,7 @@ const BREAKS: Break[] = [
   b("sign-up", "the answer waits for the mail", "http.ts", "const done = sleep(0).then(work)", "return work()\n  const done = sleep(0).then(work)", undefined,
     ["routes-email.ts", "  mailReset(email)", "  await mailReset(email)"]),
   b("sign-up", "a known address gets a sign-up link", "mail.ts", "    if (user) return sendTaken(user, email)\n    const token", "    if (user && !user.email_confirmed_at) return sendTaken(user, email)\n    const token"),
-  b("reset", "links come from the Host header", "mail.ts", "`${url}${page}#token", "`${(globalThis as any).base ?? url}${page}#token", undefined,
+  b("everywhere", "links come from the Host header", "mail.ts", "`${url}${page}#token", "`${(globalThis as any).base ?? url}${page}#token", undefined,
     ["routes-email.ts", "  mailReset(email)", `  ;(globalThis as any).base = "http://" + c.req.header("x-forwarded-host"); mailReset(email)`]),
   b("sign-up", "a link never expires", "links.ts", /\.where\("expires_at", ">", now\(\)\)/g, ""),
   b("sign-up", "a link works for any purpose", "links.ts", /\.where\("purpose", ("=", purpose|"in", .+?\(HOURS\))\)/g, ""),
@@ -53,7 +53,7 @@ const BREAKS: Break[] = [
 
   b("sign-in", "a planted session is adopted", "sessions.ts", "export async function makeSession(tx: Tx, c: Ctx, userId: string, provider: string | null = null): Promise<NewSession> {\n  const token = newSecret()", "export async function makeSession(tx: Tx, c: Ctx, userId: string, provider: string | null = null): Promise<NewSession> {\n  const token = readSecret(c, SESSION) ?? newSecret()"),
   b("sign-in", "the old session stays", "sessions.ts", "await quietly(\"an old session was not ended\", deleteSession(c))\n", ""),
-  b("sessions", "signing out only clears the cookie", "sessions.ts", "    await deleteSession(c, tx)\n", ""),
+  b("everywhere", "signing out only clears the cookie", "sessions.ts", "    await deleteSession(c, tx)\n", ""),
   b("sessions", "sessions never expire", "sessions.ts", `.where("expires_at", ">", time)`, ""),
   b("sessions", "sessions slide past 30 days", "sessions.ts", "Math.min(time + IDLE, session.created_at + LONGEST)", "time + IDLE"),
   b("sessions", "sessions don't slide", "sessions.ts", "session.last_used_at <= time - HOUR", "false"),

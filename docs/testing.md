@@ -1,75 +1,158 @@
 ---
 title: Test your app
-description: Run the shared tests against your own app, and read the result.
+description: One command attacks your app's sign-in and says what happened. How to run it, and how to tell it what is different in your app.
 ---
 
-Your agent runs these when it adds Authism. To run them again, say:
-
-```text
-Run the Authism tests against this app
-```
-
-A single command for it is on its way. Until then, this is what the agent does.
-
-## How it works
-
-One set of tests for every language. It starts your server with an empty database, plays the browser, every provider and the mail server, attacks it over HTTP, and looks into the database. It knows nothing about your code.
-
-## Run it
-
-From the [`suite`](https://github.com/Blankeos/authism/tree/main/suite) folder. It needs [Bun](https://bun.sh) and nothing to install. Without Bun, `npx -y bun run.ts` does the same.
+In your app's folder:
 
 ```sh
-AUTHISM_CMD="bun src/server.ts" AUTHISM_DIR=/path/to/your/app bun run.ts
+npx github:Blankeos/authism test
 ```
 
-Add part of a file name to run less: `bun run.ts reset`.
+It starts your app with an empty database, plays the browser, the mail server and the providers, and attacks the sign-in. No AI is involved, so you get the same answer every time. It takes about a minute, and needs [Node](https://nodejs.org) or [Bun](https://bun.sh).
 
-| Variable | |
-|---|---|
-| `AUTHISM_CMD` | Starts your server. Build it first: it has 20 seconds. It is stopped with `SIGTERM` once, so whatever starts it must pass that on. |
-| `AUTHISM_DIR` | Where to run that. Default: here. |
-| `AUTHISM_DATABASE` | `sqlite` (default), or a PostgreSQL address where databases may be made and dropped, such as `postgres://postgres:pretend@127.0.0.1:5432/postgres`. |
-| `AUTHISM_AT_ONCE` | How many files run side by side. Default 4. |
-| `AUTHISM_ORGANIZATIONS` | `on` when your server has [organizations](/spec/organizations). Otherwise those tests are skipped. |
-| `AUTHISM_PROVIDERS` | The app's own `providers.json`, for the `chosen` file. [More](/testing#when-your-app-has-only-some-providers) |
-| `AUTHISM_LIST` | Set it to see every test, not only failures. |
-
-## When your app has only some providers
-
-The tests sign in with every provider, so they need the whole [`providers.json`](https://github.com/Blankeos/authism/blob/main/data/providers.json). An app keeps only the ones it uses. So run them on a throwaway copy of the app with the whole file put back, and built again: the code is the same, only that list differs.
-
-Run on the app as it is, the tests for missing providers fail, and so do those that use one along the way. With none, that is most of the tests; with Google and GitHub, about a third. It doesn't mean your app is broken, and it isn't a pass.
-
-One file is for the app as it is. It checks that the app starts and works with just its own list, and offers nothing else:
+It starts the app with the `start` script in `package.json`. No such script, as in Rust, Go or Blood? Build the app, then say how:
 
 ```sh
-AUTHISM_CMD="bun src/server.ts" AUTHISM_DIR=/path/to/your/app AUTHISM_PROVIDERS=/path/to/your/app/src/auth/providers.json bun run.ts chosen
+npx github:Blankeos/authism test --start "./server"
 ```
 
+## If your app is different
 
-## What your app must do
+Is Authism at `/auth`, as it comes? Then you need no config. Otherwise put an `authism.json` in the app's folder, with only what differs:
 
-- **Read the [settings](/spec/settings) from the environment.** The tests set them all, `PORT` and `DATABASE_URL` too. When the app has a `.env`, they send the unused ones empty, so that it can't fill them in.
-- **Not make the auth tables.** The tests do that, from [`schema`](https://github.com/Blankeos/authism/tree/main/schema). Your own tables are yours to make: use `IF NOT EXISTS`, and don't fail when only the auth tables are there.
-- **Answer on `127.0.0.1`.**
-
-Your own database is never touched. Each file gets a new one, dropped afterwards.
-
-## Against a running server
-
-For a debugger. `bun run.ts env` prints the settings to start it with; add your own `DATABASE_URL` (a throwaway one, with the tables made), `PORT` and `AUTH_URL`. Then:
-
-```sh
-AUTHISM_URL=http://localhost:3000 DATABASE_URL=file:test.db bun run.ts
+```json title="authism.json"
+{
+  "path": "/api/auth",
+  "routes": { "/sign-in": "/login", "/sign-up": "/register" },
+  "providers": ["google", "github"]
+}
 ```
 
-Tests that need other settings are skipped, and output isn't searched for secrets.
+A route takes everything under it along: here `/sign-in/google` is at `/api/auth/login/google`.
+
+`npx github:Blankeos/authism init` looks at your app and writes a first one. It says what it found and what it didn't, so read it before you trust it.
 
 ## Read the result
 
-A pass means these checks pass, no more: see [what it does not cover](/not-covered). When one fails, the [spec](/spec) is right and the code is wrong. Never loosen a test to get past it. A few measure time, and can fail on a busy machine: run that file again by itself before you believe it, or set `AUTHISM_AT_ONCE=1`.
+```text
+118 passed, 1 failed, 2 not checked. 21 seconds, tests of 0.1.0.
+Providers checked: google.
+
+FAILED
+
+✗ a reset link works once
+    A stranger could: use an old reset link again
+    Look at: https://authism.pages.dev/spec/endpoints
+    Seen: The link worked a second time
+
+NOT CHECKED
+- phone apps: no "app_url" in authism.json
+```
+
+- **Failed:** what a stranger could do, and where to look. In an app made from Authism the [spec](/spec) is right and the code is wrong. Never loosen a test to get past it.
+- **Not checked:** what it couldn't look at, and why. That is not a pass. It is no advice either: you don't need more providers, or phone apps, to be done.
+- **Passed:** these checks pass, and no more than that. [What no test can see](/not-covered).
+
+A last line tells you when a newer recipe is out, and [what changed](/changes). It is only a warning.
+
+## What it does to your app
+
+These tests make accounts, guess passwords and fill up limits. So:
+
+- **Your database is never touched.** The app gets a new, empty one, which is deleted afterwards. First the test checks that the app really uses it. If not, it stops.
+- **Only this machine.** Any other address is refused, unless you add a long option that says what it means. Only ever do that to an app that is yours, with data that may be lost.
+- **No real mail, no real provider.** Pretend ones take their place, as far as [your app lets them](/testing#a-sign-in-that-isnt-authism).
+
+## The config
+
+Everything may be left out. A wrong name stops the test and tells you the nearest right one.
+
+| | |
+|---|---|
+| `version` | The [recipe](/changes) your app was made from. `init` writes it. If the tests are of another version, the result says so. |
+| `start` | How to start the app. Default: the `start` script in `package.json`. |
+| `database` | Where databases may be made and dropped, such as `postgres://postgres:pretend@127.0.0.1:5432/postgres`. Default: SQLite. |
+| `path` | Where the auth is. Default: `/auth`. |
+| `routes` | What is somewhere else, named as in [the endpoints](/spec/endpoints). Add the method if it differs: `"/reset-password/finish": "PUT /new-password"`. `false` when the app doesn't have it. |
+| `fields` | Fields with another name: `"email": "mail"`. For one route only: `"/sign-up": { "password": "secret" }`. A list sends the same value twice, for a "repeat your password". Anything that isn't text is sent as it is: `"terms": true`. |
+| `providers` | The [ids](/provider-list#the-list) of the ones your app has. Only those are checked. Default: none. |
+| `organizations` | `true` when the app has [them](/spec/organizations). |
+| `app_url` | Your phone app's address, one of its [`AUTH_APP_URLS`](/spec/settings). |
+| `authism` | `false` for a sign-in that isn't Authism. |
+| `form` | `true` when the app takes forms instead of JSON. |
+| `cookie` | The session cookie's name, if the test picks the wrong one. |
+| `url`, `throwaway` | For [an app that already runs](/testing#an-app-that-already-runs). |
+
+`--start` and `--database` on the command line win over the file.
+
+## What your app must do
+
+- **Read `PORT` and `DATABASE_URL` from the environment**, and Authism's other [settings](/spec/settings). What is set there must win over the app's `.env`.
+- **Answer on `127.0.0.1`.**
+- **Leave the auth tables to the test.** It makes them from [`schema`](https://github.com/Blankeos/authism/tree/main/schema). Your own tables are yours to make: use `IF NOT EXISTS`, and don't fail when only the auth tables are there.
+
+Test it the way it runs in production: built, and with `NODE_ENV=production` in `start`. Many apps switch their limits off otherwise.
+
+## A sign-in that isn't Authism
+
+With `"authism": false`, about 25 checks run that make sense for any sign-in with an email and a password. They judge what a stranger gets out of it, not how the answers look. Authism's exact answers and tables, organizations and phone apps are not checked, and the result says so.
+
+```json title="authism.json"
+{
+  "authism": false,
+  "start": "DB_FILE=$THROWAWAY/app.db SITE_URL=$AUTH_URL GOOGLE_ID=$GOOGLE_CLIENT_ID GOOGLE_SECRET=$GOOGLE_CLIENT_SECRET node server.js",
+  "path": "/api",
+  "routes": {
+    "/": "/me",
+    "/sign-in": "/login",
+    "/reset-password": "/forgot",
+    "/reset-password/finish": "/forgot/finish"
+  },
+  "fields": { "/reset-password/finish": { "password": "new_password" } },
+  "providers": ["google"]
+}
+```
+
+The app is started anew for each check, so `start` must also make its tables. It must be up within 90 seconds: build it before. These are set when it starts. Pass them on under the names your app reads:
+
+| | |
+|---|---|
+| `PORT`, `AUTH_URL` | The port to listen on, and the app's own address |
+| `$THROWAWAY` | An empty folder, for a database file |
+| `DATABASE_URL` | An empty database, SQLite or the PostgreSQL one from `database` |
+| `SMTP_HOST`, `SMTP_PORT` | The pretend mail server. It asks for no password, and has no TLS |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Made-up keys. The same for each provider in `providers` |
+
+**Four routes are needed:** `/` (who is signed in, as JSON), `/sign-up`, `/sign-in` and `/sign-out`. Name the others that the app has: `/password`, `/reset-password` and its `/finish`, `/sign-in/code` and its `/finish`, `/sign-in/:provider` and its `/callback`. What you leave out is not checked.
+
+**Where to send someone after signing in:** if the app takes such an address, name its field, as in `"redirect_url": "next"`. Then the test tries to send people to another site with it.
+
+**Mail and providers.** An app on Node or Bun needs nothing: its calls to well-known providers, and to mail services such as Resend, Postmark, SendGrid and Amazon SES, go to the pretend ones. In other languages the app must be able to take their addresses from its settings. Mail over SMTP works in any language.
+
+## An app that already runs
+
+Better let the test start it, since then it can check more. If it can't, for example because the app needs a debugger, start it with the test's settings and an empty database that may be lost:
+
+```sh
+eval "$(npx github:Blankeos/authism env)"
+DATABASE_URL=file:throwaway.db PORT=3000 AUTH_URL=http://localhost:3000 npm start
+```
+
+Then, in another terminal, with the same `DATABASE_URL` so that it can look into the tables:
+
+```sh
+DATABASE_URL=file:throwaway.db npx github:Blankeos/authism test http://localhost:3000 --throwaway
+```
+
+`--throwaway` says that this database may be filled with made-up accounts, or lost.
+
+## In a script
+
+It ends with `0` when nothing failed, `1` when something did, and `2` when it could not test. `--json` prints the result for programs, with the skipped checks in it.
+
+A few checks measure time. They try again when the machine is busy, but if one of those fails, run the command once more before you believe it.
 
 ## Do the tests notice?
 
-`bun breaks.ts` in [`javascript`](https://github.com/Blankeos/authism/tree/main/javascript), [`rust`](https://github.com/Blankeos/authism/tree/main/rust) or [`blood`](https://github.com/Blankeos/authism/tree/main/blood) breaks the code between 130 and 340 ways, one at a time, and checks that a test fails each time. `go run ./breaks` in [`go`](https://github.com/Blankeos/authism/tree/main/go) does the same.
+We break Authism on purpose, [hundreds of ways](https://github.com/Blankeos/authism/blob/main/javascript/breaks.ts), one at a time, and check that a test fails each time. The checks for other sign-ins are tried on [a small app](https://github.com/Blankeos/authism/tree/main/suite/sample) with 29 holes that we can switch on. [How the suite is made](https://github.com/Blankeos/authism/blob/main/suite/README.md).

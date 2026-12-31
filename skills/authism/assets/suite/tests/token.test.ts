@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, test } from "../lib/check"
 import { now, startApp } from "../lib/harness"
 
 const app = await startApp()

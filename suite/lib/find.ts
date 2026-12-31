@@ -27,7 +27,7 @@ try {
     const ask = async (method: string, path: string, again = true): Promise<{ status: number; text: string; type: string; to: string | null }> => {
       const res = await fetch(app.base + (path || "/"), { method, redirect: "manual", headers: method === "POST" ? { "content-type": "application/json", origin: app.origin } : {}, body: method === "POST" ? "{}" : undefined })
       if (res.status === 429) {
-        if (!again || !process.env.AUTHISM_CMD) throw new Stop(`${method} ${path} answered 429: too many requests. Wait, or let this command start the app: authism init --start "<command>"`)
+        if (!again || !process.env.AUTHISM_CMD) throw new Stop(`${method} ${path} answered 429: too many requests. Wait, or let this command start the app: ${process.env.AUTHISM_NAME ?? "authism"} init --start "<command>"`)
         await app.restart({}, true)
         return ask(method, path, false)
       }

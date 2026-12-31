@@ -33,16 +33,16 @@ Never fill a gap with an auth library, or with a smaller auth of your own.
 
 <!-- from the docs: add -->
 1. **Pick the example** in the app's language, and read its page: [JavaScript and TypeScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) or [Blood](docs/blood.md). If there is none, [port it](docs/porting.md).
-2. **Copy the auth folder**, whole: [`javascript/src/auth`](javascript/src/auth) or [`rust/src/auth`](rust/src/auth) to `src/auth`, [`go/auth`](go/auth) to `auth`, or [`blood/src`](blood/src) and [`blood/native`](blood/native). Install what it uses; the language page lists it. Its `providers.json` still holds every provider: the last step cuts it down.
+2. **Copy the auth folder**, whole: [`javascript/src/auth`](javascript/src/auth) or [`rust/src/auth`](rust/src/auth) to `src/auth`, [`go/auth`](go/auth) to `auth`, or [`blood/src`](blood/src) and [`blood/native`](blood/native). Install what it uses; the language page lists it. Its `providers.json` still holds every provider: step 9 cuts it down.
 3. **Use what the app already has:** its framework, its database library and its database. The libraries in our examples are only our picks. Don't add Hono or Kysely, say, to an app that uses something else: change just the lines that touch them, file by file, with the original beside you. Everything else stays as it is, such as the order of the checks, the transactions and the answers. The tests show whether it still follows the spec. Where the app has nothing yet, take our picks.
 4. **Make the tables** from [`schema`](schema): `1-sign-in.sql` for its database, in the app's own database and with its own migrations. Don't rename anything. An app that makes its tables when it starts makes these only if `auth_user` isn't there. The app's columns go in its own tables, pointing at `auth_user.id`.
 5. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
 6. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Tell the app's owner it is off, and [what that costs](docs/spec/unconfirmed.md). Put them in a `.env` that the app reads by itself, so it starts with the same command as before; what is already set wins over the file, even when it is empty. On any port but 3000, set `PORT` or `AUTH_URL` there too. Keep `.env` and the database file out of git, and add a `.env.example`.
 7. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
 8. **Bring the pages** in [Your frontend](docs/frontend.md), with buttons only for the providers that `/auth/methods` names, made with whatever the app uses and in its look. [`demo/site/app.js`](demo/site/app.js) shows every call.
-9. **Run the tests** [against the app](docs/testing.md), while `providers.json` is still whole: they sign in with every provider.
-10. **Keep only the chosen providers.** Cut the app's `providers.json` down to [the chosen ones](docs/add.md#which-providers), their entries unchanged. With none, the file is `{}`. Build again if the app is built, then run [the one test for a short list](docs/testing.md#when-your-app-has-only-some-providers).
-11. **Start it and sign up once**, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused. `/auth/methods` must name only chosen providers, and only those with keys.
+9. **Keep only the chosen providers.** Cut the app's `providers.json` down to [the chosen ones](docs/add.md#which-providers), their entries unchanged. With none, the file is `{}`.
+10. **Start it and sign up once**, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused. `/auth/methods` must name only chosen providers, and only those with keys.
+11. **Test it, as the last step.** Build the app if it is built. In its folder, run `npx github:Blankeos/authism init` once, which writes down the recipe's version and the providers, then `npx github:Blankeos/authism test`. [How to read the result](docs/testing.md#read-the-result). Fix what fails and run it again, until nothing does. Keep `authism.json` in git.
 <!-- end -->
 
 ### Which providers
@@ -86,7 +86,7 @@ An app that already has data gets a `user_id` that may be empty. Empty means nob
 Keep it short, in this order:
 
 1. The one command that starts the app, and where to sign up.
-2. What the tests said: how many passed, on which database, what failed, and what was not run. Say that they ran with the whole provider list, and what you checked after cutting it down. If one failed only sometimes, say that too. Never call it "secure".
+2. What the test said: how many passed, on which database, what failed, and what was not checked. If one failed only sometimes, say that too. Never call it "secure". Name the command, so they can run it themselves.
 3. That email confirmation is off, and what that costs. [How to turn it on](docs/start.md#turn-on-email-confirmation).
 4. What works differently now: what needs a sign-in, and what happened to old rows.
 5. Which providers you added, if any, and for each: which keys turn it on, where to get them, and the callback to register.
@@ -111,7 +111,7 @@ The app has Authism, and the person wants one more way in. Clone this repo as ab
 2. **Add its button** to the sign-in, sign-up and account pages. Pages that draw a button for each one that `/auth/methods` names have it already.
 3. **Name its keys**, `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`, in `.env` and `.env.example`, empty until the person has them, and wherever the app's README lists them. A few providers need more: [the list](docs/provider-list.md#the-list) says which. `AUTH_URL` is needed once they are filled in: until then its line can stay commented out.
 4. **Say which callback to register** at the provider: `AUTH_URL/auth/sign-in/<id>/callback`, such as `https://app.example.com/auth/sign-in/google/callback`.
-5. **Run the tests** [with the whole list](docs/testing.md#when-your-app-has-only-some-providers), then start the app. `/auth/methods` names the provider once its keys are set, and not before.
+5. **Test it.** Add its id to `providers` in the app's `authism.json`, and run `npx github:Blankeos/authism test` in the app's folder. [More on that](docs/testing.md). Then start the app: `/auth/methods` names the provider once its keys are set, and not before.
 6. **Sign in with it once.** The entries were checked against the providers' docs, not with real keys.
 
 ```sh title=".env"

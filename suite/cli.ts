@@ -12,6 +12,8 @@ const NEWEST = process.env.AUTHISM_RELEASES ?? "https://raw.githubusercontent.co
 const SITE = "https://authism.pages.dev"
 const OWNER = "--i-own-it-and-its-data-can-go"
 
+/** How this command was typed. */
+const ME = process.env.AUTHISM_NAME ?? "authism"
 const HELP = `authism ${VERSION}
 
   authism test            start this app with an empty database, attack its sign-in, and say what happened
@@ -91,7 +93,7 @@ function prepare(folder: string, given: Record<string, string | boolean>, addres
   if (!config.url && !config.start) {
     const file = join(folder, "package.json")
     const script = existsSync(file) && JSON.parse(readFileSync(file, "utf8")).scripts?.start
-    if (!script) throw new Stop(`How does this app start? Say: authism test --start "<command>"\nOr start it yourself, and give its address: authism test http://localhost:3000`)
+    if (!script) throw new Stop(`How does this app start? Say: ${ME} test --start "<command>"\nOr start it yourself, and give its address: ${ME} test http://localhost:3000`)
     config.start = script
     from = "package.json"
   }
@@ -99,7 +101,7 @@ function prepare(folder: string, given: Record<string, string | boolean>, addres
     if (!URL.canParse(config.url)) throw new Stop(`${config.url} is not an address`)
     const { hostname } = new URL(config.url)
     if (!isLocal(hostname) && !given[OWNER]) throw new Stop(`${hostname} is not this machine. These tests attack: they make accounts, send mails, guess passwords and fill up limits, so real people may be locked out.\nOnly for an app that is yours, with data that may be lost. If you mean it, add ${OWNER}`)
-    if (!config.throwaway) throw new Stop(`This fills the app's database with made-up accounts, and uses up its limits. Start the app with a database that may be lost, then add --throwaway.\nEasier: let the test start the app, with a database of its own: authism test --start "<command>"`)
+    if (!config.throwaway) throw new Stop(`This fills the app's database with made-up accounts, and uses up its limits. Start the app with a database that may be lost, then add --throwaway.\nEasier: let the test start the app, with a database of its own: ${ME} test --start "<command>"`)
   }
   if (config.database && !/^(sqlite|postgres(ql)?:\/\/.+)$/.test(config.database)) throw new Stop(`The database must be "sqlite", or the address of a PostgreSQL server`)
   if (config.database?.startsWith("postgres")) {
@@ -227,7 +229,7 @@ async function test(argv: string[]) {
   for (const { what, why } of parts) say(`- ${what.length > 6 ? `${what.slice(0, 3).join(", ")} and ${what.length - 3} more` : what.join(", ")}: ${why}`)
   for (const { what, why } of skipped) say(`- ${what.length > 4 ? `${what.length} tests` : what.map((one) => `"${one}"`).join(", ")}: ${why}`)
   say(`\nThis says which checks passed, not that the app is safe. What no test here can see: ${SITE}/not-covered`)
-  if (ours && !version) say(`${found ? `${FILE} has no "version"` : `There is no ${FILE}`}, so the app was taken to be made from ${VERSION}. \`authism init\` writes it down.`)
+  if (ours && !version) say(`${found ? `${FILE} has no "version"` : `There is no ${FILE}`}, so the app was taken to be made from ${VERSION}. \`${ME} init\` writes it down.`)
   if (differs) say(`\n! ${differs}`)
   if (behind?.says) say(`\n${behind.known ? "! " : ""}${behind.says}`)
   return code
@@ -249,7 +251,7 @@ async function init(argv: string[]) {
   const written: Config = { ...(found.authism === false ? {} : { version: VERSION }), ...(from === "package.json" || !config.start ? {} : { start: config.start }), ...found }
   check(written)
   writeFileSync(join(folder, FILE), `${JSON.stringify(written, null, 2)}\n`)
-  console.log(`\n${notes.join("\n")}\n\nWrote ${FILE}:\n${JSON.stringify(written, null, 2)}\n\nRead it, correct what is wrong, then run: authism test`)
+  console.log(`\n${notes.join("\n")}\n\nWrote ${FILE}:\n${JSON.stringify(written, null, 2)}\n\nRead it, correct what is wrong, then run: ${ME} test`)
   return 0
 }
 
@@ -266,7 +268,7 @@ try {
   else if (command === "env") process.exitCode = await env()
   else if (command === "--version") console.log(VERSION)
   else if (!command || command === "help" || command === "-h" || command.startsWith("--") || ["test", "init"].includes(command)) console.log(HELP)
-  else throw new Stop(`There is no "authism ${command}". ${nearest(command, ["test", "init", "env"])}`)
+  else throw new Stop(`There is no command "${command}". ${nearest(command, ["test", "init", "env"])}`)
 } catch (error) {
   if (!(error instanceof Stop)) throw error
   if (process.argv.includes("--json")) console.log(JSON.stringify({ result: "not tested", why: error.message }, null, 2))

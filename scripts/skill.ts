@@ -10,7 +10,7 @@ const REPO = "https://github.com/Blankeos/authism/"
 /** Only for people reading the site. */
 const NOT_FOR_AGENTS = ["index.mdx", "start.md", "add.md"]
 /** What an agent copies or runs. Everything else stays in the repo. */
-const ASSETS = ["data", "demo/site", "schema", "suite", "javascript", "rust", "go", "blood"]
+const ASSETS = ["data", "demo/site", "schema", "suite", "javascript", "rust", "go", "blood", "releases.json"]
 const LEAVE_OUT = /(^|\/)(node_modules|bun\.lock|target|Cargo\.lock|\.DS_Store|suite\/README\.md|rust\/README\.md|go\/server|blood\/authism)(\/|$)|\.db|\/figtree-/
 /** Wanted beside the code that reads it, in each language. The skill holds it only there, and links to the first. */
 const DATA: Record<string, string[]> = {
@@ -19,10 +19,12 @@ const DATA: Record<string, string[]> = {
 }
 /** Its table is made from the provider file. */
 const PROVIDER_PAGE = "docs/provider-list.md"
+/** Its list is made from releases.json. */
+const CHANGES_PAGE = "docs/changes.md"
 
 const read = (path: string) => readFileSync(join(root, path), "utf8")
 const filesIn = (folder: string): string[] =>
-  !existsSync(join(root, folder)) ? [] : readdirSync(join(root, folder)).flatMap((name) => {
+  !existsSync(join(root, folder)) ? [] : statSync(join(root, folder)).isFile() ? [folder] : readdirSync(join(root, folder)).flatMap((name) => {
     const path = `${folder}/${name}`
     if (LEAVE_OUT.test(path)) return []
     return statSync(join(root, path)).isDirectory() ? filesIn(path) : [path]
@@ -48,10 +50,18 @@ function withTable() {
   return read(PROVIDER_PAGE).replace(/(\[\/\/\]: # \(providers\)\n)[\s\S]*?(\[\/\/\]: # \(end\))/, (_, start: string, end: string) => `${start}\n${table}\n\n${end}`)
 }
 
+type Release = { version: string; date: string; security_fixes: number; changes: string[] }
+function withReleases() {
+  const list = (JSON.parse(read("releases.json")) as Release[]).map(({ version, date, security_fixes: fixes, changes }) =>
+    `## ${version}\n\n${date}. ${fixes ? `**${fixes} security fix${fixes > 1 ? "es" : ""}.**` : "No security fixes."}\n\n${changes.map((one) => `- ${one}`).join("\n")}`)
+  return read(CHANGES_PAGE).replace(/(\[\/\/\]: # \(releases\)\n)[\s\S]*?(\[\/\/\]: # \(end\))/, (_, start: string, end: string) => `${start}\n${list.join("\n\n")}\n\n${end}`)
+}
+const MADE: Record<string, () => string> = { [PROVIDER_PAGE]: withTable, [CHANGES_PAGE]: withReleases }
+
 type Page = { source: string; route: string; name: string; title: string; description: string; body: string }
 const pages: Page[] = filesIn("docs").filter((path) => /\.mdx?$/.test(path)).map((path) => {
   const source = relative("docs", path)
-  const [, head = "", body = ""] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(path === PROVIDER_PAGE ? withTable() : read(path)) ?? []
+  const [, head = "", body = ""] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(MADE[path]?.() ?? read(path)) ?? []
   const field = (key: string) => new RegExp(`^${key}: (.+)$`, "m").exec(head)?.[1] ?? ""
   const route = "/" + source.replace(/\.mdx?$/, "").replace(/(^|\/)index$/, "")
   return { source, route, name: route.split("/").at(-1)! + ".md", title: field("title"), description: field("description"), body: body.trim() }
@@ -65,7 +75,7 @@ function links(text: string, from: string, up: string) {
     const inRepo = /^(?:blob|tree)\/main\/(.+)$/.exec(target.startsWith(REPO) ? target.slice(REPO.length) : "")?.[1]
     if (inRepo) {
       if (!existsSync(join(root, inRepo))) problems.push(`${from} links to ${inRepo}, which is not in the repo`)
-      if (!ASSETS.some((asset) => `${inRepo}/`.startsWith(`${asset}/`))) return whole
+      if (LEAVE_OUT.test(inRepo) || !ASSETS.some((asset) => `${inRepo}/`.startsWith(`${asset}/`))) return whole
       return `](${up}assets/${DATA[inRepo]?.[0] ?? inRepo})`
     }
     if (!target.startsWith("/") || target === "/llms.txt") return whole
@@ -118,7 +128,7 @@ for (const page of references) {
   out[`${skill}/references/${page.name}`] = `# ${page.title}\n\n${text}\n`
 }
 for (const [from, copies] of Object.entries(DATA)) for (const to of copies) out[to] = out[`${skill}/assets/${to}`] = read(from)
-out[PROVIDER_PAGE] = withTable()
+for (const [page, make] of Object.entries(MADE)) out[page] = make()
 for (const path of ASSETS.flatMap(filesIn)) if (!(path in DATA) && !Object.values(DATA).flat().includes(path)) out[`${skill}/assets/${path}`] = pointers(read(path))
 // SKILL.md and AGENTS.md are written by hand, apart from the blocks between their markers.
 const withBlocks = (path: string, turn: (text: string) => string) => read(path).replace(
