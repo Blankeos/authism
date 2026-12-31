@@ -39,10 +39,11 @@ function authUrl() {
   return value
 }
 
-/** Addresses of pretend providers, for tests. They may only be on this machine. */
+/** Addresses of pretend providers, for tests: only on this machine, and never for an app on https. */
 function pretend(name: string) {
   const value = env(name)
   if (value && !isThisMachine(readUrl(name, value).hostname)) refuse(name, "is for tests and may only point at this machine")
+  if (value && url.startsWith("https:")) refuse(name, "is for tests and can't be used when AUTH_URL is https")
   return value
 }
 

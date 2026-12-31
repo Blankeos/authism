@@ -28,7 +28,7 @@ The server **must not start**, and must exit with an error that names the variab
 - a needed one is missing, or `DATABASE_URL` can't be read as an address (a `/`, `?`, `#` or `@` in its password must be percent-encoded);
 - one is set without its partner;
 - `AUTH_URL` is not an origin, or is `http:` for anything but `localhost`, `127.0.0.1` or `[::1]`;
-- `SMTP_TLS=none` or a test provider address points anywhere but this machine;
+- `SMTP_TLS=none` or a test provider address points anywhere but this machine, or a test provider address is set while `AUTH_URL` is `https:`. *Why: a pretend Google lets anyone be anyone, so it must not be possible to leave one on in production;*
 - `AUTH_TRUSTED_PROXIES` is not a whole number from 0 up, or `AUTH_TOKEN_KEY` is not 32 bytes in base64.
 
 **Without mail**, sign-up, reset and changing an email answer `404 method_off`; everything else works. One exception for development: when `AUTH_URL` is `http:` and mail is off, print each mail to the terminal and treat mail as on.
@@ -305,7 +305,7 @@ A token keeps working until it expires, even after signing out: at most 5 minute
 
 ## Your frontend
 
-Authism is a backend. Any frontend works, in any framework or none: it calls the endpoints above and brings these pages. [`example/index.html`](example/index.html) does all of it in one plain file.
+Authism is a backend. Any frontend works, in any framework or none: it calls the endpoints above and brings these pages. [`demo/site`](demo/site) does all of it in plain files, which any backend can serve: a file when its name matches, `index.html` for every other path outside `/auth`.
 
 | Path in your app | What it does |
 |---|---|
@@ -321,7 +321,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 | When you get | Do |
 |---|---|
 | `signed_out` | Go to `/sign-in`. |
-| `sign_in_again` | Ask them to sign in again, with their password or their provider, then repeat what they were doing. |
+| `sign_in_again` | Ask them to sign in again, with their password or their provider, check that it is still the same account, then repeat what they were doing. |
 | `invalid_token` | Say the link is old or already used, and offer a new one. |
 | `too_many_requests` | Say how long to wait, from `Retry-After`. |
 | `account_exists` | Say that address already has an account: sign in the usual way, then link the provider in the account settings. |

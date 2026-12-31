@@ -127,6 +127,7 @@ const BREAKS: Break[] = [
   b("settings", "a setting's value in the error", "settings.ts", "throw new Error(`${name} ${why}`)", "throw new Error(`${name} ${why} ${process.env.GOOGLE_CLIENT_SECRET}`)"),
   b("settings", "plain http in production", "settings.ts", `(url.protocol === "http:" && isThisMachine(url.hostname))`, `url.protocol === "http:"`),
   b("settings", "a pretend provider anywhere", "settings.ts", "if (value && !isThisMachine(readUrl(name, value).hostname))", "if (false)"),
+  b("settings", "a pretend provider in production", "settings.ts", `if (value && url.startsWith("https:"))`, "if (false)"),
   b("token", "a JWT that lives a day", "routes-token.ts", "exp: time + 300", "exp: time + 86400"),
 ]
 
@@ -169,7 +170,7 @@ async function tryOne(one: Break): Promise<boolean> {
     mkdirSync(join(root, "javascript"))
     cpSync(join(here, "src"), join(root, "javascript/src"), { recursive: true })
     symlinkSync(join(here, "node_modules"), join(root, "javascript/node_modules"))
-    for (const shared of ["data", "schema", "example"]) symlinkSync(resolve(here, "..", shared), join(root, shared))
+    for (const shared of ["data", "schema", "demo"]) symlinkSync(resolve(here, "..", shared), join(root, shared))
     for (const [name, text] of Object.entries(broken(one))) writeFileSync(join(root, "javascript/src/auth", name), text)
     // Caught means a named test failed, while others show that the server still works.
     const { failed, passed } = await runSuite(join(root, "javascript"), tests.split(" "))
