@@ -36,7 +36,7 @@ var flaws = []flaw{
 
 	b("sign-up", "tokens are stored as they are", "secrets.go", "return hex.EncodeToString(sum[:])", "_ = sum\n\treturn secret"),
 	b("sign-up", "a weak password hash", "password.go", "memory: 19456, time: 2", "memory: 4096, time: 1"),
-	b("sign-in", "an unknown address answers at once", "password.go", "	against := h.dummy\n", "	if stored == \"\" {\n		return false, nil\n	}\n	against := h.dummy\n"),
+	b("everywhere", "an unknown address answers at once", "password.go", "	against := h.dummy\n", "	if stored == \"\" {\n		return false, nil\n	}\n	against := h.dummy\n"),
 	b("sign-in", "hashes with old settings stay", "routes_email.go", "if isOutdated(next)", "if false"),
 	b("sign-in", "a second sign-in loses to a new hash", "routes_email.go", "for range 2 {", "for range 1 {"),
 	b("sign-up", "short passwords", "words.go", "utf8.RuneCountInString(password) < 8", "utf8.RuneCountInString(password) < 6"),
@@ -56,11 +56,11 @@ var flaws = []flaw{
 		"routes_email.go", "			return emailTaken()\n		}\n		if err := useLink(ctx, tx, signUp, *body.Token); err != nil {\n			return err\n		}\n", "			return emailTaken()\n		}\n")),
 	b("sign-up", "looking at a link uses it up", "routes_email.go", `return answerJSON(w, 200, map[string]string{"purpose"`, "a.db.Exec(\"DELETE FROM auth_token\")\n	return answerJSON(w, 200, map[string]string{\"purpose\""),
 	b("sign-up", "a weak password uses the link up", "routes_email.go", "	if a.common.isWeak(*body.Password, link.email) {\n", "	if a.common.isWeak(*body.Password, link.email) {\n		a.db.Exec(\"DELETE FROM auth_token\")\n"),
-	b("reset", "links come from the Host header", "mail.go", "return a.settings.URL + page", "return base + page", "routes_email.go", "\treturn answerFirst(w, done, func() { a.mailReset(email) })", "\tbase = \"http://\" + r.Header.Get(\"X-Forwarded-Host\")\n\treturn answerFirst(w, done, func() { a.mailReset(email) })\n}\n\nvar base string\n\nfunc init() {"),
+	b("everywhere", "links come from the Host header", "mail.go", "return a.settings.URL + page", "return or(base, a.settings.URL) + page", "routes_email.go", "\treturn answerFirst(w, done, func() { a.mailReset(email) })", "\tbase = \"http://\" + r.Header.Get(\"X-Forwarded-Host\")\n\treturn answerFirst(w, done, func() { a.mailReset(email) })\n}\n\nvar base string\n\nfunc init() {"),
 
 	b("sign-in", "a planted session is adopted", "sessions.go", "made := &newSession{newSecret(), &Session{", "planted := or(readCookie(r, a.sessionCookie()), newSecret())\n	made := &newSession{planted, &Session{"),
 	b("sign-in", "the old session stays", "sessions.go", `if old := a.readToken(r); old != "" {`, `if old := ""; old != "" {`),
-	b("sessions", "signing out only clears the cookie", "routes_account.go", `"DELETE FROM auth_session WHERE id = $1", id)`, `"DELETE FROM auth_session WHERE id = $1 AND 1 = 0", id)`),
+	b("everywhere", "signing out only clears the cookie", "routes_account.go", `"DELETE FROM auth_session WHERE id = $1", id)`, `"DELETE FROM auth_session WHERE id = $1 AND 1 = 0", id)`),
 	b("sessions", "sessions never expire", "sessions.go", "WHERE token_hash = $1 AND expires_at > $2", "WHERE token_hash = $1 AND $2 > 0"),
 	b("sessions", "sessions slide past 30 days", "sessions.go", "min(time+idle, s.CreatedAt+longest)", "time+idle"),
 	b("sessions", "sessions don't slide", "sessions.go", "s.LastUsedAt <= time-hour", "false"),
