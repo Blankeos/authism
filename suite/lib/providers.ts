@@ -154,7 +154,7 @@ export class Providers {
         if (this.trouble === "broken") return new Response("<h1>Oops</h1>", { status: 502 })
         if (this.trouble === "redirect") return Response.redirect(`${this.url}/elsewhere`, 307)
         if (this.trouble === "bare") {
-          const token = crypto.randomUUID()
+          const token = `gho_${crypto.randomUUID().replaceAll("-", "")}`
           this.secrets.add(token)
           return new Response(token)
         }

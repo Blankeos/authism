@@ -82,7 +82,11 @@ describe("an email that has an account already", () => {
     expect(errorOf(await app.through(owner, "github", { id: newId(), email }))).toBeNull()
     expect((await app.mail.wait(email, since)).text).toContain("Discord can still open this account")
 
+    // Nor can they kill the way back, or hide behind a new address.
     const { token } = await app.link(owner, "/auth/reset-password", email)
+    since = app.mail.mails.length
+    expect((await squatter.post("/auth/password", { password: PASSWORD })).status).toBe(200)
+    await app.mail.wait(email, since)
     since = app.mail.mails.length
     expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
     expect((await app.mail.wait(email, since)).text).toContain("Discord and GitHub unlinked")
@@ -95,6 +99,21 @@ describe("an email that has an account already", () => {
     const second = await app.link(owner, "/auth/reset-password", email)
     await owner.post("/auth/reset-password/finish", { token: second.token, password: PASSWORD })
     expect((await owner.signIn(email)).body.user.providers).toEqual(["google"])
+  })
+
+  test("changing the email in between doesn't let them stay", async () => {
+    const [email, next] = [newEmail("moved-on"), newEmail("next")]
+    const squatting = { id: newId(), email }
+    await app.through(app.browser(), "discord", squatting)
+    const owner = app.browser()
+    await app.through(owner, "github", { id: newId(), email })
+    const change = await app.link(owner, "/auth/email", next)
+    expect((await owner.post("/auth/email/finish", { token: change.token })).status).toBe(200)
+    const { token } = await app.link(owner, "/auth/reset-password", next)
+    expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
+    const back = app.browser()
+    await app.through(back, "discord", squatting)
+    expect((await back.user())?.email).not.toBe(next)
   })
 
   test("what the owner unlinked does not link itself again", async () => {
@@ -177,6 +196,11 @@ describe("a provider that proves no email", () => {
     expect((await browser.post("/auth/email/finish", { token })).body.user).toMatchObject({ id, email, email_confirmed: true })
     expect((await browser.post("/auth/password", { password: PASSWORD })).status).toBe(200)
     expect((await app.browser().signIn(email)).body.user.id).toBe(id)
+
+    // Nobody else ever had this account, so a reset takes nothing out.
+    const reset = await app.link(browser, "/auth/reset-password", email)
+    await browser.post("/auth/reset-password/finish", { token: reset.token, password: OTHER_PASSWORD })
+    expect((await browser.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual(["github"])
   })
 
   test("two first visits at once make one account", async () => {

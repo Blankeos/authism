@@ -28,6 +28,7 @@ describe.skipIf(onlyRunning)("settings", () => {
       ["COGNITO_DOMAIN", { COGNITO_DOMAIN: undefined }],
       ["COGNITO_DOMAIN", { COGNITO_DOMAIN: "evil.example/?x=" }],
       ["APPLE_PRIVATE_KEY", { APPLE_PRIVATE_KEY: "google-secret-0123456789" }],
+      ["MICROSOFT_TENANT", { MICROSOFT_TENANT: "acme.example.com" }],
       ["OIDC_ISSUER", { OIDC_ISSUER: "http://id.example.com" }],
       ["AUTH_TEST_PROVIDERS", { AUTH_TEST_PROVIDERS: "https://evil.example" }],
       ["AUTH_TEST_PROVIDERS", { AUTH_TEST_PROVIDERS: "http://127.0.0.1.evil.example" }],
