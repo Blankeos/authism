@@ -23,8 +23,16 @@ pub struct Settings {
     pub mail: Option<Mail>,
     /// The providers that are on, in the order of the file.
     pub clients: Vec<Arc<Client>>,
+    /// Every provider in the file, on or off.
+    providers: Vec<String>,
     /// Whether a provider that proves an email may open the account that has it.
     pub link_by_email: bool,
+    /// Makes what is stored of a sign-in code. `None`: there are no codes.
+    pub code_key: Option<[u8; 32]>,
+    /// Where a phone app may be sent back to.
+    pub app_urls: Vec<String>,
+    /// Level 2: whether its tables are there and its endpoints are on.
+    pub organizations: bool,
     pub trusted_proxies: usize,
     pub token: Option<Token>,
 }
@@ -62,12 +70,10 @@ impl Settings {
         let database_url = database_url()?;
         let smtp = smtp()?;
         let given_url = get("AUTH_URL")?;
-        let mut clients = clients(given_url.as_deref().is_some_and(|url| url.starts_with("https:")))?;
-        let link_by_email = match get("AUTH_LINK_BY_EMAIL")?.as_deref() {
-            None | Some("on") => true,
-            Some("off") => false,
-            Some(_) => return Err("AUTH_LINK_BY_EMAIL must be on or off".into()),
-        };
+        let entries: InOrder<Value> =
+            serde_json::from_str(include_str!("providers.json")).map_err(|error| format!("providers.json: {error}"))?;
+        let providers = entries.0.iter().map(|(name, _)| name.clone()).collect();
+        let mut clients = clients(entries, given_url.as_deref().is_some_and(|url| url.starts_with("https:")))?;
 
         let url = match given_url {
             Some(url) => own_url(&url)?,
@@ -80,7 +86,7 @@ impl Settings {
         };
 
         for client in &mut clients {
-            client.callback_url = format!("{url}/auth/{}/callback", client.name);
+            client.callback_url = format!("{url}/auth/sign-in/{}/callback", client.name);
         }
 
         let (confirm_email, mail) = match get("AUTH_CONFIRM_EMAIL")?.as_deref().unwrap_or("on") {
@@ -109,6 +115,11 @@ impl Settings {
             _ => return Err("AUTH_CONFIRM_EMAIL must be on, off or terminal".into()),
         };
 
+        let code_key = key("AUTH_CODE_KEY")?;
+        if code_key.is_some() && mail.is_none() {
+            return Err("SMTP_HOST is missing: AUTH_CODE_KEY sends codes by mail".into());
+        }
+
         let trusted_proxies = match get("AUTH_TRUSTED_PROXIES")? {
             Some(count) => whole_number(&count).ok_or("AUTH_TRUSTED_PROXIES must be a whole number, 0 or more")?,
             None => 0,
@@ -116,11 +127,15 @@ impl Settings {
 
         Ok(Settings {
             database_url,
+            app_urls: app_urls(&url)?,
             url,
             confirm_email,
             mail,
             clients: clients.into_iter().map(Arc::new).collect(),
-            link_by_email,
+            providers,
+            link_by_email: is_on("AUTH_LINK_BY_EMAIL", true)?,
+            code_key,
+            organizations: organizations()?,
             trusted_proxies,
             token: token()?,
         })
@@ -128,6 +143,11 @@ impl Settings {
 
     pub fn client(&self, provider: &str) -> Option<&Arc<Client>> {
         self.clients.iter().find(|client| client.name == provider)
+    }
+
+    /// Whether the file has such a provider, on or off.
+    pub fn is_provider(&self, name: &str) -> bool {
+        self.providers.iter().any(|known| known == name)
     }
 
     /// What people call a provider.
@@ -232,19 +252,49 @@ fn smtp() -> Result<Option<Smtp>, String> {
     Ok(Some(Smtp { host, port, tls, from, login }))
 }
 
-/// Whether the file has such a provider, on or off.
-pub fn is_provider(name: &str) -> bool {
-    entries().is_ok_and(|entries| entries.0.iter().any(|(known, _)| known == name))
+/// Whether level 2 is on.
+pub fn organizations() -> Result<bool, String> {
+    is_on("AUTH_ORGANIZATIONS", false)
 }
 
-fn entries() -> Result<InOrder<Value>, String> {
-    serde_json::from_str(include_str!("providers.json")).map_err(|error| format!("providers.json: {error}"))
+/// Where a phone app may be sent back to, from a list with commas. Whole addresses only: they are compared
+/// letter by letter.
+fn app_urls(own: &str) -> Result<Vec<String>, String> {
+    let list = get("AUTH_APP_URLS")?.unwrap_or_default();
+    let list: Vec<_> = list.split(',').map(str::trim).filter(|url| !url.is_empty()).map(str::to_owned).collect();
+    for url in &list {
+        if !is_app_url(url) {
+            return Err("AUTH_APP_URLS must be whole addresses with commas between them, like \
+                        https://phone.example.com/signed-in or com.example.app:/signed-in, without ? # * @ or \\"
+                .into());
+        }
+        if Url::parse(url).is_ok_and(|url| url.origin().ascii_serialization() == own) {
+            return Err("AUTH_APP_URLS must not be on the address of AUTH_URL: a script there could read what comes \
+                        back. Give the app a host of its own"
+                .into());
+        }
+    }
+    Ok(list)
 }
 
-fn clients(on_https: bool) -> Result<Vec<Client>, String> {
+/// `https://` with a host and a path, or a scheme of the app's own: a domain it owns, backwards.
+fn is_app_url(url: &str) -> bool {
+    let is_plain = |b: u8| b.is_ascii_graphic() && !b"?#*@\\".contains(&b);
+    if !url.bytes().all(is_plain) || Url::parse(url).is_err() {
+        return false;
+    }
+    if let Some(rest) = url.strip_prefix("https://") {
+        return rest.find('/').is_some_and(|host| host > 0);
+    }
+    url.split_once(":/").is_some_and(|(scheme, _)| {
+        scheme.contains('.') && !scheme.bytes().any(|b| b.is_ascii_uppercase()) // `Url` checked the rest
+    })
+}
+
+fn clients(entries: InOrder<Value>, on_https: bool) -> Result<Vec<Client>, String> {
     let pretend = pretend(on_https)?;
     let mut clients = Vec::new();
-    for (name, entry) in entries()?.0 {
+    for (name, entry) in entries.0 {
         let read = |entry| {
             serde_json::from_value::<Provider>(entry).map_err(|error| format!("providers.json, {name}: {error}"))
         };
@@ -373,10 +423,23 @@ fn pretend(on_https: bool) -> Result<Option<String>, String> {
 }
 
 fn token() -> Result<Option<Token>, String> {
-    let Some((key, audience)) = pair("AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE")? else { return Ok(None) };
-    let seed = BASE64_STANDARD.decode(key.trim()).ok().and_then(|bytes| bytes.try_into().ok());
-    let seed = seed.ok_or("AUTH_TOKEN_KEY must be 32 bytes in base64: openssl rand -base64 32")?;
-    Ok(Some(Token { seed, audience }))
+    let Some((_, audience)) = pair("AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE")? else { return Ok(None) };
+    Ok(key("AUTH_TOKEN_KEY")?.map(|seed| Token { seed, audience }))
+}
+
+fn key(name: &str) -> Result<Option<[u8; 32]>, String> {
+    let Some(value) = get(name)? else { return Ok(None) };
+    let bytes = BASE64_STANDARD.decode(value).ok().and_then(|bytes| bytes.try_into().ok());
+    bytes.map(Some).ok_or(format!("{name} must be 32 bytes in base64: openssl rand -base64 32"))
+}
+
+fn is_on(name: &str, unless_said: bool) -> Result<bool, String> {
+    match get(name)?.as_deref() {
+        None => Ok(unless_said),
+        Some("on") => Ok(true),
+        Some("off") => Ok(false),
+        Some(_) => Err(format!("{name} must be on or off")),
+    }
 }
 
 fn whole_number(text: &str) -> Option<usize> {
