@@ -27,22 +27,31 @@ func (a *Auth) getSession(w http.ResponseWriter, r *http.Request) error {
 
 func (a *Auth) postSignOut(w http.ResponseWriter, r *http.Request) error {
 	if token := a.readToken(r); token != "" {
-		err := a.inTx(r.Context(), func(ctx context.Context, tx *sql.Tx) error {
-			// The user's row first, like every other change: in the middle of an unlink it would undo that.
-			_, err := tx.ExecContext(ctx, `
-				UPDATE auth_user SET updated_at = $1 WHERE id = (SELECT user_id FROM auth_session WHERE token_hash = $2)`,
-				now(), hashSecret(token))
-			if err != nil {
-				return err
-			}
-			return endSession(ctx, tx, token)
-		})
-		if err != nil {
+		if err := a.signOut(r.Context(), token); err != nil {
 			return err
 		}
 	}
 	a.clearSession(w, r)
 	return answerOK(w)
+}
+
+func (a *Auth) signOut(ctx context.Context, token string) error {
+	// Before the wait: an unlink that is under way gives this session another token, but not another id.
+	var id, userID string
+	err := a.db.QueryRowContext(ctx, "SELECT id, user_id FROM auth_session WHERE token_hash = $1", hashSecret(token)).Scan(&id, &userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := touchUser(ctx, tx, userID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM auth_session WHERE id = $1", id)
+		return err
+	})
 }
 
 func (a *Auth) getSessions(w http.ResponseWriter, r *http.Request) error {

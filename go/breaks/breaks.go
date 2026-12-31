@@ -5,7 +5,6 @@ type flaw struct {
 	tests, name string
 	edits       []edit
 	postgres    bool // only seen there: SQLite lets one transaction write at a time
-	sqlite      bool // only there: transactions wait in a queue of our own
 }
 
 type edit struct{ file, from, to string }
@@ -19,7 +18,6 @@ func b(tests, name string, parts ...string) flaw {
 }
 
 func onPostgres(f flaw) flaw { f.postgres = true; return f }
-func onSQLite(f flaw) flaw   { f.sqlite = true; return f }
 
 var flaws = []flaw{
 	b("requests", "any site may post", "http.go", "origin != a.settings.URL", `origin == "never"`),
@@ -62,7 +60,7 @@ var flaws = []flaw{
 
 	b("sign-in", "a planted session is adopted", "sessions.go", "made := &newSession{newSecret(), &Session{", "planted := or(readCookie(r, a.sessionCookie()), newSecret())\n	made := &newSession{planted, &Session{"),
 	b("sign-in", "the old session stays", "sessions.go", `if old := a.readToken(r); old != "" {`, `if old := ""; old != "" {`),
-	b("sessions", "signing out only clears the cookie", "routes_account.go", "return endSession(ctx, tx, token)", "return nil"),
+	b("sessions", "signing out only clears the cookie", "routes_account.go", `"DELETE FROM auth_session WHERE id = $1", id)`, `"DELETE FROM auth_session WHERE id = $1 AND 1 = 0", id)`),
 	b("sessions", "sessions never expire", "sessions.go", "WHERE token_hash = $1 AND expires_at > $2", "WHERE token_hash = $1 AND $2 > 0"),
 	b("sessions", "sessions slide past 30 days", "sessions.go", "min(time+idle, s.CreatedAt+longest)", "time+idle"),
 	b("sessions", "sessions don't slide", "sessions.go", "s.LastUsedAt <= time-hour", "false"),
@@ -244,8 +242,10 @@ var flaws = []flaw{
 	b("providers", "a picture sets off for the provider", "routes_providers.go", `or(r.Header.Get("Sec-Fetch-Dest"), "document") == "document"`, "true"),
 	b("providers", "a look sets off for the provider", "routes_providers.go", "return r.Method != http.MethodHead && or(", "return or("),
 	b("limits", "a full limit ends as trouble", "routes_providers.go", "code = tooManyStarts", "code = wentWrong"),
-	onPostgres(b("linking", "signing out trips over an unlink", "routes_account.go", "WHERE id = (SELECT user_id FROM auth_session", "WHERE 1 = 0 AND id = (SELECT user_id FROM auth_session")),
-	onSQLite(b("linking", "signing out overtakes an unlink", "db.go", "if a.turn != nil {", "if false {")),
+	onPostgres(b("linking", "an unlink keeps someone in who signs out", "routes_account.go", `"DELETE FROM auth_session WHERE id = $1", id)`, `"DELETE FROM auth_session WHERE token_hash = $1", hashSecret(token))`)),
+	b("requests", "an id that can't be one asks for a sign-in first", "routes_account.go", "\tif err := needIDs(r, \"id\"); err != nil {\n\t\treturn err\n\t}\n\twho, err := a.needUser(w, r)\n\tif err != nil {\n\t\treturn err\n\t}\n", "\twho, err := a.needUser(w, r)\n\tif err != nil {\n\t\treturn err\n\t}\n\tif err := needIDs(r, \"id\"); err != nil {\n\t\treturn err\n\t}\n"),
+	b("organizations", "what was typed is looked at before whether there is mail", "routes_organizations.go", "\tif !a.settings.hasMail() {\n\t\treturn methodOff()\n\t}\n", "", "routes_organizations.go", "\trole, err := readRole(*body.Role)\n\tif err != nil {\n\t\treturn err\n\t}\n\twho, err := a.needMember(w, r, Admin)\n\tif err != nil {\n\t\treturn err\n\t}\n\tif err := needRank(", "\trole, err := readRole(*body.Role)\n\tif err != nil {\n\t\treturn err\n\t}\n\tif !a.settings.hasMail() {\n\t\treturn methodOff()\n\t}\n\twho, err := a.needMember(w, r, Admin)\n\tif err != nil {\n\t\treturn err\n\t}\n\tif err := needRank("),
+	b("organizations", "an invitation goes with an account that has its address", "routes_account.go", "\t\tif a.settings.organizations {\n", "\t\tif a.settings.organizations {\n\t\t\tif _, err := tx.ExecContext(ctx, \"DELETE FROM auth_invitation WHERE email = $1\", user.email); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n"),
 	b("linking", "a notice names what opens nothing", "accounts.go", " || !a.opens(one)", ""),
 	b("linking", "a password waits for a mail that can't come", "routes_account.go", "\t\tif !a.settings.hasMail() {\n\t\t\treturn methodOff()", "\t\tif false {\n\t\t\treturn methodOff()"),
 	b("linking", "a new password forgets the provider", "routes_account.go", "who.provider)\n\t\treturn err\n\t})\n\tif err != nil {\n\t\treturn err\n\t}\n\ta.mailNotice(user, what", "nil)\n\t\treturn err\n\t})\n\tif err != nil {\n\t\treturn err\n\t}\n\ta.mailNotice(user, what"),
