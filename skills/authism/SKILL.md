@@ -17,13 +17,14 @@ It is only a backend. Pages are the app's own, in whatever it already uses.
 
 <!-- from the docs: add -->
 1. **Pick the version** in the app's language, and read its page: [JavaScript and TypeScript](references/javascript.md), [Rust](references/rust.md), [Go](references/go.md) or [Blood](references/blood.md). If there is none, [port it](references/porting.md).
-2. **Copy the auth folder**, whole: [`javascript/src/auth`](assets/javascript/src/auth) or [`rust/src/auth`](assets/rust/src/auth) to `src/auth`, [`go/auth`](assets/go/auth) to `auth`, or [`blood/src`](assets/blood/src) and [`blood/native`](assets/blood/native). Don't rewrite it. Install what it uses; the language page lists it.
-3. **Make the tables** from [`schema`](assets/schema), in the app's own database and with its own migrations. Don't rename anything. An app that makes its tables when it starts makes these only if `auth_user` isn't there. The app's columns go in its own tables, pointing at `auth_user.id`.
-4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
-5. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Tell the app's owner it is off, and [what that costs](references/unconfirmed.md). Put them in a `.env` that the app reads by itself, so it starts with the same command as before; what is already set wins over the file, even when it is empty. On any port but 3000, set `PORT` or `AUTH_URL` there too. Keep `.env` and the database file out of git, and add a `.env.example`.
-6. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
-7. **Bring the pages** in [Your frontend](references/frontend.md), made with whatever the app uses and in its look. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
-8. **Run the tests** [against the app](references/testing.md). Then start it and sign up once, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused.
+2. **Copy the auth folder**, whole: [`javascript/src/auth`](assets/javascript/src/auth) or [`rust/src/auth`](assets/rust/src/auth) to `src/auth`, [`go/auth`](assets/go/auth) to `auth`, or [`blood/src`](assets/blood/src) and [`blood/native`](assets/blood/native). Install what it uses; the language page lists it.
+3. **Use what the app already has:** its framework, its database library and its database. The libraries in our examples are only our picks. Don't add Hono or Kysely, say, to an app that uses something else: change just the lines that touch them, file by file, with the original beside you. Everything else stays as it is, such as the order of the checks, the transactions and the answers. The tests show whether it still follows the recipe. Where the app has nothing yet, take our picks.
+4. **Make the tables** from [`schema`](assets/schema), in the app's own database and with its own migrations. Don't rename anything. An app that makes its tables when it starts makes these only if `auth_user` isn't there. The app's columns go in its own tables, pointing at `auth_user.id`.
+5. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
+6. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Tell the app's owner it is off, and [what that costs](references/unconfirmed.md). Put them in a `.env` that the app reads by itself, so it starts with the same command as before; what is already set wins over the file, even when it is empty. On any port but 3000, set `PORT` or `AUTH_URL` there too. Keep `.env` and the database file out of git, and add a `.env.example`.
+7. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
+8. **Bring the pages** in [Your frontend](references/frontend.md), made with whatever the app uses and in its look. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
+9. **Run the tests** [against the app](references/testing.md). Then start it and sign up once, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused.
 <!-- end -->
 
 ### Turn on email confirmation
@@ -94,7 +95,7 @@ If the server doesn't start, or a test fails for no clear reason, read [what the
 ## Never
 
 - **Never loosen a test, or skip one, to get a pass.** When code and spec disagree, the spec is right.
-- **Never rewrite the copied code from memory** or swap parts of it for an auth library.
+- **Never rewrite the copied code from memory** or swap parts of it for an auth library. Change only what touches a library the app doesn't use.
 - **Never link accounts just because the emails match.** The code links only when both sides are proven, by `verified` in `providers.json`. Never loosen it without a sentence in the provider's own docs.
 - **Never log or print** a token, password, code, cookie or mail body, and never commit a real key.
 - **Never leave email confirmation off quietly.** Tell the owner, and what it costs.

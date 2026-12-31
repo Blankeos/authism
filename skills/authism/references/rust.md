@@ -1,5 +1,7 @@
 # Rust
 
+**You can build this with the web framework and the database library you like. We just chose axum and sqlx.** The recipe is what matters. In an app that uses others, copy the folder, change only the lines that touch them, and [run the tests](../references/testing.md).
+
 [axum](https://docs.rs/axum) for the routes and [sqlx](https://docs.rs/sqlx) for the database. Works with PostgreSQL and SQLite, on Linux and macOS. No auth or session crate.
 
 ## Install
@@ -54,8 +56,6 @@ async fn hello(person: SignedIn) -> String {
 Keep `into_make_service_with_connect_info`: it is how the limits tell people apart. Without it every answer is a 500.
 
 Mails go out after the answer. To not lose the last ones when a new version replaces the old, stop as [`main.rs`](../assets/rust/src/main.rs) does and call `auth.finish()`.
-
-**An app that isn't axum** runs this one beside it, and hands it every request whose path starts with `/auth/`.
 
 ## Your own tables
 

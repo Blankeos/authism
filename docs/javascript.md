@@ -3,6 +3,8 @@ title: JavaScript
 description: TypeScript on Bun, with Hono and Kysely, for PostgreSQL and SQLite.
 ---
 
+**You can build this with the web framework and the ORM or query builder you like, or none at all. We just chose Hono, Bun, Kysely and PostgreSQL.** The recipe is what matters. [Use your own](/javascript#with-your-own-framework-or-orm).
+
 TypeScript on [Bun](https://bun.sh), with Hono for the routes and Kysely for the database. Works with PostgreSQL and SQLite. No build step, and no frontend framework.
 
 ## Install
@@ -57,11 +59,20 @@ Bun.serve({
 
 `Bun.serve` replaces an `export default { fetch }` you may have. Keep the `address` line: it is how the limits tell people apart.
 
-**An app that isn't Hono** keeps its own server and puts the code above in a small Hono app beside it. Hand it every request whose path starts with `/auth/`, and the endpoints that need a signed-in user: `needUser` and `sameSiteOnly` only work inside Hono. `app.fetch(request, { address })` takes a standard `Request` and returns a `Response`.
+## With your own framework or ORM
+
+Leave out `hono`, `kysely` and `kysely-postgres-js`, and put what the app uses in their place. Copy the folder, then change only these, file by file, with the original beside you:
+
+| What | Where |
+|---|---|
+| Hono | `index.ts` `http.ts` `sessions.ts` and `routes-*.ts` |
+| Kysely | `db.ts`, and the queries in `sessions.ts` `limits.ts` `links.ts` `mail.ts` `index.ts` and `routes-*.ts` |
+
+The rest has neither. Keep everything that isn't a call to a library: the order of the checks, what is inside each transaction, the conditions of each query, the status codes and the headers. Then [run the tests](/testing): they don't care what is underneath.
 
 ## On Node
 
-The code is written for Bun, and three things differ on Node. The shared tests pass there too, on SQLite, with these changes.
+The code is written for Bun, and three things differ on Node. The snippets keep Hono and Kysely; in an app with others, only the ideas carry over. The shared tests pass there too, on SQLite, with these changes.
 
 1. **SQLite.** `bun add` becomes `npm install`, and at the end of `src/auth/db.ts` your own driver replaces Bun's. PostgreSQL needs no change.
 
@@ -74,7 +85,7 @@ The code is written for Bun, and three things differ on Node. The shared tests p
 
    `setup.ts` reads its file with `readFile` from `node:fs/promises`. When it runs as `prestart`, and only makes what isn't there, `npm start` stays the only command.
 2. **TypeScript.** Unless the app has a bundler, start it with [tsx](https://tsx.is): `node --env-file-if-exists=.env --import tsx src/server.js`.
-3. **The server.** `@hono/node-server` stands in for `Bun.serve`. In Express, before any body parser:
+3. **The server.** `@hono/node-server` stands in for `Bun.serve`. Beside a server of another kind, before any body parser:
 
    ```js title="src/server.js"
    import { getRequestListener } from "@hono/node-server"

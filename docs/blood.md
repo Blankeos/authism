@@ -3,6 +3,8 @@ title: Blood
 description: Blood with its own web server and database drivers, for SQLite and PostgreSQL.
 ---
 
+**You can build this with the web server and the database package you like. We just chose Blood's own `http` and `sql`, with libsodium, libcurl and OpenSSL.** The recipe is what matters. For others, change only the lines that touch them, and [run the tests](/testing).
+
 [Blood](https://github.com/anomalyco/blood) 0.0.26, with its `http` and `sql` packages. Works with SQLite and PostgreSQL. No auth library. It was only tried on macOS.
 
 Blood says its own crypto and TLS are early and unaudited, so a little C hands that work to others: [libsodium](https://doc.libsodium.org) hashes and signs, libcurl talks to providers and mail servers, and OpenSSL signs the client secret Apple wants.

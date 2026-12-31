@@ -22,6 +22,8 @@ The agent adds the code, the tables and the pages to your project, then runs the
 | 🍰 **Examples** | the cakes | [JavaScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) and [Blood](docs/blood.md), ready-made. Copy one and own it |
 | 😋 **Test** | the taster | [Checks your app](docs/testing.md) against the recipe, whatever it's written in |
 
+The libraries in the examples are only our picks. Use the framework and database library you like: the recipe is what matters.
+
 Your app gets sign-up, sign-in, password reset, an account page, and [34 providers](docs/provider-list.md) such as Google, GitHub and Apple once you add their keys.
 
 <picture>
@@ -45,7 +47,7 @@ Sponge is your stack. Jam is auth.
 | 🐹 Go | The standard library, pgx | [`go`](go) | [Read](docs/go.md) |
 | 🩸 Blood | Its own web server, libsodium, libcurl | [`blood`](blood) | [Read](docs/blood.md) |
 
-All four work with PostgreSQL and SQLite, follow the same rules, and pass the same tests.
+"Built with" is our choice, not a requirement. All four work with PostgreSQL and SQLite, follow the same rules, and pass the same tests.
 
 ## For the curious
 

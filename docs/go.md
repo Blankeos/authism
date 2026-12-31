@@ -3,6 +3,8 @@ title: Go
 description: The standard library with pgx or a pure Go SQLite, for PostgreSQL and SQLite.
 ---
 
+**You can build this with the router and the database library you like, or none at all. We just chose Go's own `net/http` and `database/sql`, with pgx for PostgreSQL and modernc for SQLite.** The recipe is what matters. `a.Handler()` is a plain `http.Handler`, so most routers take it as it is. For another database library, change only the queries, and [run the tests](/testing).
+
 Go 1.27 or later, with `net/http` and `database/sql`. Works with PostgreSQL and SQLite, without cgo. No web framework, and no auth library.
 
 ## Install
