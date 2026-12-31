@@ -106,7 +106,7 @@ const BREAKS: Break[] = [
   b("limits", "guesses are counted after a look", "limits.ts", "  const time = now()\n", `  const time = now()\n  const before = await db.selectFrom("auth_limit").selectAll().where("key", "=", key).executeTakeFirst()\n`, "postgres",
     ["limits.ts", "ELSE auth_limit.count + 1 END`", "ELSE ${before?.count ?? 0} + 1 END`"]),
   b("limits", "limits never end", "limits.ts", "auth_limit.resets_at <= ${time}", "1 = 0"),
-  b("limits", "a correct password doesn't clear the count", "limits.ts", "=> forgive(`sign_in:${email}:${network}`)", "=> forgive("nothing")"),
+  b("limits", "a correct password doesn't clear the count", "limits.ts", "=> forgive(`sign_in:${email}:${network}`)", `=> forgive("nothing")`),
   b("limits", "the owner signing in hands out new guesses", "limits.ts", "=> forgive(`sign_in:${email}:${network}`)", "=> forgive(`sign_in:${email}:${network}`, `sign_in_email:${email}`)"),
   b("limits", "a reset leaves the account paused", "routes-email.ts", "await forgiveReset(", "await forgiveSignIn("),
   b("limits", "no limit per account from everywhere", "limits.ts", "if (email) await count({ key: `sign_in_email:", "if (false) await count({ key: `sign_in_email:"),
