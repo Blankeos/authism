@@ -350,8 +350,11 @@ async function account(message = "") {
       }), cancel)),
       // A password needs an email to go with it.
       user.email && editable("Password", user.has_password ? "Set" : "Not set", user.has_password ? "Change" : "Add", (cancel) => form("Save password", [passwordField("New password", "new-password")], (typed) => fresh(async () => {
-        await call("POST", "/password", typed)
-        await account("Password saved. Other devices are signed out.")
+        const sent = await call("POST", "/password", typed).then(() => false, (error) => {
+          if (error.code !== "confirm_email") throw error
+          return true
+        })
+        await account(sent ? `Open the link we sent to ${user.email}, and choose your password there.` : "Password saved. Other devices are signed out.")
       }), cancel)),
       ...methods.providers.map(provider)),
     el("section", {},

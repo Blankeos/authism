@@ -26,7 +26,7 @@ const REFUSED = {
   not_found: [ROUTES, "Nothing by that name."],
   method_off: [WAYS, "That way in isn't set up."],
   invalid_credentials: [WAYS, "No match. A wrong password and an unknown email look the same."],
-  confirm_email: [WAYS, "Right password, but nobody has confirmed this email. A link is on its way."],
+  confirm_email: [WAYS, "Nobody has opened a mail at this address yet. A link is on its way."],
   weak_password: [WAYS, "Too easy to guess."],
   invalid_token: [WAYS, "That link is old or already used."],
   no_email: [WAYS, "A password needs an email to go with it."],
