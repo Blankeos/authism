@@ -44,6 +44,6 @@ Point your coding agent at this repo: "Add Authism to my app, following AGENTS.m
 
 ## What has been checked
 
-Passing the suite means these checks pass, not that nothing can go wrong. On 31 December 2026 the JavaScript version passed all 84 tests on SQLite and on PostgreSQL 17. To see whether the tests notice mistakes, the code was then broken on purpose, one flaw at a time: they caught 101 of 101 on SQLite and 105 of 105 on PostgreSQL. A separate review by an AI agent found 11 problems, all fixed. No person has audited it yet.
+Passing the suite means these checks pass, not that nothing can go wrong. On 31 December 2026 the JavaScript version passed all 98 tests on PostgreSQL 17, and the 97 that apply on SQLite. To see whether the tests notice mistakes, the code was then broken on purpose, one flaw at a time: they caught 123 of 123 on SQLite and 128 of 128 on PostgreSQL. Two separate reviews by AI agents found 18 problems. 17 are fixed, and [one is written down](SPEC.md#unconfirmed-emails) as a cost of leaving emails unconfirmed. No person has audited it yet.
 
 Not checked by any test: your hosting, your proxy, your own endpoints, and the lines marked ◦ in the spec. Real Google, GitHub and mail servers are played by pretend ones.
