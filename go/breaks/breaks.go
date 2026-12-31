@@ -132,7 +132,7 @@ var flaws = []flaw{
 	b("linking", "any browser that is signed in keeps its provider", "sessions.go", "token_hash = $1 AND user_id = $2 AND expires_at", "token_hash = $1 AND $2 <> '' AND expires_at"),
 	b("linking", "deleting the account ends the owner's link", "routes_email.go", "WHERE email = $3 AND (id = $4 OR from_mail = 0)", "WHERE email = $3 AND id = $4"),
 	b("linking", "an old link opens an account that was proven since", "routes_email.go", "WHERE email = $3 AND (id = $4 OR from_mail = 0)", "WHERE email = $3 AND ($4 = id OR 1 = 1)"),
-	b("linking", "a copied cookie survives an unlink", "routes_account.go", "made, err = changeToken(ctx, tx, who.session)", "made = &newSession{readCookie(r, a.sessionCookie()), who.session}"),
+	b("linking", "a copied cookie survives an unlink", "routes_account.go", "made, err = changeToken(ctx, tx, who.session)", "made = &newSession{token: readCookie(r, a.sessionCookie()), session: who.session}"),
 	b("linking", "unlinking makes the session fresh again", "sessions.go", "SET token_hash = $1 WHERE id", "SET created_at = updated.now, token_hash = $1 FROM (SELECT max(updated_at) AS now FROM auth_user) AS updated WHERE id"),
 	b("unconfirmed", "a reset elsewhere ends the links of an old address", "routes_email.go", `user_id = $1 AND email = $2",`, `user_id = $1 AND $2 <> ''",`),
 	b("linking", "a server that is gone counts as a way in", "providers.go", "parts[place] != asPart(value)", "false"),
