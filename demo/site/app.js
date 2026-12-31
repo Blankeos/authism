@@ -54,6 +54,7 @@ const COMING_BACK = {
   sign_in_failed: "That didn't work. Try again.",
   email_not_verified: "That account's email isn't verified. Verify it there, or sign up with your email.",
   account_exists: "That email already has an account. Sign in the way you usually do, then link it from your account.",
+  confirm_email: "Confirm your email first. We sent you a link.",
   already_linked: "Can't link that one. It belongs to another account, or you have one linked already.",
 }
 
@@ -72,6 +73,7 @@ const NAMES = { google: "Google", github: "GitHub" }
 const field = (label, props) => el("label", {}, label, el("input", { required: true, ...props }))
 const emailField = (label = "Email", value = "") =>
   field(label, { type: "email", name: "email", value, autocomplete: "username", spellcheck: false, autocapitalize: "none" })
+const nameField = () => field("Name (optional)", { name: "name", autocomplete: "name", required: false, maxLength: 100 })
 /** Shows which account this is, also to a password manager. */
 const emailShown = (email) => field("Email", { type: "email", autocomplete: "username", readOnly: true, value: email })
 
@@ -163,7 +165,7 @@ async function askToSignIn({ title, why, then, again = false, email = "" }) {
     }),
     // Leaving the page forgets what they were doing, so say so when they come back.
     providerButtons(methods, again ? "/?again" : "/"),
-    methods.email && el("p.links", {}, !again && el("a", { href: "/sign-up" }, "Sign up"), el("a", { href: "/reset-password" }, "Forgot password")))
+    el("p.links", {}, !again && el("a", { href: "/sign-up" }, "Sign up"), methods.mail && el("a", { href: "/reset-password" }, "Forgot password")))
 }
 
 function askForEmail(title, lead, path) {
@@ -179,8 +181,11 @@ function askForEmail(title, lead, path) {
 
 async function signUp() {
   const methods = await call("GET", "/methods")
-  if (methods.email) askForEmail("Sign up", "We send a link first. You choose a password after you open it.", "/sign-up")
-  else show("Sign up", el("p.lead", {}, "Email isn't set up here."))
+  if (methods.confirm_email) askForEmail("Sign up", "We send a link first. You choose a password after you open it.", "/sign-up")
+  else show("Sign up", form("Create account", [emailField(), nameField(), passwordField("Password", "new-password")], async ({ email, password, name }) => {
+    await call("POST", "/sign-up", { email, password, name: name.trim() || null })
+    go("/")
+  }))
   const buttons = providerButtons(methods)
   if (buttons) app.append(buttons)
   app.append(el("p.links", {}, el("a", { href: "/sign-in" }, "I have an account")))
@@ -204,7 +209,7 @@ async function openLink(purpose, again, then) {
 const finishSignUp = () => openLink("sign_up", "/sign-up", (token, email) =>
   show("Finish signing up", form("Create account", [
     emailShown(email),
-    field("Name (optional)", { name: "name", autocomplete: "name", required: false, maxLength: 100 }),
+    nameField(),
     passwordField("Password", "new-password"),
   ], async ({ name, password }) => {
     await call("POST", "/sign-up/finish", { token, password, name: name.trim() || null })
@@ -249,6 +254,7 @@ async function account(message = "") {
   const { user } = await call("GET", "/session")
   if (!user) return go("/sign-in")
   const [methods, { sessions }] = await Promise.all([call("GET", "/methods"), call("GET", "/sessions")])
+  const showEmail = user.email_confirmed ? user.email : `${user.email} · Not confirmed`
   const line = saidLine()
   if (new URLSearchParams(location.search).has("again")) {
     history.replaceState(null, "", "/")
@@ -333,11 +339,11 @@ async function account(message = "") {
     }, "Sign out"))
 
   show(user.name ?? "Your account",
-    !methods.email && el("p.lead", {}, user.email),
+    !methods.mail && el("p.lead", {}, showEmail),
     error,
     line,
     el("section", { ariaLabel: "Ways to sign in" },
-      methods.email && editable("Email", user.email, "Change", (cancel) => form("Send me a link", [emailField("New email")], (typed) => fresh(async () => {
+      methods.mail && editable("Email", showEmail, "Change", (cancel) => form("Send me a link", [emailField("New email")], (typed) => fresh(async () => {
         await call("POST", "/email", typed)
         await account(`Open the link we sent to ${typed.email}.`)
       }), cancel)),

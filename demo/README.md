@@ -20,6 +20,7 @@ Open http://localhost:4420/sign-up. Ctrl+C stops it and deletes everything.
 - Continue with Google as someone whose email already has an account.
 - Ask to reset an email that has no account: the page says the same, and no mail comes.
 - Sign in from a private window too, then change your password in the first.
+- Start it with `AUTH_CONFIRM_EMAIL=off` and sign up without a mail.
 - Press "Skip 20 minutes", then delete the account.
 
 ## Why it can't end up in production

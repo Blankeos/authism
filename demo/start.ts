@@ -47,7 +47,7 @@ const database = new Database(join(scratch, "demo.db"), { create: true })
 database.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000")
 database.exec(readFileSync(join(root, "schema/sqlite.sql"), "utf8"))
 
-// ---- The backend, with settings of its own and none of yours ---------------------------------
+// ---- The backend, with its own settings: only AUTH_CONFIRM_EMAIL is yours ---------------------------------
 
 const { PATH = "", HOME = "" } = process.env
 const backend = Bun.spawn(["sh", "-c", `exec ${language.run}`], {
@@ -60,6 +60,7 @@ const backend = Bun.spawn(["sh", "-c", `exec ${language.run}`], {
     PORT: String(backendPort),
     AUTH_URL: origin,
     AUTH_TRUSTED_PROXIES: "1",
+    AUTH_CONFIRM_EMAIL: process.env.AUTH_CONFIRM_EMAIL || "on",
     DATABASE_URL: `file:${join(scratch, "demo.db")}`,
     GOOGLE_CLIENT_ID: CLIENTS.google.id, GOOGLE_CLIENT_SECRET: CLIENTS.google.secret, GOOGLE_ISSUER: providers.url,
     GITHUB_CLIENT_ID: CLIENTS.github.id, GITHUB_CLIENT_SECRET: CLIENTS.github.secret,

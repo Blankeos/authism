@@ -26,6 +26,7 @@ const REFUSED = {
   not_found: [ROUTES, "Nothing by that name."],
   method_off: [WAYS, "That way in isn't set up."],
   invalid_credentials: [WAYS, "No match. A wrong password and an unknown email look the same."],
+  confirm_email: [WAYS, "Right password, but nobody has confirmed this email. A link is on its way."],
   weak_password: [WAYS, "Too easy to guess."],
   invalid_token: [WAYS, "That link is old or already used."],
   email_taken: [WAYS, "Someone has that email already."],
@@ -39,6 +40,7 @@ const CAME_BACK = {
   sign_in_expired: "Too late, or another browser. Nothing changed.",
   sign_in_failed: "The provider's answer didn't hold up.",
   email_not_verified: "The provider never checked that email, so it counts for nothing.",
+  confirm_email: "Nobody has confirmed that account's email yet. A link is on its way.",
   account_exists: "Same email, but that proves nothing. Accounts are never joined by themselves.",
   already_linked: "Already linked elsewhere.",
 }
@@ -78,6 +80,7 @@ function meaning(visit) {
     const signedIn = visit.got.cookies.some((one) => one.name.endsWith("auth_session") && !one.cleared)
     good = [DATABASE, signedIn ? `${name} says who it is. A session starts here.` : `${name} is linked. Same session as before.`]
   }
+  if (path === "/auth/sign-up" && visit.got.body?.user) good = [DATABASE, "An account and a session, for an email nobody has confirmed."]
   if (path.startsWith("/auth/sessions/")) [title, good] = ["End a session", [DATABASE, "That browser is signed out from now on."]]
   if (path.startsWith("/auth/identities/")) {
     const which = path.endsWith("google") ? "Google" : "GitHub"
