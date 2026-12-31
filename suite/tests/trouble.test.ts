@@ -26,9 +26,10 @@ test("a mail server that says no is in the log, but not whom it said no to", asy
 })
 
 test("many mails at once wait their turn: the mail server takes only a few connections", async () => {
-  const emails = Array.from({ length: 40 }, () => newEmail("many"))
-  Object.assign(app.mail, { most: 5, delay: 30 })
-  await Promise.all(emails.map((email) => app.browser().post("/auth/sign-up", { email })))
+  const emails = Array.from({ length: 250 }, () => newEmail("many"))
+  Object.assign(app.mail, { most: 5, delay: 10 })
+  // Fifty at a time: more connections at once than that are the system's own trouble.
+  for (let i = 0; i < emails.length; i += 50) await Promise.all(emails.slice(i, i + 50).map((email) => app.browser().post("/auth/sign-up", { email })))
   for (const email of emails) await app.mail.wait(email)
   Object.assign(app.mail, { most: Infinity, delay: 0 })
 })
@@ -51,9 +52,13 @@ test.skipIf(onlyRunning)("a mail server may be an IPv6 address, written as in a 
 })
 
 test("whoever hangs up leaves nothing half done", async () => {
-  for (let wait = 0; wait < 60; wait += 5) {
+  const hashOf = async (id: string) => (await app.db`SELECT password_hash FROM auth_account WHERE user_id = ${id}`)[0].password_hash
+  const all = await Promise.all(Array.from({ length: 12 }, async (_, i) => {
     const { email, id } = await app.member()
     const { token } = await app.link(app.browser(), "/auth/reset-password", email)
+    return { wait: i * 5, id, token, hash: await hashOf(id) }
+  }))
+  for (const { wait, token } of all) {
     const line = new AbortController()
     const asked = fetch(`${app.base}/auth/reset-password/finish`, {
       method: "POST", signal: line.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ token, password: OTHER_PASSWORD }),
@@ -61,11 +66,20 @@ test("whoever hangs up leaves nothing half done", async () => {
     await Bun.sleep(wait)
     line.abort()
     await asked
-    await Bun.sleep(300)
-    const [links, sessions] = [await app.db`SELECT purpose FROM auth_token WHERE user_id = ${id}`, await app.sessions(id)]
-    const changed = (await app.browser().signIn(email, OTHER_PASSWORD)).status === 200
-    expect([wait, links.length, sessions.length]).toEqual(changed ? [wait, 0, 0] : [wait, 1, 1])
   }
+  // Each is all there or not at all, as soon as the last one is through and from then on.
+  const halves = async () => {
+    const found = []
+    for (const { wait, id, hash } of all) {
+      const [links, sessions] = [await app.db`SELECT purpose FROM auth_token WHERE user_id = ${id}`, await app.sessions(id)]
+      const state = `${(await hashOf(id)) !== hash ? "changed" : "as it was"}: ${links.length} link, ${sessions.length} session`
+      if (state !== "changed: 0 link, 0 session" && state !== "as it was: 1 link, 1 session") found.push([wait, state])
+    }
+    return found
+  }
+  for (const deadline = Date.now() + 5000; Date.now() < deadline && (await halves()).length; ) await Bun.sleep(100)
+  await Bun.sleep(500)
+  expect(await halves()).toEqual([])
 })
 
 test.skipIf(onlyRunning)("an issuer that says nothing keeps nobody longer than the first, and is asked again", async () => {

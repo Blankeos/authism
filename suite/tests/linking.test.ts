@@ -389,12 +389,18 @@ describe("a provider that proves no email", () => {
 })
 
 describe("linking from the account page", () => {
+  test("an account deleted while it starts is simply signed out", async () => {
+    const { browser, id } = await app.member()
+    const answer = await app.during((tx) => tx`DELETE FROM auth_user WHERE id = ${id}`, () => browser.post("/auth/providers/google"))
+    expect([answer.status, answer.body.error?.code]).toEqual([401, "signed_out"])
+  })
+
   test("takes another email too, signs in with it, and can be undone", async () => {
     const { browser, email, id } = await app.member()
     const person = { id: newId(), email: newEmail("work"), verified: false }
     const token = browser.token
     const since = app.mail.mails.length
-    expect(errorOf(await app.through(browser, "github", person, { link: true, return_to: "/settings" }))).toBeNull()
+    expect(errorOf(await app.through(browser, "github", person, { link: true, redirect_url: "/settings" }))).toBeNull()
     expect(browser.token).toBe(token!)
     await app.mail.wait(email, since)
     const again = app.browser()
@@ -403,9 +409,9 @@ describe("linking from the account page", () => {
 
     // Not twice, and not somebody else's.
     expect(errorOf(await app.through(browser, "github", person, { link: true }))).toBeNull()
-    expect(errorOf(await app.through(browser, "github", { id: newId(), email }, { link: true, return_to: "/settings?a=1" }))).toBe("already_linked")
+    expect(errorOf(await app.through(browser, "github", { id: newId(), email }, { link: true, redirect_url: "/settings?a=1" }))).toBe("already_linked")
     const stranger = (await app.member()).browser
-    const theirs = await app.through(stranger, "github", person, { link: true, return_to: "/settings?a=1" })
+    const theirs = await app.through(stranger, "github", person, { link: true, redirect_url: "/settings?a=1" })
     expect(theirs.headers.get("location")).toMatch(/\/settings\?a=1&error=already_linked$/)
 
     // Unlinking puts out whoever came in with it.

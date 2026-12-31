@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { OTHER_PASSWORD, PASSWORD, newEmail, newId, now, startApp } from "../lib/harness"
+import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp } from "../lib/harness"
 
 const app = await startApp()
 
@@ -127,4 +127,15 @@ test("whoever holds a stolen session cannot change the password just after a res
     expect(await thief.user()).toBeNull()
     expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(200)
   }
+})
+
+// SQLite has one writer at a time: the request itself waits, and then there is no account.
+test.skipIf(app.db.options.adapter === "sqlite")("deleting the account at that moment doesn't stop the mail", async () => {
+  const { email, id } = await app.member()
+  const since = app.mail.mails.length
+  const asked = await app.during((tx) => tx`DELETE FROM auth_user WHERE id = ${id}`, () => app.browser().post("/auth/reset-password", { email }))
+  expect(asked.status).toBe(200)
+  const { token } = linkIn(await app.mail.wait(email, since, (mail) => linkIn(mail) !== null))!
+  // It is as good as one made just before: it opens nothing that was made from this inbox since.
+  expect((await app.browser().post("/auth/reset-password/finish", { token, password: PASSWORD })).body.error.code).toBe("invalid_token")
 })
