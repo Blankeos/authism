@@ -1,0 +1,120 @@
+// A pretend mail server: keeps every message, sends none.
+import net from "node:net"
+
+export type Mail = { to: string; subject: string; text: string; raw: string }
+
+export class MailServer {
+  port = 0
+  /** Wait this long before answering a connection, to see whether anyone is made to wait for mail. */
+  delay = 0
+  mails: Mail[] = []
+  private server = net.createServer((socket) => this.talk(socket))
+
+  async start(port = 0) {
+    await new Promise<void>((done) => this.server.listen(port, "127.0.0.1", done))
+    this.port = (this.server.address() as net.AddressInfo).port
+    return this
+  }
+
+  stop() {
+    this.server.close()
+  }
+
+  private async talk(socket: net.Socket) {
+    socket.on("error", () => {})
+    if (this.delay) await Bun.sleep(this.delay)
+    const say = (line: string) => socket.write(`${line}\r\n`)
+    let buffer = ""
+    let to: string[] = []
+    let inBody = false
+    say("220 pretend")
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("latin1")
+      for (;;) {
+        if (inBody) {
+          const end = buffer.indexOf("\r\n.\r\n")
+          if (end < 0) return
+          const raw = buffer.slice(0, end).replace(/\r\n\.\./g, "\r\n.")
+          buffer = buffer.slice(end + 5)
+          inBody = false
+          for (const address of to) this.mails.push({ to: address, ...read(raw), raw })
+          to = []
+          say("250 kept")
+          continue
+        }
+        const end = buffer.indexOf("\r\n")
+        if (end < 0) return
+        const line = buffer.slice(0, end)
+        buffer = buffer.slice(end + 2)
+        const verb = line.slice(0, 4).toUpperCase()
+        if (verb === "RCPT") to.push(/<(.*)>/.exec(line)?.[1] ?? "")
+        if (verb === "DATA") {
+          inBody = true
+          say("354 go on")
+        } else if (verb === "QUIT") {
+          say("221 bye")
+          socket.end()
+        } else say("250 ok")
+      }
+    })
+  }
+
+  /** The newest mail to this address that arrived after `since`, waiting a little for it. */
+  async wait(to: string, since = 0): Promise<Mail> {
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+      const mail = this.mails.slice(since).findLast((m) => m.to === to)
+      if (mail) return mail
+      await Bun.sleep(10)
+    }
+    throw new Error(`No mail to ${to} within 5 seconds`)
+  }
+
+  async none(to: string, since = 0) {
+    await Bun.sleep(400)
+    return !this.mails.slice(since).some((m) => m.to === to)
+  }
+}
+
+/** The token in a mail's link, and the page the link opens. */
+export function linkIn(mail: Mail) {
+  const found = /(https?:\/\/[^\s"<>#]+)#token=([A-Za-z0-9_-]+)/.exec(mail.text)
+  return found ? { page: found[1]!, token: found[2]! } : null
+}
+
+function read(raw: string): { subject: string; text: string } {
+  const { headers, body } = split(raw)
+  return { subject: headers.subject ?? "", text: textPart(headers, body) ?? "" }
+}
+
+function split(raw: string) {
+  const gap = raw.indexOf("\r\n\r\n")
+  const headers: Record<string, string> = {}
+  for (const line of raw.slice(0, gap).replace(/\r\n[ \t]+/g, " ").split("\r\n")) {
+    const colon = line.indexOf(":")
+    headers[line.slice(0, colon).toLowerCase()] = line.slice(colon + 1).trim()
+  }
+  return { headers, body: raw.slice(gap + 4) }
+}
+
+function textPart(headers: Record<string, string>, body: string): string | undefined {
+  const type = headers["content-type"] ?? "text/plain"
+  const boundary = /boundary="?([^";]+)"?/i.exec(type)?.[1]
+  if (boundary) {
+    for (const piece of body.split(`--${boundary}`).slice(1, -1)) {
+      const part = split(piece.replace(/^\r\n/, ""))
+      const text = textPart(part.headers, part.body)
+      if (text !== undefined) return text
+    }
+    return undefined
+  }
+  if (!type.toLowerCase().startsWith("text/plain")) return undefined
+  const how = (headers["content-transfer-encoding"] ?? "").toLowerCase()
+  if (how === "base64") return Buffer.from(body, "base64").toString("utf8")
+  if (how === "quoted-printable")
+    return Buffer.from(
+      body.replace(/=\r\n/g, "").replace(/=([0-9A-F]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))),
+      "latin1",
+    ).toString("utf8")
+  return Buffer.from(body, "latin1").toString("utf8")
+}
