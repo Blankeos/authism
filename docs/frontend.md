@@ -13,6 +13,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 | `/sign-up`, `/reset-password` | Ask for the email, then say "check your inbox", whatever happens. When `/auth/methods` says `"confirm_email": false`, sign-up asks for a password too and the person is in. |
 | `/sign-up/finish`, `/reset-password/finish` | Read `token` after the `#`, then remove it from the address bar. Ask `/auth/link` which address it is for and show it. Act only when the person presses the button. |
 | `/change-email/finish` | The same, signed in. When signed out, send them to sign in and come back with the token. |
+| `/invitation` | Only with [organizations](/spec/organizations). Reads `token` like the others and asks `/auth/invitation` what it is for. When nobody is signed in with that address, has them sign in or up first, keeping the token. Joins when the person presses the button. |
 | `/account`, or any path you like | Password, email (which may be missing), linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `return_to` set to this page: without it the person lands on `/`. When you copy the demo's pages, change `ACCOUNT` at the top of `app.js`. |
 
 ## Calling
@@ -28,6 +29,8 @@ Decide on `error.code`, never on `message`.
 | `signed_out` | Go to `/sign-in`. |
 | `sign_in_again` | Ask them to sign in again, with their password or their provider, check that it is still the same account, then repeat what they were doing. |
 | `confirm_email` | Say a mail is on its way: they confirm the address by choosing a password. Also when someone who came with a provider sets their first password or changes their email. They choose a password after opening that mail, best in the same browser, which keeps the provider linked. |
+| `invalid_code` | Say the code is wrong or old, let them try again, and offer to send another. After five tries only another one helps. |
+| `last_owner` | They are the only owner left of an [organization](/spec/organizations). Make someone else one, or delete it. |
 | `invalid_token` | Say the link is old or already used, and offer a new one. |
 | `too_many_requests` | Say how long to wait, from `Retry-After`. As `?error=` on `/sign-in`, say to wait a few minutes. |
 | `account_exists` | Say that address already has an account, and that this provider can't open it: sign in the usual way, then link the provider in the account settings. |
@@ -44,6 +47,10 @@ Show a button for each entry of `providers` in `/auth/methods`: its `name`, and 
 Make it a real link, never a `fetch` or a router's own link component. The person comes back to `return_to`, or to `/sign-in?error=…`. A link to it on another site, a mail read in the browser included, leads to `/sign-in` instead.
 
 To link one to the account they have, POST to `/auth/providers/google`, then `location.assign(url)`. Many providers have rules for how their button looks.
+
+## Codes
+
+When `/auth/methods` says `"code": true`, offer to send one: ask for the email, POST it to `/auth/sign-in/code`, then show a field for the eight digits with `inputmode="numeric"` and `autocomplete="one-time-code"`, on the same page. The code only works in the browser that asked. An address without an account gets one this way, so the same page is a sign-up.
 
 ## Accounts without an email
 

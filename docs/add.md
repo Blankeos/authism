@@ -9,7 +9,7 @@ Authism is code to copy, not a package to install. The code and its rules are yo
 
 1. **Pick the version** in the app's language: [JavaScript](/javascript), [Rust](/rust), [Go](/go) or [Blood](/blood). If there is none, [port it](/porting).
 2. **Copy the auth folder**, whole: [`javascript/src/auth`](https://github.com/Blankeos/authism/tree/main/javascript/src/auth) or [`rust/src/auth`](https://github.com/Blankeos/authism/tree/main/rust/src/auth) to `src/auth`, [`go/auth`](https://github.com/Blankeos/authism/tree/main/go/auth) to `auth`, or [`blood/src`](https://github.com/Blankeos/authism/tree/main/blood/src) and [`blood/native`](https://github.com/Blankeos/authism/tree/main/blood/native). Don't rewrite it. Install what it uses; the language page lists it.
-3. **Make the tables** from [`schema`](https://github.com/Blankeos/authism/tree/main/schema), with the app's own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
+3. **Make the tables** from [`schema`](https://github.com/Blankeos/authism/tree/main/schema): `1-sign-in.sql` for your database, with the app's own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
 4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
 5. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Say so to the app's owner, with [what that costs](/spec/unconfirmed). The next section turns confirmation on.
 6. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
@@ -24,6 +24,13 @@ While it is off, anyone can register an address that isn't theirs, and without a
 2. Remove `AUTH_CONFIRM_EMAIL`.
 
 Accounts made before then confirm their address the next time they sign in. To try it without a mail server, set `AUTH_CONFIRM_EMAIL=terminal`: on your own machine only, each mail is printed where the server runs.
+
+## Codes and organizations
+
+Both are off until you switch them on:
+
+- **Signing in with a mailed code:** set `AUTH_CODE_KEY` to what `openssl rand -base64 32` prints. It needs mail. [How it works](/spec/codes).
+- **Organizations:** run `2-organizations.sql`, then set `AUTH_ORGANIZATIONS=on`. It only adds tables. [Who may do what](/spec/organizations).
 
 ## Providers
 

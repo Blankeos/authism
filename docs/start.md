@@ -16,7 +16,7 @@ Open http://localhost:4420/sign-up. The providers and the mail are pretend. Besi
 
 ## Put it in your app
 
-A coding agent can do it, or [do it yourself](/add): copy one folder, make six tables, mount one route. Two settings are enough for the first run:
+A coding agent can do it, or [do it yourself](/add): copy one folder, run one file for the tables, mount one route. Two settings are enough for the first run:
 
 ```sh title=".env"
 DATABASE_URL=file:app.db
