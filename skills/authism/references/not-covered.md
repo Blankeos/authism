@@ -12,7 +12,7 @@ The rules around linking accounts and taking one back were revised on 1 January 
 
 | | PostgreSQL | SQLite |
 |---|---|---|
-| Rust, with all the new rules and their 258 tests (256 on SQLite) | 333 of 333 caught | 319 of 319 |
+| Rust, with all the new rules and their 260 tests (258 on SQLite) | 336 of 336 caught | 321 of 321 |
 | Go | 160 of 160 | 154 of 154 |
 | Blood, on macOS only | 136 of 136 | 132 of 132 |
 
