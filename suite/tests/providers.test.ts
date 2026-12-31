@@ -46,7 +46,7 @@ describe("every provider", () => {
 
 // From here on, each attack once: the code is the same for all of them.
 test("the browser that starts gets its own cookie, and nothing of it goes to the provider", async () => {
-  const answer = await app.browser().leave("google", { return_to: "/inbox" })
+  const answer = await app.browser().leave("google", { redirect_url: "/inbox" })
   const cookie = answer.cookies.find((c) => c.name === "auth_flow")!
   expect(cookie.attributes).toMatchObject({ path: "/", httponly: "", samesite: "Lax", "max-age": "600" })
   expect(answer.url).not.toContain(cookie.value)
@@ -70,7 +70,7 @@ test("only a click in this app sets off: nothing else is counted, or disturbs wh
   }
   // A link on another site leads to our page, where the person chooses.
   for (const site of ["cross-site", "same-site"]) {
-    const answer = await browser.send("GET", "/auth/sign-in/github?return_to=/x", { headers: { ...click, "sec-fetch-site": site } })
+    const answer = await browser.send("GET", "/auth/sign-in/github?redirect_url=/x", { headers: { ...click, "sec-fetch-site": site } })
     expect([errorOf(answer), new URL(answer.headers.get("location")!, app.origin).pathname, answer.cookies]).toEqual([null, "/sign-in", []])
   }
   expect([browser.jar.get("auth_flow"), await rows()]).toEqual([flow, before])
@@ -83,7 +83,7 @@ test("only a click in this app sets off: nothing else is counted, or disturbs wh
 test("a name is cleaned, and a picture is an https address or nothing", async () => {
   const browser = app.browser()
   const person = { id: newId(), email: newEmail(), name: "Ana\u0007 Cole" }
-  const back = await app.through(browser, "google", { ...person, email: person.email.toUpperCase(), set: { "claims.picture": "javascript:alert(1)" } }, { return_to: "/inbox?tab=2" })
+  const back = await app.through(browser, "google", { ...person, email: person.email.toUpperCase(), set: { "claims.picture": "javascript:alert(1)" } }, { redirect_url: "/inbox?tab=2" })
   expect(back.headers.get("location")).toMatch(/^(http:\/\/localhost:\d+)?\/inbox\?tab=2$/)
   expect(browser.jar.has("auth_flow")).toBe(false)
   expect(await browser.user()).toMatchObject({ email: person.email, name: "Ana Cole", picture: null })
@@ -128,9 +128,9 @@ test("saying no is a cancel, also in the provider's own words", async () => {
   }
 })
 
-test("an error takes the place of the one in return_to, and leaves the rest alone", async () => {
+test("an error takes the place of the one in redirect_url, and leaves the rest alone", async () => {
   const { browser } = await app.member()
-  const start = await browser.leave("google", { link: true, return_to: "/a%20b?q=x%20y&error=old&%65rror=older&z=1+2#here" })
+  const start = await browser.leave("google", { link: true, redirect_url: "/a%20b?q=x%20y&error=old&%65rror=older&z=1+2#here" })
   const url = new URL(app.providers.approve(start.url))
   url.searchParams.set("error", "access_denied")
   const to = (await browser.visit(url.toString())).headers.get("location")!
@@ -215,10 +215,10 @@ test("the times in an ID token may have a fraction", async () => {
 
 test("coming back never leaves the app", async () => {
   const browser = app.browser()
-  for (const return_to of ["", "inbox", "https://evil.example", "//evil.example", "/\\evil.example", "\\/evil.example", "/\t/evil.example", " /inbox", "/a\r\nset-cookie: x=1", "javascript:alert(1)", "/é", "/a\\b", `/${"a".repeat(600)}`]) {
+  for (const redirect_url of ["", "inbox", "https://evil.example", "//evil.example", "/\\evil.example", "\\/evil.example", "/\t/evil.example", " /inbox", "/a\r\nset-cookie: x=1", "javascript:alert(1)", "/é", "/a\\b", `/${"a".repeat(600)}`]) {
     for (const link of [false, true]) {
-      const answer = await browser.leave("google", { return_to, link })
-      expect([return_to.slice(0, 30), link, answer.status, answer.body?.error.code]).toEqual([return_to.slice(0, 30), link, 400, "invalid_request"])
+      const answer = await browser.leave("google", { redirect_url, link })
+      expect([redirect_url.slice(0, 30), link, answer.status, answer.body?.error.code]).toEqual([redirect_url.slice(0, 30), link, 400, "invalid_request"])
     }
   }
 })
@@ -396,5 +396,5 @@ test("coming in with Google replaces the session that was there", async () => {
 
 test("null in a field that may be left out is as good as leaving it out", async () => {
   const { browser } = await app.member()
-  expect((await browser.post("/auth/providers/google", { return_to: null })).status).toBe(200)
+  expect((await browser.post("/auth/providers/google", { redirect_url: null })).status).toBe(200)
 })

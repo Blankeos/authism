@@ -139,7 +139,7 @@ test("when several things are wrong, everyone hears the same one", async () => {
   const of = async (who: typeof browser, path: string, json: object) => (await who.post(path, json)).body.error.code
   await app.db`INSERT INTO auth_limit (key, count, resets_at) VALUES (${`start_address:${stranger.address}`}, 60, ${now() + 600})`
   expect(await of(stranger, "/auth/providers/google", {})).toBe("signed_out")
-  expect(await of(stranger, "/auth/providers/google", { return_to: 1 })).toBe("invalid_request")
+  expect(await of(stranger, "/auth/providers/google", { redirect_url: 1 })).toBe("invalid_request")
   expect(await of(stranger, "/auth/email", { email: "ana" })).toBe("signed_out")
   expect(await of(stranger, "/auth/sign-up/finish", { token: "x", password: "x" })).toBe("invalid_token")
   expect(await of(browser, "/auth/password", { password: "x" })).toBe("confirm_email")
