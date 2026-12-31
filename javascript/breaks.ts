@@ -4,9 +4,9 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writ
 import { availableParallelism, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
-type Break = { tests: string; flaw: string; file: string; from: string | RegExp; to: string; onlyOn?: "postgres"; also?: [file: string, from: string, to: string] }
+type Break = { tests: string; flaw: string; file: string; from: string | RegExp; to: string; onlyOn?: "postgres" | "sqlite"; also?: [file: string, from: string, to: string] }
 /** The test files that should notice, then the flaw, the file, and what to change. */
-const b = (tests: string, flaw: string, file: string, from: string | RegExp, to: string, onlyOn?: "postgres", also?: Break["also"]): Break => ({ tests, flaw, file, from, to, onlyOn, also })
+const b = (tests: string, flaw: string, file: string, from: string | RegExp, to: string, onlyOn?: "postgres" | "sqlite", also?: Break["also"]): Break => ({ tests, flaw, file, from, to, onlyOn, also })
 
 const ENDS_LINKS = `    await tx.deleteFrom("auth_token").where("email", "=", link.email).where((is) => is.or([is("user_id", "=", user.id), is("purpose", "=", "sign_in")])).execute()\n`
 
@@ -43,7 +43,7 @@ const BREAKS: Break[] = [
   b("reset", "links come from the Host header", "mail.ts", "`${url}${page}#token", "`${(globalThis as any).base ?? url}${page}#token", undefined,
     ["routes-email.ts", "  mailReset(email)", `  ;(globalThis as any).base = "http://" + c.req.header("x-forwarded-host"); mailReset(email)`]),
   b("sign-up", "a link never expires", "links.ts", /\.where\("expires_at", ">", now\(\)\)/g, ""),
-  b("sign-up", "a link works for any purpose", "links.ts", /\.where\("purpose", "=", purpose\)/g, ""),
+  b("sign-up", "a link works for any purpose", "links.ts", /\.where\("purpose", ("=", purpose|"in", .+?\(HOURS\))\)/g, ""),
   b("sign-up reset", "a link works twice", "links.ts", /const link = await tx\n    \.deleteFrom\("auth_token"\)\n([\s\S]*?)\.returningAll\(\)/, `const link = await tx.selectFrom("auth_token").selectAll()\n$1`, undefined,
     ["routes-email.ts", ENDS_LINKS, ""]),
   b("sign-up", "two sign-up links wait for each other forever", "routes-email.ts", "    // The user first: its unique email makes two links for one address wait here, before either holds a link.\n", `    await useLink(tx, fields.token, "sign_up")\n`, "postgres",
@@ -302,7 +302,7 @@ const BREAKS: Break[] = [
   b("apps", "an app's address on the site itself", "settings.ts", "if (new URL(one).origin === url)", "if (false)"),
   b("apps", "a visit for an app takes a page's place", "sessions.ts", `"__Host-auth_app_flow" : "auth_app_flow"`, `"__Host-auth_flow" : "auth_flow"`),
   b("apps", "an app goes to the provider itself", "routes-providers.ts", "  if (isApp(c)) throw badRequest() // The phone's browser goes here, not the app.\n", ""),
-  b("trouble", "a sign-in fails when someone else writes", "db.ts", `sql === "begin" ? "begin immediate" : sql`, "sql"),
+  b("trouble", "a sign-in fails when someone else writes", "db.ts", `sql === "begin" ? "begin immediate" : sql`, "sql", "sqlite"),
   b("sessions", "the hourly renewal brings a replaced token back", "sessions.ts", `.where("id", "=", session.id).where("token_hash", "=", session.token_hash).returningAll()`, `.where("id", "=", session.id).returningAll()`),
   b("reset", "deleting the account stops the mail", "links.ts", "user ? user.id : null", "userId", "postgres"),
   b("linking", "an account deleted while it links is a crash", "routes-providers.ts", "    const user = current && (await holdUser(tx, current))", "    const user = current?.user"),
