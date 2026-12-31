@@ -29,7 +29,7 @@ Accounts made before then confirm their address the next time they sign in. To t
 
 [34 of them](/provider-list) need only settings, Google, GitHub and Apple among them.
 
-1. Make an OAuth client at the provider, with the callback `AUTH_URL/auth/<id>/callback`: `/auth/google/callback`, `/auth/github/callback`.
+1. Make an OAuth client at the provider, with the callback `AUTH_URL/auth/sign-in/<id>/callback`: `/auth/sign-in/google/callback`, `/auth/sign-in/github/callback`.
 2. Set `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`. A few need more: the list says which.
 3. Sign in with it once. The entries were checked against the providers' docs, not with real keys.
 

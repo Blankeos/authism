@@ -9,7 +9,7 @@ Passing the tests means these checks pass, not that nothing can go wrong.
 
 The rules around linking accounts and taking one back were revised on 1 January 2027. **Only the JavaScript version follows them so far.** Rust, Go and Blood passed every check of the rules before, and their fixes are still on the way.
 
-**JavaScript**, on 1 January 2027, passed all 186 tests on PostgreSQL 17, and the 185 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 210 of 210 on PostgreSQL and 203 of 203 on SQLite. AI agents reviewed it several times, the last rounds only linking and recovery, each after the fixes of the one before. Everything they found is fixed or written down. The fixes of the last round were tested, but not reviewed afresh.
+**JavaScript**, on 1 January 2027, passed all 187 tests on PostgreSQL 17, and the 186 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 215 of 215 on PostgreSQL and 208 of 208 on SQLite. AI agents reviewed it several times, the last rounds only linking and recovery, each after the fixes of the one before. Everything they found is fixed or written down. The fixes of the last round were tested, but not reviewed afresh.
 
 **The other three** passed the 144 tests there were before on PostgreSQL, and the 143 that apply on SQLite, and were then broken on purpose too:
 

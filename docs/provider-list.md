@@ -11,7 +11,7 @@ DISCORD_CLIENT_ID=…
 DISCORD_CLIENT_SECRET=…
 ```
 
-Register `AUTH_URL/auth/<id>/callback` as the callback, such as `https://app.example.com/auth/discord/callback`. Unless the table says otherwise, the variables are `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`.
+Register `AUTH_URL/auth/sign-in/<id>/callback` as the callback, such as `https://app.example.com/auth/sign-in/discord/callback`. Unless the table says otherwise, the variables are `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`.
 
 ## How far to trust this list
 
