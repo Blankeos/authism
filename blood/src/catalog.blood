@@ -108,7 +108,7 @@ priv fn read_part(name: str, part: str, about: std.json.Value, value: str) -> st
     value.clone()
 }
 
-priv fn is_plain(b: u8) -> bool {
+pub fn is_plain(b: u8) -> bool {
     (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-'
 }
 

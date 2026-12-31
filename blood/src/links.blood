@@ -12,10 +12,11 @@ pub fn Purpose.name(p: Purpose) -> str {
 @derive(sql.Row)
 pub struct Link { purpose: str, email: str, user_id: Option<str> }
 
-/// A link that still works. Uses nothing up.
+/// A link that still works. Uses nothing up. The other rows of `auth_token` are codes, and no links.
 pub fn find_link(token: str, purpose: Option<Purpose>) -> Link needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
     if !is_secret(token) { fail No { why: .InvalidToken } }
-    let found = sql"SELECT purpose, email, user_id FROM auth_token WHERE token_hash = ${hash_secret(token)} AND expires_at > ${now()}".query_opt<Link>()?
+    let found = sql"SELECT purpose, email, user_id FROM auth_token WHERE token_hash = ${hash_secret(token)} AND expires_at > ${now()}
+        AND purpose IN ('sign_up', 'reset_password', 'change_email')".query_opt<Link>()?
     let .Some(link) = found else { fail No { why: .InvalidToken } }
     if purpose is .Some(p) { if link.purpose != p.name() { fail No { why: .InvalidToken } } }
     // Said before anyone chooses a password. What decides is the same condition where the reset finishes.
@@ -44,19 +45,13 @@ priv fn make_link(purpose: Purpose, email: str, user_id: Option<str>, seconds: i
 }
 
 /// `None` when this inbox got enough of them. Both or neither is saved: a count without its link would shut
-/// the owner out.
+/// the owner out. When the account was deleted a moment ago, the link still goes out, as one made just before
+/// that would.
 priv fn make_counted_link(purpose: Purpose, email: str, user_id: Option<str>, seconds: i64) -> Option<str> needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
-    try { count_and_make(purpose, email, user_id, seconds)? } catch {
-        // The account was deleted a moment ago. The link still goes out, as one made just before that would.
-        sql.Error.ForeignKeyViolation => count_and_make(purpose, email, .None, seconds)?,
-        _ => ?,
-    }
-}
-
-priv fn count_and_make(purpose: Purpose, email: str, user_id: Option<str>, seconds: i64) -> Option<str> needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
     sql.tx_write(|mut tx: sql.Tx| -> Option<str> {
         provide { sql.InTx(tx.id()) } {
-            if has_room(purpose.name(), email)? { .Some(make_link(purpose, email, user_id, seconds)?) } else { .None }
+            let still_there = sql"UPDATE auth_user SET updated_at = ${now()} WHERE id = ${user_id ?? ""} RETURNING id".scalar_opt<str>()?
+            if has_room(purpose.name(), email)? { .Some(make_link(purpose, email, still_there, seconds)?) } else { .None }
         }
     })?
 }
@@ -73,12 +68,16 @@ priv fn make_change_link(who: Current, email: str) -> Option<str> needs { sql.Db
 /// What a notice tells someone about their account.
 pub enum News {
     PasswordSet,
-    /// After a reset: which providers are still linked, and which it took out.
-    PasswordReset { linked: Vec<str>, unlinked: Vec<str> },
+    /// After a reset: which providers still open the account, and which it took out.
+    PasswordReset { others: Vec<str>, gone: Vec<str> },
+    /// A code came first to an address nobody had proven, and took out what opened the account.
+    FirstCode { others: Vec<str>, gone: Vec<str> },
+    /// Someone signed in with a code, and these open the account too.
+    SignedInWithCode { others: Vec<str> },
     EmailChanged,
     Linked { provider: str },
-    /// It linked itself, by the email. `others` can open the account too, and so can a password.
-    Joined { provider: str, others: Vec<str>, password: bool },
+    /// It linked itself, by the email. `others` open the account too, a password among them.
+    Joined { provider: str, others: Vec<str> },
     Unlinked { provider: str },
     Deleted,
 }
@@ -90,6 +89,8 @@ pub enum Job {
     /// For an account whose inbox nobody has shown.
     Confirm { user_id: str, email: str },
     ChangeEmail { who: Current, email: str },
+    Code { email: str, code: str },
+    Invitation { email: str, token: str },
     Notice { email: str, news: News },
     /// Look up again where a provider is: what we know of it is a day old.
     Discover { provider: Provider },
@@ -178,6 +179,8 @@ priv fn do_job(s: Settings, job: Job) needs { sql.Db, Native, Web, std.sys.Clock
             .None => if make_change_link(who, email)? is .Some(token) { send(s, email, change_mail(s, token))? },
             .Some(user) => send_taken(s, user, email)?,
         },
+        .Code { email, code } => send(s, email, code_mail(s, code))?,
+        .Invitation { email, token } => send(s, email, invitation_mail(s, token))?,
         .Discover { provider } => {
             let _ = try { look_up(s, provider)? } catch { Broken { what } => fail Broken { what: "looking ${provider.name} up again: $what" } }
         },
