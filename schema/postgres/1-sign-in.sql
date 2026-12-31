@@ -39,28 +39,35 @@ CREATE TABLE auth_session (
 CREATE INDEX auth_session_user ON auth_session (user_id);
 CREATE INDEX auth_session_expires ON auth_session (expires_at);
 
--- Links and codes sent by email.
+-- Links and codes sent by email, and the codes that a phone app gets from the browser.
 CREATE TABLE auth_token (
-  token_hash TEXT   PRIMARY KEY,
-  purpose    TEXT   NOT NULL,                -- 'sign_up', 'reset_password', 'change_email' or 'sign_in' (a code)
-  email      TEXT   NOT NULL,                -- where it was sent
-  user_id    TEXT   REFERENCES auth_user (id) ON DELETE SET NULL, -- NULL for 'sign_up' and 'sign_in'. A link outlives a deleted account: docs/spec/unconfirmed.md
-  created_at BIGINT NOT NULL,
-  expires_at BIGINT NOT NULL
+  token_hash       TEXT   PRIMARY KEY,
+  purpose          TEXT   NOT NULL,          -- 'sign_up', 'reset_password', 'change_email', 'sign_in' (a code), 'app_sign_in' or 'app_link'
+  email            TEXT,                     -- where it was sent. NULL for an app's
+  user_id          TEXT   REFERENCES auth_user (id) ON DELETE SET NULL, -- NULL for 'sign_up', 'sign_in' and 'app_link'. A link outlives a deleted account: docs/spec/unconfirmed.md
+  code_challenge   TEXT,                     -- only for an app's: PKCE, the app has the verifier
+  provider         TEXT,                     -- only for an app's: where the person was
+  provider_user_id TEXT,                     -- only for 'app_link': who they are there
+  created_at       BIGINT NOT NULL,
+  expires_at       BIGINT NOT NULL,
+  CHECK ((purpose IN ('app_sign_in', 'app_link')) = (code_challenge IS NOT NULL)),
+  CHECK ((email IS NULL) = (code_challenge IS NOT NULL))
 );
 CREATE INDEX auth_token_user ON auth_token (user_id);
 CREATE INDEX auth_token_expires ON auth_token (expires_at);
 
 -- Browsers that are at a provider right now.
 CREATE TABLE auth_flow (
-  state_hash   TEXT   PRIMARY KEY,
-  browser_hash TEXT   NOT NULL,              -- the cookie of the browser that started it
-  provider     TEXT   NOT NULL,
-  verifier     TEXT   NOT NULL,              -- PKCE
-  nonce        TEXT   NOT NULL,
-  return_to    TEXT   NOT NULL,
-  user_id      TEXT   REFERENCES auth_user (id) ON DELETE CASCADE,  -- who is linking, or NULL
-  expires_at   BIGINT NOT NULL
+  state_hash     TEXT   PRIMARY KEY,
+  browser_hash   TEXT   NOT NULL,            -- the cookie of the browser that started it
+  provider       TEXT   NOT NULL,
+  purpose        TEXT   NOT NULL,            -- 'sign_in' or 'link'
+  verifier       TEXT   NOT NULL,            -- PKCE with the provider
+  nonce          TEXT   NOT NULL,
+  redirect_url   TEXT   NOT NULL,            -- a path here, or the address of a phone app
+  code_challenge TEXT,                       -- PKCE with the phone app, or NULL when a browser asked
+  user_id        TEXT   REFERENCES auth_user (id) ON DELETE CASCADE,  -- who is linking in a browser, or NULL
+  expires_at     BIGINT NOT NULL
 );
 CREATE INDEX auth_flow_expires ON auth_flow (expires_at);
 
