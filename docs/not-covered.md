@@ -11,7 +11,7 @@ On 31 December 2026 the JavaScript version passed all 98 tests on PostgreSQL 17,
 
 Two reviews by AI agents found 18 problems. 17 are fixed, and one is [written down](/spec/unconfirmed) as a cost of leaving emails unconfirmed.
 
-No person has audited it yet. Real Google, GitHub and mail servers are played by pretend ones.
+No person has audited it yet. Pretend servers play the providers and the mail: [no provider has been tried for real](/provider-list).
 
 ## What no test here can see
 

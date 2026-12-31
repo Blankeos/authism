@@ -13,7 +13,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 | `/sign-up`, `/reset-password` | Ask for the email, then say "check your inbox", whatever happens. When `/auth/methods` says `"confirm_email": false`, sign-up asks for a password too and the person is in. |
 | `/sign-up/finish`, `/reset-password/finish` | Read `token` after the `#`, then remove it from the address bar. Ask `/auth/link` which address it is for and show it. Act only when the person presses the button. |
 | `/change-email/finish` | The same, signed in. When signed out, send them to sign in and come back with the token. |
-| `/account`, or any path you like | Password, email, linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `return_to` set to this page: without it the person lands on `/`. When you copy the demo's pages, change `ACCOUNT` at the top of `app.js`. |
+| `/account`, or any path you like | Password, email (which may be missing), linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `return_to` set to this page: without it the person lands on `/`. When you copy the demo's pages, change `ACCOUNT` at the top of `app.js`. |
 
 ## Calling
 
@@ -30,11 +30,16 @@ Decide on `error.code`, never on `message`.
 | `confirm_email` | Say a mail is on its way: they confirm the address by choosing a password. |
 | `invalid_token` | Say the link is old or already used, and offer a new one. |
 | `too_many_requests` | Say how long to wait, from `Retry-After`. |
-| `account_exists` | Say that address already has an account: sign in the usual way, then link the provider in the account settings. |
+| `account_exists` | Say that address already has an account, and that this provider can't open it: sign in the usual way, then link the provider in the account settings. |
+| `no_email` | They set a password but have no email yet. Ask for one first. |
 
-## Google and GitHub
+## Providers
 
-POST to `/auth/:provider/start`, then `location.assign(url)`. The person comes back to `return_to`, or to `/sign-in?error=…`.
+Show a button for each entry of `providers` in `/auth/methods`: its `name`, and its `id` for the address. POST to `/auth/:provider/start`, then `location.assign(url)`. The person comes back to `return_to`, or to `/sign-in?error=…`. Many providers have rules for how their button looks.
+
+## Accounts without an email
+
+Some providers tell no email, or one they never checked. `user.email` is `null` then. Offer to add one on the account page, with the same `/auth/email` as changing it: once the link in the mail is opened, they can also set a password, and get mails about their account. Ask right after the first sign-in only if your app can't do without.
 
 ## Headers
 

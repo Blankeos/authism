@@ -12,7 +12,7 @@ git clone https://github.com/Blankeos/authism && cd authism
 bun demo/start.ts
 ```
 
-Open http://localhost:4420/sign-up. Google, GitHub and mail are pretend. Beside each page you see the request, the answer, the cookie, and how deep into the cake it went. [What to try](https://github.com/Blankeos/authism/blob/main/demo/README.md).
+Open http://localhost:4420/sign-up. The providers and the mail are pretend. Beside each page you see the request, the answer, the cookie, and how deep into the cake it went. [What to try](https://github.com/Blankeos/authism/blob/main/demo/README.md).
 
 ## Put it in your app
 

@@ -101,7 +101,7 @@ Take the user's id from `needUser`, never from the request. An app with its own 
 |---|---|
 | `routes-*.ts` | The endpoints |
 | `sessions.ts` `links.ts` `limits.ts` | Sessions and cookies, mailed links, counting |
-| `providers.ts` | Talking to Google and GitHub |
+| `providers.ts` | Following `providers.json` |
 | `words.ts` `password.ts` | What a good email and password are, and hashing |
 | `http.ts` `settings.ts` `db.ts` | Checks on every request, the environment, the tables |
 | `emails/` | One function per mail. Change the words here |

@@ -25,14 +25,15 @@ While it is off, anyone can register an address that isn't theirs, and without a
 
 Accounts made before then confirm their address the next time they sign in. To try it without a mail server, set `AUTH_CONFIRM_EMAIL=terminal`: on your own machine only, each mail is printed where the server runs.
 
-## Google and GitHub
+## Providers
 
-Make an OAuth client at each and register these callbacks:
+[34 of them](/provider-list) need only settings, Google, GitHub and Apple among them.
 
-- `AUTH_URL/auth/google/callback`
-- `AUTH_URL/auth/github/callback`
+1. Make an OAuth client at the provider, with the callback `AUTH_URL/auth/<id>/callback`: `/auth/google/callback`, `/auth/github/callback`.
+2. Set `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`. A few need more: the list says which.
+3. Sign in with it once. The entries were checked against the providers' docs, not with real keys.
 
-Set the id and the secret, and it is on. Without them, `/auth/methods` says it is off and your page hides the button.
+Your page shows a button for each one that `/auth/methods` names. Someone whose account has the same email comes into that account, when the provider is sure of the address. `AUTH_LINK_BY_EMAIL=off` turns that off: then they sign in first and link it themselves.
 
 ## Behind a proxy
 

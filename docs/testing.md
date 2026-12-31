@@ -3,7 +3,7 @@ title: Test your app
 description: Run the shared tests against your own app, and read the result.
 ---
 
-One set of tests for every language. It starts your server with an empty database, plays the browser, Google, GitHub and the mail server, attacks it over HTTP, and looks into the database. It knows nothing about your code.
+One set of tests for every language. It starts your server with an empty database, plays the browser, every provider and the mail server, attacks it over HTTP, and looks into the database. It knows nothing about your code.
 
 ## Run it
 
