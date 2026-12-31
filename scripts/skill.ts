@@ -66,13 +66,18 @@ const BLOCKS: Record<string, () => string> = {
   references: () => references.map((page) => `- [${page.title}](${page.route}): ${page.description}`).join("\n"),
 }
 
+/** Comments that point at a page of the docs, pointed at the reference instead. */
+const pointers = (text: string) => text
+  .replace(/\bdocs\/(?:spec\/)?([a-z-]+\.md)\b/g, "references/$1")
+  .replace(/\bdocs\/spec\b/g, "references/spec.md")
+
 const out: Record<string, string> = {}
 for (const page of pages) {
   const text = links(page.body, `docs/${page.source}`, "../")
   if (references.includes(page)) out[`${skill}/references/${page.name}`] = `# ${page.title}\n\n${text}\n`
 }
 out[LIST_IN_CODE] = out[`${skill}/assets/${LIST_IN_CODE}`] = read(LIST)
-for (const path of ASSETS.flatMap(filesIn)) if (path !== LIST && path !== LIST_IN_CODE) out[`${skill}/assets/${path}`] = read(path)
+for (const path of ASSETS.flatMap(filesIn)) if (path !== LIST && path !== LIST_IN_CODE) out[`${skill}/assets/${path}`] = pointers(read(path))
 // SKILL.md is written by hand, apart from the blocks between its markers.
 out[`${skill}/SKILL.md`] = read(`${skill}/SKILL.md`).replace(
   /(<!-- from the docs: (\w+) -->\n)[\s\S]*?(<!-- end -->)/g,

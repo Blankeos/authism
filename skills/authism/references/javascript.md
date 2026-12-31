@@ -15,13 +15,18 @@ TypeScript needs `"module": "esnext"` and `"moduleResolution": "bundler"`.
 
 ## Make the tables
 
-With SQLite and nothing else to migrate:
+If the app has migrations, add the [`schema`](../assets/schema) file for its database as one. If not, copy that folder to `schema` and [`setup.ts`](../assets/javascript/src/setup.ts) to `src/setup.ts`, then:
 
 ```sh
-sqlite3 app.db < sqlite.sql
+bun src/setup.ts schema
 ```
 
-Or copy [`setup.ts`](../assets/javascript/src/setup.ts), which does it for both databases.
+On your machine, a `.env` like this is enough. Keep it out of git.
+
+```sh title=".env"
+AUTH_URL=http://localhost:3000
+DATABASE_URL=file:app.db
+```
 
 ## Mount it
 
@@ -49,7 +54,27 @@ Bun.serve({
 
 Keep the `address` line. It is how the limits tell people apart.
 
-**An app that isn't Hono** can still hand over every request whose path starts with `/auth/`: `auth` is mounted in a small Hono app, and `app.fetch(request, { address })` takes a standard `Request` and returns a `Response`.
+**An app that isn't Hono** keeps its own server and puts the code above in a small Hono app beside it. Hand it every request whose path starts with `/auth/`, and the endpoints that need a signed-in user: `needUser` and `sameSiteOnly` only work inside Hono. `app.fetch(request, { address })` takes a standard `Request` and returns a `Response`.
+
+## Your own tables
+
+Point them at `auth_user.id`, a text column, and use the same connection:
+
+```ts title="src/notes.ts"
+import { db as authDb } from "./auth/db"
+
+const db = authDb.withTables<{ note: { id: string; user_id: string; text: string } }>()
+
+// CREATE TABLE note (
+//   id      TEXT PRIMARY KEY,
+//   user_id TEXT NOT NULL REFERENCES auth_user (id) ON DELETE CASCADE,
+//   text    TEXT NOT NULL
+// )
+export const notesOf = (userId: string) =>
+  db.selectFrom("note").selectAll().where("user_id", "=", userId).execute()
+```
+
+Take the user's id from `needUser`, never from the request. An app with its own connection can keep it, to the same database. On SQLite, run `PRAGMA foreign_keys = ON` and `PRAGMA busy_timeout = 5000` on that one too: without the first, deleting an account leaves its rows behind.
 
 ## What it gives you
 
@@ -60,6 +85,7 @@ Keep the `address` line. It is how the limits tell people apart.
 | `needFreshUser(c)` | The same, only if they signed in within the last 10 minutes |
 | `currentUser(c)` | The same, or `null` |
 | `sameSiteOnly` | Refuses changes that another site asks for |
+| `db`, from `./auth/db` | The connection, as a Kysely instance |
 | `answerError` | Turns those refusals into answers. Without it on your app, they become 500s |
 
 ## Where things are
