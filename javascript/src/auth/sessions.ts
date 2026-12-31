@@ -152,7 +152,8 @@ export async function makeSession(tx: Tx, c: Ctx, userId: string, provider: stri
 /** A new token for the same session. A copy of the old cookie opens nothing after that. */
 export async function changeToken(tx: Tx, sessionId: string): Promise<NewSession> {
   const token = newSecret()
-  const session = await tx.updateTable("auth_session").set({ token_hash: hashSecret(token) }).where("id", "=", sessionId).returningAll().executeTakeFirstOrThrow()
+  const session = await tx.updateTable("auth_session").set({ token_hash: hashSecret(token) }).where("id", "=", sessionId).returningAll().executeTakeFirst()
+  if (!session) throw signedOut() // Another sign-in in this browser took its place a moment ago.
   return { token, session }
 }
 
@@ -168,14 +169,20 @@ export async function answerSignedIn(c: Ctx, user: UserRow, made: NewSession) {
   return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id), ...newToken(c, made) })
 }
 
+/** After whatever else changes this account right now, so that neither trips over the other. */
 export async function signOut(c: Ctx) {
-  await deleteSession(c)
+  const token = readToken(c)
+  if (token) await db.transaction().execute(async (tx) => {
+    const session = tx.selectFrom("auth_session").select("user_id").where("token_hash", "=", hashSecret(token))
+    await tx.updateTable("auth_user").set({ updated_at: now() }).where("id", "=", session).execute()
+    await deleteSession(c, tx)
+  })
   clearSession(c)
 }
 
-async function deleteSession(c: Ctx) {
+async function deleteSession(c: Ctx, on: Tx | typeof db = db) {
   const token = readToken(c)
-  if (token) await db.deleteFrom("auth_session").where("token_hash", "=", hashSecret(token)).execute()
+  if (token) await on.deleteFrom("auth_session").where("token_hash", "=", hashSecret(token)).execute()
 }
 
 /**
@@ -224,7 +231,7 @@ export const showSession = (session: SessionRow, currentId: string) => ({
 })
 
 export async function showUser(user: UserRow) {
-  const ways = await waysOf(db, user.id)
+  const ways = await waysOf(user.id)
   return {
     id: user.id,
     email: user.email,

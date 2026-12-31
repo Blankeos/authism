@@ -1,11 +1,11 @@
 // Signing up, signing in, resetting: everything that starts from an email address.
 import { Hono } from "hono"
-import { PASSWORD, findPassword, setPassword, wayName, waysOf } from "./accounts"
+import { PASSWORD, findPassword, namesOfWays, setPassword } from "./accounts"
 import { CODE_LIVES, invalidCode, makeCode, readCode, useCode } from "./codes"
 import { type UserRow, db, now } from "./db"
 import { type Ctx, type Env, Refusal, addressOf, isApp, networkOf, readFields } from "./http"
 import { countAsker, countCode, countPassword, countSignIn, countSignUp, countTry, forgiveCode, forgiveReset, forgiveSignIn } from "./limits"
-import { invalidToken, readLink, useLink } from "./links"
+import { invalidToken, opensWith, readLink, useLink } from "./links"
 import { mailCode, mailConfirm, mailNotice, mailReset, mailSignUp } from "./mail"
 import { checkPassword, hashPassword, isOutdated } from "./password"
 import { nameOf } from "./providers"
@@ -150,7 +150,7 @@ async function comeInWithCode(c: Ctx, { token_hash, email }: { token_hash: strin
     const gone = first ? await takeBack(tx, c, user.id) : []
     if (first) await endEverything(tx, user.id)
     // A provider may prove an address as well as its inbox does, so what it opened stays. The owner hears of it.
-    const others = first || user.from_mail ? [] : await waysOf(tx, user.id)
+    const others = first || user.from_mail ? [] : await namesOfWays(tx, user.id, "")
     const proven = await tx.selectFrom("auth_user").selectAll().where("id", "=", user.id).executeTakeFirstOrThrow()
     return { user: proven, gone, others, made: await makeSession(tx, c, user.id) }
   })
@@ -169,7 +169,7 @@ emailRoutes.post("/sign-in/code/finish", async (c) => {
   await forgiveCode(network, sent.email)
   if (!isApp(c)) clearCoder(c)
   if (gone.length) mailNotice(user, `Your email was confirmed, and ${gone.map((name) => (name === PASSWORD ? "the old password" : nameOf(name))).join(" and ")} taken out.`, "reset")
-  if (others.length) mailNotice(user, "Someone signed in with a code sent to this address.", "reset", others.map(wayName))
+  if (others.length) mailNotice(user, "Someone signed in with a code sent to this address.", "reset", others)
   return answerSignedIn(c, user, made)
 })
 
@@ -190,16 +190,15 @@ emailRoutes.post("/reset-password/finish", async (c) => {
   const password_hash = await hashPassword(password)
 
   const { linked, unlinked } = await db.transaction().execute(async (tx) => {
-    // The address must still be the account's: a link to an old inbox opens nothing. While nobody has shown
-    // that inbox, any account that has it will do: whoever took the address may have made a new one meanwhile.
+    // Once more, now that nobody else can change the account.
     const user = await tx
       .updateTable("auth_user").set({ updated_at: now() })
-      .where("email", "=", link.email).where((is) => is.or([is("id", "=", link.user_id), is("from_mail", "=", 0)])).returning(["id", "from_mail"])
+      .where(opensWith(link)).returning(["id", "from_mail"])
       .executeTakeFirst()
     if (!user) throw invalidToken()
     await useLink(tx, token, "reset_password")
     const gone = user.from_mail ? [] : await takeBack(tx, c, user.id)
-    const linked = (await waysOf(tx, user.id)).filter((name) => name !== PASSWORD)
+    const linked = await namesOfWays(tx, user.id, PASSWORD)
     await setPassword(tx, user.id, password_hash)
     await endEverything(tx, user.id)
     // Codes to this address too. Not the links to an address the account has left: they are for whoever has that inbox.
@@ -212,7 +211,7 @@ emailRoutes.post("/reset-password/finish", async (c) => {
     { email: link.email, email_confirmed_at: now() },
     gone ? `Your password was changed, and ${gone} unlinked.` : "Your password was changed.",
     "reset",
-    linked.map(nameOf),
+    linked,
   )
   return c.json({ ok: true })
 })
