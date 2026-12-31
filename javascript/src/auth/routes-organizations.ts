@@ -1,13 +1,13 @@
 // The endpoints of level 2. Which organization is meant is always in the address, never in the session.
 import { Hono } from "hono"
 import { type Role, type Tables, db, now } from "./db"
-import { type Ctx, type Env, Refusal, readFields } from "./http"
+import { type Ctx, type Env, Refusal, addressOf, networkOf, readFields } from "./http"
 import { countInvitation, countOrganization } from "./limits"
 import { mailInvitation } from "./mail"
-import { accept, change, changeRole, findInvitation, invalidInvitation, needMember, needRank, needRole, notFound, removeMember } from "./organizations"
-import { askToConfirm, needMail } from "./routes-email"
+import { accept, change, changeRole, findInvitation, freshFor, invalidInvitation, needMember, needRank, needRole, notFound, removeMember } from "./organizations"
+import { askToConfirm, confirmFirst, needMail } from "./routes-email"
 import { hashSecret, newId, newSecret } from "./secrets"
-import { holdUser, isUnproven, needFreshUser, needUser } from "./sessions"
+import { holdUser, isUnproven, mustBeFresh, needUser } from "./sessions"
 import { settings } from "./settings"
 import { needEmail, needName } from "./words"
 
@@ -35,9 +35,6 @@ const showInvitation = ({ id, email, role, invited_by, created_at, expires_at }:
   ({ id, email, role, invited_by, created_at, expires_at })
 const goodName = (typed: string) => needName(typed)!
 
-/** Making an owner, or touching one, can't be undone by the others: like every big change, it takes a fresh sign-in. */
-const needUserFor = (c: Ctx, ...touched: (Role | undefined)[]) => (touched.includes("owner") ? needFreshUser(c) : needUser(c))
-
 organizationRoutes.get("/organizations", async (c) => {
   const { user } = await needUser(c)
   const rows = await db
@@ -49,8 +46,9 @@ organizationRoutes.get("/organizations", async (c) => {
 })
 
 organizationRoutes.post("/organizations", async (c) => {
-  const name = goodName(readFields(c, "name").name)
+  const fields = readFields(c, "name")
   const current = await needUser(c)
+  const name = goodName(fields.name)
   await countOrganization(current.user.id)
   const time = now()
   const organization = { id: newId(), name, created_at: time, updated_at: time }
@@ -70,8 +68,10 @@ organizationRoutes.get("/organizations/:id", async (c) => {
 
 organizationRoutes.post("/organizations/:id", async (c) => {
   const id = idIn(c, "id")
-  const name = goodName(readFields(c, "name").name)
-  const organization = await change(await needUser(c), id, async (tx, role, organization) => {
+  const fields = readFields(c, "name")
+  const current = await needMember(c, id, "admin")
+  const name = goodName(fields.name)
+  const organization = await change(current, id, async (tx, role, organization) => {
     needRank(role)
     await tx.updateTable("auth_organization").set({ name }).where("id", "=", id).execute()
     return show({ ...organization, name }, role)
@@ -81,7 +81,9 @@ organizationRoutes.post("/organizations/:id", async (c) => {
 
 organizationRoutes.delete("/organizations/:id", async (c) => {
   const id = idIn(c, "id")
-  await change(await needFreshUser(c), id, async (tx, role) => {
+  const current = await needMember(c, id, "owner")
+  mustBeFresh(current)
+  await change(current, id, async (tx, role) => {
     needRank(role, "owner")
     await tx.deleteFrom("auth_organization").where("id", "=", id).execute()
   })
@@ -98,24 +100,18 @@ organizationRoutes.get("/organizations/:id/members", async (c) => {
   return c.json({ members: rows.map(({ email_confirmed_at, ...row }) => ({ ...row, email_confirmed: email_confirmed_at !== null })) })
 })
 
-/** The role of this member before the change: only to know whether it takes a fresh sign-in. It is read again later. */
-const roleOf = async (organizationId: string, userId: string) =>
-  (await db.selectFrom("auth_member").select("role").where("organization_id", "=", organizationId).where("user_id", "=", userId).executeTakeFirst())?.role
-
 organizationRoutes.post("/organizations/:id/members/:user", async (c) => {
   const [id, userId] = [idIn(c, "id"), idIn(c, "user")]
   const role = needRole(readFields(c, "role").role)
-  await needMember(c, id)
-  const current = await needUserFor(c, role, await roleOf(id, userId))
-  await change(current, id, (tx, mine) => changeRole(tx, mine, id, userId, role))
+  const current = await needMember(c, id, "admin")
+  await change(current, id, (tx, mine) => changeRole(tx, current, mine, id, userId, role))
   return c.json({ ok: true })
 })
 
 organizationRoutes.delete("/organizations/:id/members/:user", async (c) => {
   const [id, userId] = [idIn(c, "id"), idIn(c, "user")]
-  await needMember(c, id)
-  const current = await needUserFor(c, await roleOf(id, userId))
-  await change(current, id, (tx, mine) => removeMember(tx, mine, id, userId, current.user.id))
+  const current = await needMember(c, id)
+  await change(current, id, (tx, mine) => removeMember(tx, current, mine, id, userId))
   return c.json({ ok: true })
 })
 
@@ -131,12 +127,18 @@ organizationRoutes.get("/organizations/:id/invitations", async (c) => {
 organizationRoutes.post("/organizations/:id/invitations", async (c) => {
   const id = idIn(c, "id")
   const fields = readFields(c, "email", "role")
-  const [email, role] = [needEmail(fields.email), needRole(fields.role)]
+  const role = needRole(fields.role)
   needMail()
-  const { role: before } = await needMember(c, id, "admin")
-  needRank(before, role)
-  const current = await needUserFor(c, role)
-  await countInvitation(current.user.id, id, email)
+  const current = await needMember(c, id, "admin")
+  needRank(current.role, role)
+  freshFor(current, role)
+  if (isUnproven(current.user)) {
+    // Accounts that nobody proved cost nothing to make, and could send mail to anyone.
+    await askToConfirm(c, current.user)
+    throw confirmFirst()
+  }
+  const email = needEmail(fields.email)
+  await countInvitation(current.user.id, networkOf(addressOf(c)), email)
   const token = newSecret()
   const time = now()
   const invitation = await change(current, id, async (tx, mine) => {
@@ -145,7 +147,9 @@ organizationRoutes.post("/organizations/:id/invitations", async (c) => {
       .selectFrom("auth_member").innerJoin("auth_user", "auth_user.id", "auth_member.user_id").select("auth_user.id")
       .where("organization_id", "=", id).where("email", "=", email).executeTakeFirst()
     if (member) throw new Refusal(409, "already_member", "They are a member already.")
-    const waiting = await tx.selectFrom("auth_invitation").select("role").where("organization_id", "=", id).where("email", "=", email).executeTakeFirst()
+    const waiting = await tx
+      .selectFrom("auth_invitation").select("role")
+      .where("organization_id", "=", id).where("email", "=", email).where("expires_at", ">", now()).executeTakeFirst()
     if (waiting) needRank(mine, waiting.role)
     // A new one takes the place of the one before, whose link ends.
     await tx.deleteFrom("auth_invitation").where("organization_id", "=", id).where("email", "=", email).execute()
@@ -159,7 +163,7 @@ organizationRoutes.post("/organizations/:id/invitations", async (c) => {
 
 organizationRoutes.delete("/organizations/:id/invitations/:invitation", async (c) => {
   const [id, invitationId] = [idIn(c, "id"), idIn(c, "invitation")]
-  await change(await needUser(c), id, async (tx, mine) => {
+  await change(await needMember(c, id, "admin"), id, async (tx, mine) => {
     needRank(mine)
     const gone = await tx.deleteFrom("auth_invitation").where("id", "=", invitationId).where("organization_id", "=", id).returning("role").executeTakeFirst()
     if (!gone) throw notFound()

@@ -2,6 +2,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { PASSWORD, inOrder, waysOf } from "./accounts"
 import { type SessionRow, type Tx, type UserRow, db, now } from "./db"
 import { type Ctx, Refusal, addressOf, quietly } from "./http"
+import { endInvitationsBy } from "./organizations"
 import { hashSecret, newId, newSecret } from "./secrets"
 import { mustConfirm, settings } from "./settings"
 
@@ -72,8 +73,12 @@ export async function needUser(c: Ctx): Promise<Current> {
 /** For big changes: signed in within the last 10 minutes. */
 export async function needFreshUser(c: Ctx): Promise<Current> {
   const current = await needUser(c)
-  if (current.session.created_at <= now() - FRESH) throw new Refusal(403, "sign_in_again", "Sign in again to do this.")
+  mustBeFresh(current)
   return current
+}
+
+export function mustBeFresh({ session }: Current) {
+  if (session.created_at <= now() - FRESH) throw new Refusal(403, "sign_in_again", "Sign in again to do this.")
 }
 
 /**
@@ -160,7 +165,7 @@ async function deleteSession(c: Ctx) {
 /**
  * The first proof from the inbox of an account that nobody proved, or that only a provider did. Whoever used
  * it before may have been someone else, such as an earlier holder of the address, so everything that opens it
- * goes, with the invitations they sent, and no provider links itself again. The one that this browser came in with is this person's own.
+ * goes, and no provider links itself again. The one that this browser came in with is this person's own.
  * Returns what went.
  */
 export async function takeBack(tx: Tx, c: Ctx, userId: string) {
@@ -169,7 +174,6 @@ export async function takeBack(tx: Tx, c: Ctx, userId: string) {
   await tx.updateTable("auth_user")
     .set({ email_confirmed_at: now(), from_mail: 1, ...(gone.some((name) => name !== PASSWORD) && { auto_link: 0 }) })
     .where("id", "=", userId).execute()
-  if (settings.organizations) await tx.deleteFrom("auth_invitation").where("invited_by", "=", userId).execute()
   return gone
 }
 
@@ -184,12 +188,13 @@ export async function cameWith(tx: Tx, c: Ctx, userId: string) {
 }
 
 /**
- * Every session, except perhaps this one, and every link but the resets. Those, and codes, end only with a finished
+ * Every session, except perhaps this one, every invitation they sent, and every link but the resets. Those, and codes, end only with a finished
  * reset: they are how the owner of the inbox gets in, whoever else is in the account now.
  */
 export async function endEverything(tx: Tx, userId: string, except = "") {
   await tx.deleteFrom("auth_session").where("user_id", "=", userId).where("id", "!=", except).execute()
   await tx.deleteFrom("auth_token").where("user_id", "=", userId).where("purpose", "!=", "reset_password").execute()
+  if (settings.organizations) await endInvitationsBy(tx, userId)
 }
 
 export const showSession = (session: SessionRow, currentId: string) => ({

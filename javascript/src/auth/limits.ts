@@ -78,10 +78,11 @@ export const countPassword = (who: string) => count({ key: `set_password:${who}`
 
 export const countOrganization = (userId: string) => count({ key: `organization:${userId}`, most: 20, seconds: 24 * HOUR })
 
-/** By who invites: otherwise an account is all it takes to send strangers mail from here. */
-export async function countInvitation(userId: string, organizationId: string, email: string) {
-  await count({ key: `mail:invitation:${organizationId}:${email}`, most: 5, seconds: HOUR })
+/** By who invites, whatever organization it is for: otherwise an account is all it takes to fill a stranger's inbox. */
+export async function countInvitation(userId: string, network: string, email: string) {
+  await count({ key: `mail:invitation:${userId}:${email}`, most: 5, seconds: HOUR })
   await count({ key: `invite:${userId}`, most: 50, seconds: 24 * HOUR })
+  await count({ key: `invite_address:${network}`, most: 100, seconds: 24 * HOUR })
 }
 
 export const countStart = (network: string) => count({ key: `start_address:${network}`, most: 60, seconds: 15 * MINUTE })
