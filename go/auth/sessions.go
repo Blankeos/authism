@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 )
 
@@ -42,8 +43,9 @@ func (s *Session) into() []any {
 
 // signedIn is the person behind a request.
 type signedIn struct {
-	user    *userRow
-	session *Session
+	user     *userRow
+	session  *Session
+	provider *string // what opened the session, or nil for a password. Only hold reads it
 }
 
 func (s *signedIn) isFresh() bool { return s.session.CreatedAt > now()-fresh }
@@ -81,7 +83,7 @@ func (a *Auth) current(w http.ResponseWriter, r *http.Request) (*signedIn, error
 		s.LastUsedAt, s.ExpiresAt = time, expires
 		a.setCookie(w, a.sessionCookie(), token, expires-time)
 	}
-	return &signedIn{user, s}, nil
+	return &signedIn{user: user, session: s}, nil
 }
 
 func (a *Auth) needUser(w http.ResponseWriter, r *http.Request) (*signedIn, error) {
@@ -102,22 +104,19 @@ func (a *Auth) needFreshUser(w http.ResponseWriter, r *http.Request) (*signedIn,
 }
 
 // hold starts a change made by someone signed in: it waits for other changes to this user, then
-// looks whether the session is still there. Otherwise a stolen one could act just after a reset.
+// looks whether the session is still there. Otherwise a stolen one could act just after a reset. The
+// provider is read only now: it may have been unlinked a moment ago.
 func hold(ctx context.Context, tx *sql.Tx, who *signedIn) (*userRow, error) {
 	user, err := touchUser(ctx, tx, who.user.id)
 	if err != nil {
 		return nil, err
 	}
-	var alive int
-	err = tx.QueryRowContext(ctx, "SELECT count(*) FROM auth_session WHERE id = $1 AND expires_at > $2",
-		who.session.ID, now()).Scan(&alive)
-	if err != nil {
-		return nil, err
-	}
-	if user == nil || alive == 0 {
+	err = tx.QueryRowContext(ctx, "SELECT provider FROM auth_session WHERE id = $1 AND expires_at > $2",
+		who.session.ID, now()).Scan(&who.provider)
+	if user == nil || errors.Is(err, sql.ErrNoRows) {
 		return nil, signedOut()
 	}
-	return user, nil
+	return user, err
 }
 
 // newSession carries a session out of its transaction, to be sent once that is done.
@@ -126,13 +125,8 @@ type newSession struct {
 	session *Session
 }
 
-// makeSession always makes a new token, and ends the session this browser had.
-func (a *Auth) makeSession(ctx context.Context, tx *sql.Tx, r *http.Request, userID string) (*newSession, error) {
-	if old := readCookie(r, a.sessionCookie()); old != "" {
-		if err := endSession(ctx, tx, old); err != nil {
-			return nil, err
-		}
-	}
+// makeSession always makes a new token. provider is what opened it, or nil for a password or a link.
+func (a *Auth) makeSession(ctx context.Context, tx *sql.Tx, r *http.Request, userID string, provider *string) (*newSession, error) {
 	time, ip := now(), a.addressOf(r)
 	made := &newSession{newSecret(), &Session{
 		ID: newID(), CreatedAt: time, LastUsedAt: time, ExpiresAt: time + idle, IP: &ip, Current: true,
@@ -142,9 +136,9 @@ func (a *Auth) makeSession(ctx context.Context, tx *sql.Tx, r *http.Request, use
 	}
 	s := made.session
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO auth_session (id, token_hash, user_id, created_at, last_used_at, expires_at, ip, user_agent)
-		VALUES ($1, $2, $3, $4, $4, $5, $6, $7)`,
-		s.ID, hashSecret(made.token), userID, time, s.ExpiresAt, s.IP, s.UserAgent)
+		INSERT INTO auth_session (id, token_hash, user_id, created_at, last_used_at, expires_at, ip, user_agent, provider)
+		VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8)`,
+		s.ID, hashSecret(made.token), userID, time, s.ExpiresAt, s.IP, s.UserAgent, provider)
 	return made, err
 }
 
@@ -153,27 +147,43 @@ func endSession(ctx context.Context, q queryer, token string) error {
 	return err
 }
 
-// endEverything ends a user's sessions, but the one with this id, and the links they were sent.
-func endEverything(ctx context.Context, tx *sql.Tx, user *userRow, exceptSession string) error {
-	if _, err := tx.ExecContext(ctx, "DELETE FROM auth_session WHERE user_id = $1 AND id <> $2", user.id, exceptSession); err != nil {
+// changeToken gives a session a new token. A copy of the old cookie opens nothing after that.
+func changeToken(ctx context.Context, tx *sql.Tx, session *Session) (*newSession, error) {
+	made := &newSession{newSecret(), session}
+	_, err := tx.ExecContext(ctx, "UPDATE auth_session SET token_hash = $1 WHERE id = $2", hashSecret(made.token), session.ID)
+	return made, err
+}
+
+// cameWith is the provider that this browser came into this very account with, or "".
+func (a *Auth) cameWith(ctx context.Context, tx *sql.Tx, r *http.Request, userID string) (string, error) {
+	var provider string
+	err := tx.QueryRowContext(ctx,
+		"SELECT COALESCE(provider, '') FROM auth_session WHERE token_hash = $1 AND user_id = $2 AND expires_at > $3",
+		hashSecret(readCookie(r, a.sessionCookie())), userID, now()).Scan(&provider)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return provider, err
+}
+
+// endEverything ends a user's sessions, but the one with this id, and every link but the resets.
+// Those end only with a finished reset: they are how the owner of the inbox gets in, whoever else is
+// in the account now.
+func endEverything(ctx context.Context, tx *sql.Tx, userID, exceptSession string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM auth_session WHERE user_id = $1 AND id <> $2", userID, exceptSession); err != nil {
 		return err
 	}
-	query := "DELETE FROM auth_token WHERE user_id = $1"
-	if user.fromMail == 0 {
-		// Whoever was here first could otherwise kill each link before the owner of the inbox opens it.
-		query += " AND purpose <> 'reset_password'"
-	}
-	_, err := tx.ExecContext(ctx, query, user.id)
+	_, err := tx.ExecContext(ctx, "DELETE FROM auth_token WHERE user_id = $1 AND purpose <> $2", userID, resetPassword)
 	return err
 }
 
 // answerSignedIn sends the cookie, the user and the session.
 func (a *Auth) answerSignedIn(w http.ResponseWriter, r *http.Request, user *userRow, made *newSession) error {
+	a.signIn(w, r, made)
 	shown, err := a.show(r.Context(), user)
 	if err != nil {
 		return err
 	}
-	a.sendSession(w, made)
 	return answerJSON(w, 200, map[string]any{"user": shown, "session": made.session})
 }
 
@@ -183,6 +193,14 @@ func (a *Auth) show(ctx context.Context, u *userRow) (*User, error) {
 		return nil, err
 	}
 	return &User{u.id, orNull(u.email), u.confirmedAt != nil, u.name, u.picture, u.createdAt, u.passwordHash != nil, providers}, nil
+}
+
+// signIn follows the transaction: it ends the session this browser had, and gives it the new one.
+func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, made *newSession) {
+	if old := readCookie(r, a.sessionCookie()); old != "" {
+		a.afterwards(r.Context(), "an old session was not ended", func(ctx context.Context) error { return endSession(ctx, a.db, old) })
+	}
+	a.sendSession(w, made)
 }
 
 func (a *Auth) sendSession(w http.ResponseWriter, made *newSession) {

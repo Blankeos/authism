@@ -62,7 +62,8 @@ func (a *Auth) goTo(ctx context.Context, p *provider, state, verifier, nonce str
 		q["response_mode"] = "form_post"
 	}
 	maps.Copy(q, p.Params)
-	address := a.at(p.Authorize) + "?" + escapeAll(q)
+	address, given, _ := strings.Cut(p.Authorize, "?") // a discovered one may bring a query
+	address = a.at(address) + "?" + without(given, func(name string) bool { return q[name] != "" }) + escapeAll(q)
 	if p.Fragment != "" {
 		address += "#" + p.Fragment
 	}
@@ -100,6 +101,9 @@ func (a *Auth) ask(ctx context.Context, p *provider, code, verifier, nonce strin
 		if t[request.name], err = a.request(ctx, p, &request.value, t); err != nil {
 			return nil, err
 		}
+	}
+	if p.Discover && t["user"] == nil {
+		t["user"] = t["claims"] // it has no address to ask at, so the ID token says it all
 	}
 	// Two answers about two people would let one borrow the other's email.
 	if sub := t.look("user.sub"); p.Issuer != nil && sub != nil && asText(sub) != t.text("claims.sub") {
@@ -360,50 +364,4 @@ func isOnly(audience jsontext.Value, id string) bool {
 		return many[0] == id
 	}
 	return asText(audience) == id
-}
-
-// ready finds the addresses of a provider that is named by its issuer, once.
-func (a *Auth) ready(ctx context.Context, p *provider) (*provider, error) {
-	if !p.Discover {
-		return p, nil
-	}
-	if found := p.found.Load(); found != nil {
-		return found, nil
-	}
-	issuer := p.Issuer[0]
-	req, err := http.NewRequestWithContext(ctx, "GET", a.at(strings.TrimSuffix(issuer, "/"))+"/.well-known/openid-configuration", nil)
-	if err != nil {
-		return nil, err
-	}
-	body, err := fetchJSON(req)
-	if err != nil {
-		return nil, err
-	}
-	var document struct {
-		Issuer      string   `json:"issuer"`
-		Authorize   string   `json:"authorization_endpoint"`
-		Token       string   `json:"token_endpoint"`
-		User        string   `json:"userinfo_endpoint"`
-		AuthMethods []string `json:"token_endpoint_auth_methods_supported"`
-	}
-	if json.Unmarshal(body, &document, halfEmoji) != nil {
-		return nil, errors.New("a discovery document we can't read")
-	}
-	if document.Issuer != issuer {
-		return nil, errors.New("the discovery document is another issuer's")
-	}
-	for _, address := range []string{document.Authorize, document.Token, document.User} {
-		if !isSafeAddress(address, a.settings.https()) {
-			return nil, errors.New("the discovery document has an address we can't use")
-		}
-	}
-	found := *p
-	found.Discover = false
-	found.Authorize, found.Token = document.Authorize, document.Token
-	found.Requests = inOrder[requestFacts]{{"user", requestFacts{URL: document.User}}}
-	if !slices.Contains(document.AuthMethods, "client_secret_post") {
-		found.TokenAuth = "basic"
-	}
-	p.found.Store(&found)
-	return &found, nil
 }

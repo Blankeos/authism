@@ -128,8 +128,12 @@ func (a *Auth) postPassword(w http.ResponseWriter, r *http.Request) error {
 	if who.user.email == "" {
 		return noEmail()
 	}
-	if a.mustConfirm(who.user) {
-		// A new session here would keep an unproven account open for good.
+	if a.mustConfirm(who.user) || who.user.mustShowInbox() {
+		// The link in that mail chooses the password. A new session here would keep an unproven account open
+		// for good.
+		if !a.settings.hasMail() {
+			return methodOff()
+		}
 		if err := a.askToConfirm(ctx, networkOf(a.addressOf(r)), who.user); err != nil {
 			return err
 		}
@@ -137,6 +141,9 @@ func (a *Auth) postPassword(w http.ResponseWriter, r *http.Request) error {
 	}
 	if a.common.isWeak(*body.Password, who.user.email) {
 		return weakPassword()
+	}
+	if err := a.countPassword(ctx, who.user.id); err != nil {
+		return err
 	}
 	hash, err := a.hasher.hash(ctx, *body.Password)
 	if err != nil {
@@ -152,10 +159,10 @@ func (a *Auth) postPassword(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.ExecContext(ctx, "UPDATE auth_user SET password_hash = $1 WHERE id = $2", hash, user.id); err != nil {
 			return err
 		}
-		if err := endEverything(ctx, tx, user, ""); err != nil {
+		if err := endEverything(ctx, tx, user.id, ""); err != nil {
 			return err
 		}
-		made, err = a.makeSession(ctx, tx, r, user.id)
+		made, err = a.makeSession(ctx, tx, r, user.id, who.provider)
 		return err
 	})
 	if err != nil {
@@ -174,16 +181,31 @@ func (a *Auth) postEmail(w http.ResponseWriter, r *http.Request) error {
 	if !a.settings.hasMail() {
 		return methodOff()
 	}
-	email, err := readEmailField(r)
-	var no *refusal
-	if errors.As(err, &no) && no.code == "invalid_request" {
+	ctx, network := r.Context(), networkOf(a.addressOf(r))
+	var body struct {
+		Email *string `json:"email"`
+	}
+	if err := errors.Join(readFields(r, &body), need(body.Email)); err != nil {
 		return err
 	}
-	who, whoErr := a.needFreshUser(w, r)
-	if err := errors.Join(whoErr, err); err != nil {
+	who, err := a.needFreshUser(w, r)
+	if err != nil {
 		return err
 	}
-	if err := a.countMail(r.Context(), networkOf(a.addressOf(r)), changeEmail, email); err != nil {
+	if who.user.mustShowInbox() {
+		if err := a.askToConfirm(ctx, network, who.user); err != nil {
+			return err
+		}
+		return confirmFirst()
+	}
+	email, ok := readEmail(*body.Email)
+	if !ok {
+		return invalidEmail()
+	}
+	if err := a.countAsker(ctx, network); err != nil {
+		return err
+	}
+	if err := a.countChange(ctx, who.user.id, email); err != nil {
 		return err
 	}
 	return answerFirst(w, func() { a.mailChangeEmail(email, who.user.id) })
@@ -217,23 +239,19 @@ func (a *Auth) postEmailFinish(w http.ResponseWriter, r *http.Request) error {
 		if err := useLink(ctx, tx, changeEmail, token); err != nil {
 			return err
 		}
-		fromMail := old.fromMail
-		if old.email == "" {
-			fromMail = 1 // nobody else ever held the first address of an account
-		}
 		user, err = scanUser(tx.QueryRowContext(ctx, `
-			UPDATE auth_user SET email = $1, email_confirmed_at = $2, from_mail = $3 WHERE id = $4
-			RETURNING `+userColumns, link.email, now(), fromMail, old.id))
+			UPDATE auth_user SET email = $1, email_confirmed_at = $2, from_mail = 1 WHERE id = $3
+			RETURNING `+userColumns, link.email, now(), old.id))
 		if isTaken(err) {
 			return emailTaken()
 		}
 		if err != nil {
 			return err
 		}
-		if err := endEverything(ctx, tx, user, ""); err != nil {
+		if err := endEverything(ctx, tx, user.id, ""); err != nil {
 			return err
 		}
-		made, err = a.makeSession(ctx, tx, r, user.id)
+		made, err = a.makeSession(ctx, tx, r, user.id, who.provider)
 		return err
 	})
 	if err != nil {
@@ -275,15 +293,16 @@ func (a *Auth) deleteIdentity(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var user *userRow
+	var made *newSession
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		if user, err = hold(ctx, tx, who); err != nil {
 			return err
 		}
-		linked, err := linkedProviders(ctx, tx, user.id)
+		linked, err := identitiesOf(ctx, tx, user.id)
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(linked, name) {
+		if !slices.ContainsFunc(linked, func(one identity) bool { return one.provider == name }) {
 			return notFound()
 		}
 		if user.passwordHash == nil && !a.anotherWayIn(linked, name) {
@@ -292,23 +311,33 @@ func (a *Auth) deleteIdentity(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM auth_identity WHERE user_id = $1 AND provider = $2", user.id, name); err != nil {
 			return err
 		}
-		// Whoever linked it may still be signed in, and would link it again. Or it would link itself.
+		// No longer what opened anything: a first reset would keep another one linked in its place.
+		if _, err := tx.ExecContext(ctx, "UPDATE auth_session SET provider = NULL WHERE user_id = $1 AND provider = $2", user.id, name); err != nil {
+			return err
+		}
+		// Whoever linked it may be signed in too, even with a copy of this cookie, and would link it again.
+		// Or it would link itself.
 		if _, err := tx.ExecContext(ctx, "UPDATE auth_user SET auto_link = 0 WHERE id = $1", user.id); err != nil {
 			return err
 		}
-		return endEverything(ctx, tx, user, who.session.ID)
+		if err := endEverything(ctx, tx, user.id, who.session.ID); err != nil {
+			return err
+		}
+		made, err = changeToken(ctx, tx, who.session)
+		return err
 	})
 	if err != nil {
 		return err
 	}
+	a.sendSession(w, made)
 	a.mailNotice(user, a.nameOf(name)+" was unlinked from your account.", emails.AdviceReset)
 	return answerOK(w)
 }
 
 // anotherWayIn looks for a linked provider that also works here now.
-func (a *Auth) anotherWayIn(linked []string, except string) bool {
-	return slices.ContainsFunc(linked, func(name string) bool {
-		p, _ := a.provider(name)
-		return name != except && p != nil
+func (a *Auth) anotherWayIn(linked []identity, except string) bool {
+	return slices.ContainsFunc(linked, func(one identity) bool {
+		p, _ := a.provider(one.provider)
+		return one.provider != except && p != nil && p.opens(one.id)
 	})
 }

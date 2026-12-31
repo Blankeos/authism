@@ -29,20 +29,14 @@ func (a *Auth) mailSignUp(email string) {
 			return err
 		}
 		if user == nil {
-			token, err := a.makeLink(ctx, signUp, email, nil)
-			if err != nil {
+			token, err := a.makeCountedLink(ctx, signUp, email, nil)
+			if err != nil || token == "" {
 				return err
 			}
 			props := emails.SignUpProps{URL: a.link("/sign-up/finish", token)}
 			return a.send(ctx, email, emails.SignUpSubject, emails.SignUpText(props), emails.RenderSignUp(props))
 		}
-		if user.confirmedAt == nil {
-			if err := a.countInbox(ctx, resetPassword, email); err != nil {
-				return err
-			}
-			return a.sendConfirm(ctx, user)
-		}
-		return a.sendAccountExists(ctx, email)
+		return a.sendTaken(ctx, user)
 	})
 }
 
@@ -52,8 +46,8 @@ func (a *Auth) mailReset(email string) {
 		if err != nil || user == nil {
 			return err
 		}
-		token, err := a.makeLink(ctx, resetPassword, email, &user.id)
-		if err != nil {
+		token, err := a.makeCountedLink(ctx, resetPassword, email, &user.id)
+		if err != nil || token == "" {
 			return err
 		}
 		props := emails.ResetPasswordProps{URL: a.link("/reset-password/finish", token)}
@@ -68,9 +62,9 @@ func (a *Auth) mailChangeEmail(email, userID string) {
 			return err
 		}
 		if taken != nil {
-			return a.sendAccountExists(ctx, email)
+			return a.sendTaken(ctx, taken)
 		}
-		token, err := a.makeLink(ctx, changeEmail, email, &userID)
+		token, err := makeLink(ctx, a.db, changeEmail, email, &userID)
 		if err != nil {
 			return err
 		}
@@ -79,15 +73,23 @@ func (a *Auth) mailChangeEmail(email, userID string) {
 	})
 }
 
-func (a *Auth) sendAccountExists(ctx context.Context, email string) error {
+// sendTaken goes to an address that has an account: it says so, or helps the owner to take it back when
+// nobody has proven it.
+func (a *Auth) sendTaken(ctx context.Context, user *userRow) error {
+	if user.confirmedAt == nil {
+		return a.sendConfirm(ctx, user)
+	}
+	if room, err := hasRoom(ctx, a.db, "account_exists", user.email); err != nil || !room {
+		return err
+	}
 	props := emails.AccountExistsProps{URL: a.settings.URL + "/sign-in"}
-	return a.send(ctx, email, emails.AccountExistsSubject, emails.AccountExistsText(props), emails.RenderAccountExists(props))
+	return a.send(ctx, user.email, emails.AccountExistsSubject, emails.AccountExistsText(props), emails.RenderAccountExists(props))
 }
 
-// askToConfirm mails the owner of an address nobody proved. It counts as a reset: when that is
-// full, nothing is sent, and the answer is the same.
+// askToConfirm mails the owner of an address that nobody has shown the inbox of. When a limit is full,
+// nothing is sent, and the answer is the same.
 func (a *Auth) askToConfirm(ctx context.Context, network string, user *userRow) error {
-	if err := a.countMail(ctx, network, resetPassword, user.email); err != nil {
+	if err := a.countAsker(ctx, network); err != nil {
 		var full *refusal
 		if errors.As(err, &full) {
 			return nil
@@ -101,8 +103,8 @@ func (a *Auth) askToConfirm(ctx context.Context, network string, user *userRow) 
 // sendConfirm sends a reset link: whoever holds the inbox chooses the password, and whoever made
 // the account with someone else's address is out.
 func (a *Auth) sendConfirm(ctx context.Context, user *userRow) error {
-	token, err := a.makeLink(ctx, resetPassword, user.email, &user.id)
-	if err != nil {
+	token, err := a.makeCountedLink(ctx, resetPassword, user.email, &user.id)
+	if err != nil || token == "" {
 		return err
 	}
 	props := emails.ConfirmEmailProps{URL: a.link("/reset-password/finish", token)}
@@ -134,7 +136,15 @@ func (a *Auth) send(ctx context.Context, to, subject, text, html string) error {
 	if err != nil {
 		return err
 	}
-	return s.deliver(ctx, to, message)
+	err = s.deliver(ctx, to, message)
+	// The server's own words often repeat the address, so only its code goes into the log.
+	if said, ok := errors.AsType[*textproto.Error](err); ok {
+		return fmt.Errorf("the mail server said %d", said.Code)
+	}
+	if _, ok := errors.AsType[textproto.ProtocolError](err); ok {
+		return errors.New("the mail server said something that isn't SMTP")
+	}
+	return err
 }
 
 func writeMail(from *mail.Address, to, subject, text, html string) ([]byte, error) {

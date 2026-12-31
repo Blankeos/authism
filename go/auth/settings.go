@@ -44,8 +44,10 @@ func (s *Settings) hasMail() bool { return s.smtp != nil || s.confirm == "termin
 
 func (s *Settings) https() bool { return strings.HasPrefix(s.URL, "https:") }
 
-// ReadSettings reads the environment, usually with os.Getenv. An empty value counts as not set.
-func ReadSettings(env func(string) string) (*Settings, error) {
+// ReadSettings reads the environment, usually with os.Getenv. An empty value counts
+// as not set, and spaces around one are not part of it.
+func ReadSettings(getenv func(string) string) (*Settings, error) {
+	env := func(name string) string { return strings.TrimSpace(getenv(name)) }
 	s := &Settings{DatabaseURL: env("DATABASE_URL")}
 	if err := checkDatabaseURL(s.DatabaseURL); err != nil {
 		return nil, err
@@ -56,13 +58,13 @@ func ReadSettings(env func(string) string) (*Settings, error) {
 		return nil, errors.New("AUTH_CONFIRM_EMAIL must be on, off or terminal")
 	}
 
+	if s.confirm == "on" && env("SMTP_HOST") == "" {
+		return nil, errors.New("SMTP_HOST is not set, so nobody could confirm their email. " +
+			"Set up mail, or set AUTH_CONFIRM_EMAIL=off to let people in without confirming")
+	}
 	var err error
 	if s.smtp, err = readSMTP(env); err != nil {
 		return nil, err
-	}
-	if s.confirm == "on" && s.smtp == nil {
-		return nil, errors.New("SMTP_HOST is not set, so nobody could confirm their email. " +
-			"Set up mail, or set AUTH_CONFIRM_EMAIL=off to let people in without confirming")
 	}
 	if s.URL, err = readURL(env, s.smtp != nil); err != nil {
 		return nil, err
@@ -85,6 +87,12 @@ func ReadSettings(env func(string) string) (*Settings, error) {
 	if s.confirm == "terminal" && (s.https() || s.smtp != nil) {
 		return nil, errors.New("AUTH_CONFIRM_EMAIL=terminal prints mails, so it is only for your own machine: " +
 			"not with an https AUTH_URL, and not with SMTP_HOST")
+	}
+
+	for _, name := range []string{"SMTP_PORT", "SMTP_TLS", "SMTP_USER", "SMTP_PASSWORD"} {
+		if env(name) != "" && s.smtp == nil {
+			return nil, errors.New("SMTP_HOST is not set, but " + name + " is")
+		}
 	}
 
 	if value := env("AUTH_TRUSTED_PROXIES"); value != "" {
