@@ -6,24 +6,23 @@ A small auth backend you copy into your app and keep, instead of a library you d
 
 **What it does:** sign-up with a confirmed email, passwords, 34 providers such as Google, GitHub and Apple, password reset, changing email, linking accounts, seeing and ending sessions, limits on guessing, and deleting the account. It is only a backend: bring any frontend.
 
-| | |
-|---|---|
-| [docs](docs) | [Start here](docs/start.md), [the beliefs](docs/beliefs.md), [the spec](docs/spec/index.md), and what your frontend sends |
-| [skills/authism](skills/authism/SKILL.md) | The same, for a coding agent: it adds Authism to your app |
-| [schema](schema) | The tables, for PostgreSQL and SQLite |
-| [suite](suite) | The shared tests: they attack a running server over HTTP |
-| [javascript](javascript) | TypeScript on Bun, with Hono and Kysely |
-| [go](go) | Go, with only the standard library around it |
-| [rust](rust) | Rust, with axum and sqlx |
-| [blood](blood) | Blood, with libsodium and libcurl for the crypto |
-| [demo](demo) | Every page an app needs, in plain files, with a live view of what happens |
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/%5Bimages%5D/cake-dark.svg">
   <img src="docs/%5Bimages%5D/cake-light.svg" width="560" alt="A layer cake cut in half. Layers from the top: Page, Routes, Ways in, Sessions, Database. Jam labelled Auth runs through all of them. A key goes down, a cookie comes back up.">
 </picture>
 
 Sponge is your stack. Jam is auth. The picture has [its own folder](cake), and nothing in the auth depends on it.
+
+## Languages
+
+| Language | Built with | Code | Guide |
+|---|---|---|---|
+| JavaScript | TypeScript on Bun, Hono, Kysely | [`javascript`](javascript) | [Read](docs/javascript.md) |
+| Rust | axum, sqlx | [`rust`](rust) | [Read](docs/rust.md) |
+| Go | The standard library, pgx | [`go`](go) | [Read](docs/go.md) |
+| Blood | Its own web server, libsodium, libcurl | [`blood`](blood) | [Read](docs/blood.md) |
+
+All four work with PostgreSQL and SQLite.
 
 ## Try it
 
@@ -44,6 +43,16 @@ npx skills add Blankeos/authism
 ```
 
 Then ask: "Add Authism to this app". Or [add it yourself](docs/add.md).
+
+## What's in here
+
+| Folder | What it's for |
+|---|---|
+| [`docs`](docs) | [Start here](docs/start.md), [the beliefs](docs/beliefs.md), [the spec](docs/spec/index.md), and [what your frontend sends](docs/frontend.md) |
+| [`skills/authism`](skills/authism/SKILL.md) | The same for a coding agent, so it can add Authism to your app |
+| [`schema`](schema) | The tables, for PostgreSQL and SQLite |
+| [`suite`](suite) | The shared tests, which attack a running server over HTTP |
+| [`demo`](demo) | Every page an app needs, with a live view of what happens |
 
 ## What has been checked
 
