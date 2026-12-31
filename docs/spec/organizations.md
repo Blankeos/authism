@@ -29,7 +29,7 @@ Anything your role doesn't cover is `403 not_allowed`.
 
 ## Invitations
 
-`POST /auth/organizations/:id/invitations` stores a token's hash and mails a link, `AUTH_URL/invitation#token=…`, good for 7 days. It needs mail. Someone whose own address nobody proved can't invite (`403 confirm_email`, and the confirm mail). *Why: accounts that nobody proved cost nothing to make, and could fill any inbox from your server.* An address has one invitation per organization: a new one replaces it, and the link before ends. Someone who is in already: `409 already_member`. The answer doesn't say whether the address has an account.
+`POST /auth/organizations/:id/invitations` stores a token's hash and mails a link, `AUTH_URL/invitation#token=…`, good for 7 days. It needs mail. Someone whose own address nobody proved can't invite (`403 confirm_email`, and the confirm mail). An account that has no email at all may: a provider knows who it is. *Why: accounts that nobody proved cost nothing to make, and could fill any inbox from your server.* An address has one invitation per organization: a new one replaces it, and the link before ends. Someone who is in already: `409 already_member`. The answer doesn't say whether the address has an account.
 
 **The mail names neither the organization nor who invited.** *Why: anyone can make one, and call it what they like. Your server would be sending their words to strangers.* The page behind the link asks `POST /auth/invitation`, which shows the name.
 
