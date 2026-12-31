@@ -30,7 +30,10 @@ test("someone who only used Google adds a password this way", async () => {
   const google = app.browser()
   await app.through(google, "google", { id: newId(), email })
   const { token } = await app.link(app.browser(), "/auth/reset-password", email)
+  const since = app.mail.mails.length
   await app.browser().post("/auth/reset-password/finish", { token, password: PASSWORD })
+  // An earlier holder of the address may have linked it.
+  expect((await app.mail.wait(email, since)).text).toContain("Google")
   const browser = app.browser()
   expect((await browser.signIn(email)).body.user).toMatchObject({ has_password: true, providers: ["google"] })
 })
