@@ -50,7 +50,7 @@ Tests that need other settings are skipped, and output isn't searched for secret
 
 ## Read the result
 
-A pass means these checks pass, no more: see [what it does not cover](../references/not-covered.md). When one fails, the [spec](../references/spec.md) is right and the code is wrong. Never loosen a test to get past it.
+A pass means these checks pass, no more: see [what it does not cover](../references/not-covered.md). When one fails, the [spec](../references/spec.md) is right and the code is wrong. Never loosen a test to get past it. A few measure time, and can fail on a busy machine: run that file again by itself before you believe it.
 
 ## Do the tests notice?
 

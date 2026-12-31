@@ -10,7 +10,7 @@ To add it, open your app in a coding agent and say:
 Add auth to this app using https://github.com/Blankeos/authism
 ```
 
-The agent adds the code, the tables and the pages, then runs the test. [What happens next](https://authism.pages.dev/start).
+The agent adds the code, the tables and the pages to your project, then runs the test. Look it over like any other change. [What happens next](https://authism.pages.dev/start).
 
 > 🤖 **Are you that agent?** Clone this repo outside the app, `git clone --depth 1 https://github.com/Blankeos/authism`, and follow [`AGENTS.md`](AGENTS.md) in it.
 
@@ -33,7 +33,7 @@ Sponge is your stack. Jam is auth.
 
 | Language | Built with | Code | Guide |
 |---|---|---|---|
-| 🟨 JavaScript | TypeScript on Bun, Hono, Kysely | [`javascript`](javascript) | [Read](docs/javascript.md) |
+| 🟨 JavaScript | TypeScript on Bun or Node, Hono, Kysely | [`javascript`](javascript) | [Read](docs/javascript.md) |
 | 🦀 Rust | axum, sqlx | [`rust`](rust) | [Read](docs/rust.md) |
 | 🐹 Go | The standard library, pgx | [`go`](go) | [Read](docs/go.md) |
 | 🩸 Blood | Its own web server, libsodium, libcurl | [`blood`](blood) | [Read](docs/blood.md) |

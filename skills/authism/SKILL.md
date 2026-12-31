@@ -20,10 +20,10 @@ It is only a backend. Pages are the app's own, in whatever it already uses.
 2. **Copy the auth folder**, whole: [`javascript/src/auth`](assets/javascript/src/auth) or [`rust/src/auth`](assets/rust/src/auth) to `src/auth`, [`go/auth`](assets/go/auth) to `auth`, or [`blood/src`](assets/blood/src) and [`blood/native`](assets/blood/native). Don't rewrite it. Install what it uses; the language page lists it.
 3. **Make the tables** from [`schema`](assets/schema), in the app's own database and with its own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
 4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
-5. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Tell the app's owner it is off, and [what that costs](references/unconfirmed.md). Keep `.env` and the database file out of git.
+5. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Tell the app's owner it is off, and [what that costs](references/unconfirmed.md). Put them in a `.env` that the app reads by itself, so it starts with the same command as before; what is already set wins over the file, even when it is empty. Keep `.env` and the database file out of git.
 6. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
 7. **Bring the pages** in [Your frontend](references/frontend.md), made with whatever the app uses and in its look. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
-8. **Run the tests** [against the app](references/testing.md). Then start it and sign up once, the way a person would.
+8. **Run the tests** [against the app](references/testing.md). Then start it and sign up once, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused.
 <!-- end -->
 
 ### Turn on email confirmation

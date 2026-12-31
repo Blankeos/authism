@@ -101,3 +101,8 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* The home page has one thing to copy: the sentence. */
+article:has(.cake) div:has(> button.w-\[110px\]) {
+  display: none;
+}

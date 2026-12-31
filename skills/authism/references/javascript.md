@@ -56,6 +56,37 @@ Bun.serve({
 
 **An app that isn't Hono** keeps its own server and puts the code above in a small Hono app beside it. Hand it every request whose path starts with `/auth/`, and the endpoints that need a signed-in user: `needUser` and `sameSiteOnly` only work inside Hono. `app.fetch(request, { address })` takes a standard `Request` and returns a `Response`.
 
+## On Node
+
+The code is written for Bun, and three things differ on Node. The shared tests pass there too, on SQLite, with these changes.
+
+1. **SQLite.** `bun add` becomes `npm install`, and at the end of `src/auth/db.ts` your own driver replaces Bun's. PostgreSQL needs no change.
+
+   ```ts title="src/auth/db.ts"
+   const { default: Database } = await import("better-sqlite3")
+   const file = new Database(url.slice("file:".length))
+   file.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL")
+   return new SqliteDialect({ database: file })
+   ```
+
+   `setup.ts` reads its file with `readFile` from `node:fs/promises`.
+2. **TypeScript.** Unless the app has a bundler, start it with [tsx](https://tsx.is): `node --env-file-if-exists=.env --import tsx src/server.js`.
+3. **The server.** `@hono/node-server` stands in for `Bun.serve`. In Express, before any body parser:
+
+   ```js title="src/server.js"
+   import { getRequestListener } from "@hono/node-server"
+
+   // `api` is the Hono app from above.
+   const toAuth = getRequestListener((request, { incoming }) => {
+     // Node gives a DELETE without a body an empty one, and the auth would ask for JSON.
+     const empty = !incoming.headers["transfer-encoding"] && !Number(incoming.headers["content-length"] ?? 0)
+     if (empty && request.method !== "GET" && request.method !== "HEAD")
+       request = new Request(request.url, { method: request.method, headers: request.headers })
+     return api.fetch(request, { address: incoming.socket.remoteAddress })
+   })
+   app.use((req, res, next) => (req.path.startsWith("/auth/") ? toAuth(req, res) : next()))
+   ```
+
 ## Your own tables
 
 Point them at `auth_user.id`, a text column, and use the same connection:
