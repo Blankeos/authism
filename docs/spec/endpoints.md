@@ -51,7 +51,7 @@ Count the attempt ([limits](/spec/limits)), then look up the user, then verify. 
 
 `POST /auth/reset-password` works like sign-up: answer first. Only a known address gets mail, with a `reset_password` token good for 1 hour. An account without a password gets one too: this is how it adds one.
 
-`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction, in this order, set the password of the account that has the token's address, if it is [the right one](/spec/unconfirmed#what-proves-it) (otherwise `invalid_token`), use the token up, delete **all** of the user's sessions and **all** of their tokens. If `from_mail` was 0, the account also [loses its identities](/spec/providers#who-comes-in) here. Send the notice. It does **not** sign in, and leaves the cookie alone: it may be another account's. Answers `{"ok": true}`.
+`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction, in this order, set the password of the account that has the token's address, if it is [the right one](/spec/unconfirmed#what-proves-it) (otherwise `invalid_token`), use the token up, delete **all** of the user's sessions and `change_email` tokens, and their reset links to this address, but not those to [an address they left](/spec/unconfirmed#what-proves-it). If `from_mail` was 0, the account also [loses its identities](/spec/providers#who-comes-in) here. Send the notice. It does **not** sign in, and leaves the cookie alone: it may be another account's. Answers `{"ok": true}`.
 
 ## Change the password or email
 
