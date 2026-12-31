@@ -1,0 +1,54 @@
+---
+title: The provider file
+description: What each field of data/providers.json means, and how to add a provider.
+---
+
+[`data/providers.json`](https://github.com/Blankeos/authism/blob/main/data/providers.json) holds every provider, for every language. The code that follows it knows no provider by name. The suite's pretend providers read the same file.
+
+## Going there
+
+| Field | |
+|---|---|
+| `name` | What people see. |
+| `settings` | What the developer fills in besides the client, as `<ID>_<PART>`. With a `default` it may be left out. `{part}` stands for it anywhere in the entry. |
+| `authorize`, `params`, `scope`, `fragment` | The address, fixed extra parameters, the scope as this provider writes it, and what goes after `#`. |
+| `client_params` | What it calls the client id and secret. Default `client_id` and `client_secret`. |
+| `pkce` | Whether to send `code_challenge` and `code_verifier`. `false` only when its docs don't offer it for a web server. |
+| `form_post` | It comes back with a form instead of an address. Adds `response_mode=form_post`. |
+| `callback` | What it adds to the callback besides `code`, and is needed later. `name` is read from Apple's `user` field. |
+
+## Trading the code
+
+| Field | |
+|---|---|
+| `token` | The address. |
+| `token_auth` | `body` (default), or `basic`: the header, with id and secret percent-encoded first. |
+| `token_style` | `form` (default), `json`, or `query`: a GET with everything in the address. |
+| `token_headers`, `token_extras` | Extra headers, and which `callback` fields to send along. |
+| `signed_secret` | There is no fixed secret: sign a JWT with ES256 for this audience, from `team_id`, `key_id` and `private_key`, good for 5 minutes. |
+
+## Who it is
+
+| Field | |
+|---|---|
+| `issuer` | The answer holds an ID token, and its `iss` must be this, or one of these. `{claims.tid}` is taken from the token itself. |
+| `nonce` | Whether to send one and demand it back. |
+| `discover` | The addresses come from the issuer's discovery document, whose `issuer` must be the same. |
+| `requests` | Asked in order with the access token as `Bearer`: `url`, `method`, `headers`, a `json` or `form` body. `bearer: false`: the token is in the address or form instead. `pick`: of a list, the entry with these values. |
+| `user_id` | The permanent id. Several, joined with `:`, when one alone is unique only inside a team. |
+| `display_name`, `picture`, `email` | Where they are. Several names are joined with a space. A picture may be an address with `{user.id}` in it. |
+| `verified` | When its email is **proven**: every check must hold. `true` when it never tells an unproven one. Left out: never. |
+| `vouched` | When a proven email is also good enough to **open an account that has it**: one check must hold. Left out: never. |
+
+A path starts with where it was said: `claims.` (the ID token), `token.`, `callback.`, `settings.`, or the name of a request, such as `user.data.0.id`. A key may hold dots itself, so try the whole rest as one key first. Look only at what is really in the answer.
+
+A check is `{"path", "is": [...]}` (one of these, of the same type: `"true"` is not `true`), `{"path", "ends"}` (a text that ends so, in lower case), or `{"path"}` alone (a text that isn't empty).
+
+`about` is for people and for the [list](/provider-list): why it links or not, the page that says so, the docs, the day they were read, and whether it was tried for real.
+
+## Add one
+
+1. Read the provider's own docs, not another library. Fill in the fields, and `about` with the pages and the day.
+2. `verified` needs a sentence in its docs about **the email**. A flag about the account is something else.
+3. `vouched` needs more: the provider itself checked the inbox, and no company administrator can set the address. If the docs are silent, leave it out.
+4. Put the answer from its docs in [`suite/lib/answers.json`](https://github.com/Blankeos/authism/blob/main/suite/lib/answers.json), with an invented person, and run `bun scripts/skill.ts`. The suite tests it from there.

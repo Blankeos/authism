@@ -8,10 +8,10 @@ An empty value counts as not set.
 | Name | What it is |
 |---|---|
 | `DATABASE_URL` | **Needed.** `postgres://…` or `file:path/to/app.db` for SQLite. Support at least one. |
-| `AUTH_URL` | Where people open the app: `https://app.example.com`. An origin only: no path, no trailing slash. **Needed** once mail, Google or GitHub is set. Until then it is `http://localhost:PORT` (3000). |
+| `AUTH_URL` | Where people open the app: `https://app.example.com`. An origin only: no path, no trailing slash. **Needed** once mail or a provider is set. Until then it is `http://localhost:PORT` (3000). |
 | `AUTH_CONFIRM_EMAIL` | `on` (default), `off`, or `terminal`. See [Unconfirmed emails](/spec/unconfirmed). |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | *Both or neither.* Turns Google on. Callback to register: `AUTH_URL/auth/google/callback` |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | *Both or neither.* Turns GitHub on (an OAuth App). Callback: `AUTH_URL/auth/github/callback` |
+| `<ID>_CLIENT_ID`, `<ID>_CLIENT_SECRET` | *Both or neither.* Turns a provider on: `GOOGLE_CLIENT_ID`, `GITHUB_CLIENT_ID` and so on. A few need [more](/provider-list). Callback to register: `AUTH_URL/auth/<id>/callback` |
+| `AUTH_LINK_BY_EMAIL` | `on` (default) or `off`. Whether a provider that is sure of an email may [open the account that has it](/spec/providers#who-comes-in). |
 | `SMTP_HOST`, `SMTP_FROM` | **Needed**, unless `AUTH_CONFIRM_EMAIL` is `off` or `terminal`. Turns mail on. `SMTP_FROM` is `Name <address>` or an address. |
 | `SMTP_PORT` | Default 587, or 465 with `SMTP_TLS=tls`. |
 | `SMTP_TLS` | `starttls` (default, and the server must offer it), `tls`, or `none`. |
@@ -19,16 +19,18 @@ An empty value counts as not set.
 | `AUTH_TRUSTED_PROXIES` | How many of your own proxies stand in front. Default 0. See [Limits](/spec/limits). |
 | `AUTH_TOKEN_KEY`, `AUTH_TOKEN_AUDIENCE` | *Both or neither.* Turns the [token add-on](/tokens) on. |
 | `PORT`, `HOST` | Where a standalone server listens. The suite sets `PORT`. `HOST` is `127.0.0.1` unless you say otherwise. |
-| `GOOGLE_ISSUER`, `GITHUB_URL`, `GITHUB_API_URL` | For tests: pretend providers. |
+| `AUTH_TEST_PROVIDERS` | For tests: one server that plays every provider. |
 
 The server **must not start**, and must exit with an error that names the variable and never prints a secret value, when:
 
 - a needed one is missing, or `DATABASE_URL` can't be read as an address (a `/`, `?`, `#` or `@` in its password must be percent-encoded);
-- one is set without its partner;
+- one is set without its partner, or a provider has any of its settings but not all it needs. An optional one alone counts: `MICROSOFT_TENANT` without a client is a mistake;
+- a provider's setting is not what it should be: `…_ISSUER` an `https:` address, `APPLE_PRIVATE_KEY` a P-256 key in PEM (`\n` allowed for line breaks), the others only letters, digits, `.`, `_` and `-`. *Why: they become part of an address;*
+- `AUTH_LINK_BY_EMAIL` is anything but `on` or `off`;
 - `AUTH_CONFIRM_EMAIL` is `on`, set or by default, and there is no `SMTP_HOST`. The error must name `AUTH_CONFIRM_EMAIL=off` as the way out: missing mail settings never turn confirmation off by themselves;
 - `AUTH_CONFIRM_EMAIL` is anything but `on`, `off` or `terminal`, or is `terminal` with an `https:` `AUTH_URL` or with `SMTP_HOST` set;
 - `AUTH_URL` is not an origin, or is `http:` for anything but `localhost`, `127.0.0.1` or `[::1]`;
-- `SMTP_TLS=none` or a test provider address points anywhere but this machine, or a test provider address is set while `AUTH_URL` is `https:`. *Why: a pretend Google lets anyone be anyone, so it must not be possible to leave one on in production;*
+- `SMTP_TLS=none` or `AUTH_TEST_PROVIDERS` points anywhere but this machine, or is set while `AUTH_URL` is `https:`. *Why: a pretend Google lets anyone be anyone, so it must not be possible to leave one on in production;*
 - `AUTH_TRUSTED_PROXIES` is not a whole number from 0 up, or `AUTH_TOKEN_KEY` is not 32 bytes in base64.
 
 **`terminal`** is `on` for your own machine: each mail is printed instead of sent.

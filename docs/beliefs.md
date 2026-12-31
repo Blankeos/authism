@@ -7,10 +7,10 @@ What every version of Authism holds to, whatever the language. The [tests](/test
 
 1. **Sessions live in your database.** Signing out, or being signed out, works at once. A cookie holds a random secret and nothing else.
 2. **The database never holds a usable secret.** Tokens are stored as SHA-256 hashes, passwords as Argon2id. A stolen backup signs nobody in.
-3. **No account without proof.** An account exists only after its inbox, Google or GitHub has vouched for the address. Nobody can register your email and wait for you. You may switch this off for an early version; then an unproven address is marked as such, never opens or joins anything, and loses to whoever proves the inbox.
-4. **An email is an address, not a person.** Google and GitHub accounts are recognised by their permanent id. A matching email never joins two accounts by itself: you sign in first, then link.
+3. **No account without proof.** An account exists only once an inbox or an account at a provider is proven. An address that nobody proved is never stored, so nobody can register your email and wait for you. You may switch this off for an early version; then an unproven address is marked as such, never opens or joins anything, and loses to whoever proves the inbox.
+4. **An email links only when both sides are proven.** Accounts at a provider are recognised by their permanent id. The first time, one opens an account with the same email only if that account proved the address, and the provider is known to be sure of it. Otherwise you sign in first, then link. The owner gets a mail either way, and you can switch it off.
 5. **A secret works once, for one thing, for a short time.** Two requests with the same link at the same moment: one wins.
-6. **Strangers learn nothing.** Sign-in, sign-up and reset give the same answer, just as fast, whether or not the account exists. (With confirmation off, sign-up does tell.)
+6. **Strangers learn nothing.** Sign-in, sign-up and reset give the same answer, just as fast, whether or not the account exists. (Two exceptions: with confirmation off, sign-up does tell. And someone who comes from a provider with an address it doesn't prove learns that the address has an account.)
 7. **The browser that starts a sign-in finishes it.** A callback link someone else made cannot sign you in as them.
 8. **Only your own pages can act.** Requests sent from other sites are refused, even with the right cookie.
 9. **Opening a link changes nothing.** Mail scanners open every link. Something happens only when a person presses the button.
