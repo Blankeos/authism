@@ -133,6 +133,19 @@ describe("an email that has an account already", () => {
     expect((await owner.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual([])
   })
 
+  test("taking the owner's provider out does not end the owner's link", async () => {
+    const email = newEmail("moved-on")
+    const squatter = app.browser()
+    await app.through(squatter, "discord", { id: newId(), email })
+    const owner = app.browser()
+    await app.through(owner, "github", { id: newId(), email })
+    const { token } = await app.link(owner, "/auth/reset-password", email)
+    expect((await squatter.delete("/auth/identities/github")).status).toBe(200)
+    expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
+    expect(await squatter.user()).toBeNull()
+    expect((await owner.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual([])
+  })
+
   test("a link from before opens no account that someone else has proven since", async () => {
     const { email, browser } = await app.member()
     const { token } = await app.link(browser, "/auth/reset-password", email)
