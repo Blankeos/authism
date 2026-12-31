@@ -140,9 +140,13 @@ pub async fn change_role(
 }
 
 pub async fn remove(db: &mut AnyConnection, person: &SignedIn, me: &Membership, user_id: &str) -> Result<(), Refusal> {
+    let is_leaving = user_id == person.user.id; // anyone may
+    if !is_leaving {
+        may_touch(me.role, &[])?;
+    }
     let them = membership(db, &me.id, user_id).await?.ok_or(Refusal::NotFound)?;
-    if user_id != person.user.id {
-        may_touch(me.role, &[them.role])?; // anyone may leave
+    if !is_leaving {
+        may_touch(me.role, &[them.role])?;
     }
     fresh_for(person, &[them.role])?;
     end_invitations(db, &me.id, user_id).await?;

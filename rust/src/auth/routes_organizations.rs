@@ -147,7 +147,8 @@ struct Member {
 
 pub async fn members(id: InPath<String>, person: Person, visit: Visit) -> Answer {
     let auth = visit.auth();
-    let organization = auth.member(&person?, &one_id(id)?, Role::Member).await?;
+    let id = one_id(id)?;
+    let organization = auth.member(&person?, &id, Role::Member).await?;
     let all: Vec<Member> = sqlx::query_as(
         "SELECT auth_user.id, email, email_confirmed_at, name, picture, role, auth_member.created_at
          FROM auth_member JOIN auth_user ON auth_user.id = user_id
@@ -222,7 +223,8 @@ impl Invitation {
 
 pub async fn invitations(id: InPath<String>, person: Person, visit: Visit) -> Answer {
     let auth = visit.auth();
-    let organization = auth.member(&person?, &one_id(id)?, Role::Admin).await?;
+    let id = one_id(id)?;
+    let organization = auth.member(&person?, &id, Role::Admin).await?;
     let all: Vec<Invitation> = sqlx::query_as(
         "SELECT id, email, role, invited_by, created_at, expires_at FROM auth_invitation
          WHERE organization_id = $1 AND expires_at > $2 ORDER BY created_at DESC, id",

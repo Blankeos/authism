@@ -56,8 +56,13 @@ pub async fn sessions(person: SignedIn, visit: Visit) -> Answer {
     Ok(Json(json!({ "sessions": list })))
 }
 
-pub async fn end_session(person: SignedIn, visit: Visit, id: Result<Path<String>, PathRejection>) -> Answer {
+pub async fn end_session(
+    id: Result<Path<String>, PathRejection>,
+    person: Result<SignedIn, Refusal>,
+    visit: Visit,
+) -> Answer {
     let id = id.ok().map(|Path(id)| id).filter(|id| words::is_id(id)).ok_or(Refusal::NotFound)?;
+    let person = person?;
     let (mut tx, user) = sessions::begin_change(&visit, &person).await?;
     if !sessions::end_one(&mut tx, &user.id, &id).await? {
         return Err(Refusal::NotFound);
@@ -174,9 +179,10 @@ pub async fn delete_user(Fresh(person): Fresh, visit: Visit) -> Answer {
     Ok(ok())
 }
 
-pub async fn unlink(Fresh(person): Fresh, visit: Visit, name: Result<Path<String>, PathRejection>) -> Answer {
+pub async fn unlink(name: Result<Path<String>, PathRejection>, person: Result<Fresh, Refusal>, visit: Visit) -> Answer {
     let auth = visit.auth();
     let name = name.ok().map(|Path(name)| name).filter(|name| name != PASSWORD).ok_or(Refusal::NotFound)?;
+    let Fresh(person) = person?;
     let (mut tx, user) = sessions::begin_change(&visit, &person).await?;
     // Counted here, with the row locked: two of these at once can't both see the other one's.
     let linked = accounts::of(&mut tx, &user.id).await?;
