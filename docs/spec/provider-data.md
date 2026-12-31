@@ -10,7 +10,7 @@ description: What each field of data/providers.json means, and how to add a prov
 | Field | |
 |---|---|
 | `name` | What people see. |
-| `settings` | What the developer fills in besides the client, as `<ID>_<PART>`. With a `default` it may be left out. `{part}` stands for it anywhere in the entry. With a `claim`, the ID token must say the same there, unless the value is one of `any`. Any other value must be a UUID in lower case. |
+| `settings` | What the developer fills in besides the client, as `<ID>_<PART>`. With a `default` it may be left out. `{part}` stands for it anywhere in the entry. With a `claim`, the ID token must say the same there, unless the value is one of `any`. Any other value must be a UUID in lower case. *Know when you narrow it later, such as from `common` to `organizations`: people it shuts out may have no other way in.* |
 | `authorize`, `params`, `scope`, `fragment` | The address, fixed extra parameters, the scope as this provider writes it, and what goes after `#`. |
 | `client_params` | What it calls the client id and secret. Default `client_id` and `client_secret`. |
 | `pkce` | Whether to send `code_challenge` and `code_verifier`. `false` only when its docs don't offer it for a web server. |

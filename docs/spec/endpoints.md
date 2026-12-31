@@ -59,7 +59,7 @@ Count the attempt ([limits](/spec/limits)), then look up the user, then verify. 
 
 `POST /auth/email`: `403 confirm_email` and the confirm mail while nobody has [shown the inbox](/spec/providers#who-comes-in) of an address that a provider confirmed. Otherwise answers `{"ok": true}` first, like sign-up. A free address gets a `change_email` token (1 hour, with `user_id`). A taken one gets the "you already have an account" mail.
 
-`POST /auth/email/finish`: the token must belong to the signed-in user, otherwise `400 invalid_token`, and it stays usable for its owner. *Why signed in: when the new address was mistyped, a stranger holds the link, and could take the account with it.* In one transaction, in this order, update the user's row, use the token up, change the email, set `from_mail` to 1, delete every session and token of the user, and make a new session. `409 email_taken` if the address got an account meanwhile. The notice goes to the **old** address, if there was one. Answers `{"user": …, "session": …}`.
+`POST /auth/email/finish`: the token must belong to the signed-in user, otherwise `400 invalid_token`, and it stays usable for its owner. *Why signed in: when the new address was mistyped, a stranger holds the link, and could take the account with it.* In one transaction, in this order, update the user's row, use the token up, change the email, set `from_mail` to 1 ([if it was 0, keep the old address's reset links](/spec/unconfirmed#what-proves-it)), delete every session and token of the user, and make a new session. `409 email_taken` if the address got an account meanwhile. The notice goes to the **old** address, if there was one. Answers `{"user": …, "session": …}`.
 
 ## Sessions
 
