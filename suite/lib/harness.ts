@@ -465,7 +465,8 @@ function kill(pid: number) {
   running.delete(pid)
   try { process.kill(-pid, "SIGKILL") } catch {} // Gone already.
 }
-process.on("exit", () => running.forEach(kill))
+export const stopAll = () => running.forEach(kill)
+process.on("exit", stopAll)
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(130))
 
 const notOurs = (from: Env) => Object.fromEntries(Object.entries(from).filter(([name]) => !name.startsWith("AUTHISM_")))
