@@ -25,6 +25,8 @@ Add the [`schema`](https://github.com/Blankeos/authism/tree/main/schema) file fo
 export DATABASE_URL=file:app.db AUTH_CONFIRM_EMAIL=off
 ```
 
+The code reads only the environment. To keep the settings in a `.env`, load it first thing in `main`: a few lines of your own, or `godotenv.Load()` from [godotenv](https://github.com/joho/godotenv).
+
 ## Mount it
 
 Copy `open` from [`main.go`](https://github.com/Blankeos/authism/blob/main/go/main.go), and open the database with it. On SQLite the auth relies on every option in there.

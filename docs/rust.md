@@ -18,7 +18,7 @@ export DATABASE_URL=file:app.db
 export AUTH_CONFIRM_EMAIL=off
 ```
 
-The code reads only the environment, never a `.env` file by itself.
+The code reads only the environment. To keep the settings in a `.env`, load it first thing in `main`, before the setup below: `dotenvy::dotenv().ok();`, with the `dotenvy` crate.
 
 If the app has migrations, add the [`schema`](https://github.com/Blankeos/authism/tree/main/schema) file for its database as one. If not, copy both files to `schema/`: the program below makes the tables with `cargo run -- setup`.
 

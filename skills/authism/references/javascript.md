@@ -11,7 +11,7 @@ bun add hono kysely kysely-postgres-js postgres nodemailer @node-rs/argon2
 bun add -d @types/bun @types/nodemailer
 ```
 
-TypeScript needs `"module": "esnext"` and `"moduleResolution": "bundler"`.
+TypeScript needs `"module": "esnext"` and `"moduleResolution": "bundler"`. If it lists its `lib`, `dom` needs `dom.iterable` and `dom.asynciterable` beside it.
 
 ## Make the tables
 
@@ -69,7 +69,7 @@ The code is written for Bun, and three things differ on Node. The shared tests p
    return new SqliteDialect({ database: file })
    ```
 
-   `setup.ts` reads its file with `readFile` from `node:fs/promises`.
+   `setup.ts` reads its file with `readFile` from `node:fs/promises`. When it runs as `prestart`, and only makes what isn't there, `npm start` stays the only command.
 2. **TypeScript.** Unless the app has a bundler, start it with [tsx](https://tsx.is): `node --env-file-if-exists=.env --import tsx src/server.js`.
 3. **The server.** `@hono/node-server` stands in for `Bun.serve`. In Express, before any body parser:
 
@@ -86,6 +86,26 @@ The code is written for Bun, and three things differ on Node. The shared tests p
    })
    app.use((req, res, next) => (req.path.startsWith("/auth/") ? toAuth(req, res) : next()))
    ```
+
+### Next.js
+
+Next's route handlers can't see the connection's address, and without it everyone shares one limit. So the app gets a small server of its own, which also means it can't run on serverless hosting such as Vercel:
+
+```ts title="src/server.ts"
+import { createServer } from "node:http"
+import next from "next"
+
+const port = Number(process.env.PORT || 3000)
+const server = createServer()
+const web = next({ dev: process.env.NODE_ENV !== "production", hostname: "localhost", port, httpServer: server })
+const page = web.getRequestHandler()
+await web.prepare()
+// `toAuth` is the one above.
+server.on("request", (req, res) => void (req.url?.startsWith("/auth/") ? toAuth(req, res) : page(req, res)))
+server.listen(port, process.env.HOST || "127.0.0.1")
+```
+
+`npm run dev` and `npm start` run that file with tsx instead of `next`, `start` with `NODE_ENV=production`, and `"type": "module"` in `package.json`. The [headers](../references/frontend.md#headers) need a nonce for Next's own scripts: make it in `proxy.ts`. Run the tests on a build, because `next dev` runs only once per folder.
 
 ## Your own tables
 

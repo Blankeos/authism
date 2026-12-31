@@ -4,8 +4,10 @@
 
 const app = document.querySelector("#app")
 
-/** Where the account page lives, and where signing in ends up. Move it here. */
+/** Where the account page lives. In an app with a home page of its own, such as "/account". */
 const ACCOUNT = "/"
+/** Where signing in ends up. It may be a page that isn't in this file. */
+const HOME = "/"
 
 /** el("button.main", { onclick }, "Save") */
 function el(kind, props = {}, ...children) {
@@ -140,7 +142,7 @@ async function leaveFor(provider, body) {
   location.assign(url)
 }
 
-function providerButtons(methods, returnTo = ACCOUNT) {
+function providerButtons(methods, returnTo = HOME) {
   if (!methods.providers.length) return null
   const line = saidLine()
   return el("div.stack", {},
@@ -152,7 +154,7 @@ function providerButtons(methods, returnTo = ACCOUNT) {
 // ---- Pages ---------------------------------------------------------------------------------
 
 /** Signs in, then does `then`: the page itself, and whenever something needs a fresh sign-in. */
-async function askToSignIn({ title, why, then, returnTo = ACCOUNT, links = null, email = "" }) {
+async function askToSignIn({ title, why, then, returnTo = HOME, links = null, email = "" }) {
   const error = takeError()
   const methods = await call("GET", "/methods")
   show(title,
@@ -181,7 +183,7 @@ async function signUp() {
   if (methods.confirm_email) askForEmail("Sign up", "We send a link first. You choose a password after you open it.", "/sign-up", (email) => `We sent a mail to ${email}.`)
   else show("Sign up", form("Create account", [emailField(), nameField(), passwordField("Password", "new-password")], async ({ email, password, name }) => {
     await call("POST", "/sign-up", { email, password, name: name.trim() || null })
-    go(ACCOUNT)
+    go(HOME)
   }))
   const buttons = providerButtons(methods)
   if (buttons) app.append(buttons)
@@ -212,13 +214,13 @@ const finishSignUp = () => openLink("sign_up", "/sign-up", (token, email) =>
     passwordField("Password", "new-password"),
   ], async ({ name, password }) => {
     await call("POST", "/sign-up/finish", { token, password, name: name.trim() || null })
-    go(ACCOUNT)
+    go(HOME)
   })))
 
 const finishReset = () => openLink("reset_password", "/reset-password", (token, email) =>
   show("Choose a new password", form("Save password", [emailShown(email), passwordField("New password", "new-password")], async ({ password }) => {
     await call("POST", "/reset-password/finish", { token, password })
-    await askToSignIn({ title: "Password saved", why: "You're signed out everywhere. Sign in with the new one.", then: () => go(ACCOUNT) })
+    await askToSignIn({ title: "Password saved", why: "You're signed out everywhere. Sign in with the new one.", then: () => go(HOME) })
   })))
 
 const finishChangeEmail = () => openLink("change_email", ACCOUNT, async (token, email) => {
@@ -370,8 +372,8 @@ async function account(message = "") {
 
 async function signIn() {
   const { user } = await call("GET", "/session")
-  if (user && !location.search) return go(ACCOUNT)
-  await askToSignIn({ title: "Sign in", links: el("a", { href: "/sign-up" }, "Sign up"), then: () => go(ACCOUNT) })
+  if (user && !location.search) return go(HOME)
+  await askToSignIn({ title: "Sign in", links: el("a", { href: "/sign-up" }, "Sign up"), then: () => go(HOME) })
 }
 
 // ---- Going from page to page ---------------------------------------------------------------
@@ -398,6 +400,7 @@ async function open() {
 }
 
 function go(path) {
+  if (!PAGES[new URL(path, location.href).pathname]) return location.assign(path) // the app's own
   history.pushState(null, "", path)
   scrollTo(0, 0)
   return open()

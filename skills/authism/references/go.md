@@ -22,6 +22,8 @@ Add the [`schema`](../assets/schema) file for your database to the app's migrati
 export DATABASE_URL=file:app.db AUTH_CONFIRM_EMAIL=off
 ```
 
+The code reads only the environment. To keep the settings in a `.env`, load it first thing in `main`: a few lines of your own, or `godotenv.Load()` from [godotenv](https://github.com/joho/godotenv).
+
 ## Mount it
 
 Copy `open` from [`main.go`](../assets/go/main.go), and open the database with it. On SQLite the auth relies on every option in there.

@@ -10,7 +10,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 | `/sign-up`, `/reset-password` | Ask for the email, then say "check your inbox", whatever happens. When `/auth/methods` says `"confirm_email": false`, sign-up asks for a password too and the person is in. |
 | `/sign-up/finish`, `/reset-password/finish` | Read `token` after the `#`, then remove it from the address bar. Ask `/auth/link` which address it is for and show it. Act only when the person presses the button. |
 | `/change-email/finish` | The same, signed in. When signed out, send them to sign in and come back with the token. |
-| `/account`, or any path you like | Password, email (which may be missing), linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `return_to` set to this page: without it the person lands on `/`. When you copy the demo's pages, change `ACCOUNT` at the top of `app.js`. |
+| `/account`, or any path you like | Password, email (which may be missing), linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `return_to` set to this page: without it the person lands on `/`. When you copy the demo's pages, set `ACCOUNT` and `HOME`, where signing in ends up, at the top of `app.js`. |
 
 ## Calling
 
@@ -50,10 +50,12 @@ X-Content-Type-Options: nosniff
 
 The first also stops inline scripts and styles: move them into files. Loosen it only for what the app really loads.
 
+A page with a plain HTML form that posts by itself needs `Referrer-Policy: same-origin` instead. With `no-referrer` the browser sends `Origin: null`, and the cross-site check refuses the app's own form. Keep `no-referrer` on the pages whose address holds a token.
+
 ## Passwords
 
 Offer to show what is typed, let people paste, use `autocomplete="username"`, `"current-password"` and `"new-password"`, and send `password.normalize("NFC")`.
 
 ## Your own endpoints
 
-They find the user with the same session check, and those that change things need the same cross-site check as `/auth`.
+They find the user with the same session check, and those that change things need the same cross-site check as `/auth`. Both answer with an error as JSON: a page that the server makes sends signed-out people to `/sign-in` itself.
