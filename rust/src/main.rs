@@ -7,13 +7,15 @@ use std::{env, error::Error, net::SocketAddr, sync::Arc, time::Duration};
 use auth::{Auth, SignedIn};
 use axum::{
     Json, Router,
-    http::header,
+    http::{StatusCode, Uri, header},
     middleware::from_fn_with_state,
-    response::{Html, IntoResponse},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::Notify, time::sleep};
+
+const PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../demo/site");
 
 #[tokio::main]
 async fn main() {
@@ -25,8 +27,11 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn Error>> {
     if env::args().nth(1).as_deref() == Some("setup") {
-        auth::make_tables().await?;
-        println!("The tables are there.");
+        let made = auth::make_tables(
+            include_str!("../../schema/sqlite.sql"),
+            include_str!("../../schema/postgres.sql"),
+        );
+        println!("{}", if made.await? { "The tables are made." } else { "The tables are already there." });
         return Ok(());
     }
     let auth = Auth::from_env().await?;
@@ -69,14 +74,24 @@ async fn hello(person: SignedIn) -> Json<Value> {
     Json(json!({ "hello": person.user.email }))
 }
 
-/// Every page an app needs, in one plain file. Bring your own instead.
-async fn page() -> impl IntoResponse {
-    let policy = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; \
-                  form-action 'self'; frame-ancestors 'none'";
+/// The pages are plain files. Whatever isn't one of them is a page's address, and app.js knows which.
+async fn page(address: Uri) -> Response {
+    let (file, kind) = match address.path() {
+        "/app.js" => ("app.js", "text/javascript; charset=utf-8"),
+        "/style.css" => ("style.css", "text/css; charset=utf-8"),
+        "/figtree-400.woff2" => ("figtree-400.woff2", "font/woff2"),
+        "/figtree-700.woff2" => ("figtree-700.woff2", "font/woff2"),
+        _ => ("index.html", "text/html; charset=utf-8"),
+    };
+    let Ok(content) = tokio::fs::read(format!("{PAGES}/{file}")).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let policy = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
     let headers = [
+        (header::CONTENT_TYPE, kind),
         (header::CONTENT_SECURITY_POLICY, policy),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ];
-    (headers, Html(include_str!("../../example/index.html")))
+    (headers, content).into_response()
 }

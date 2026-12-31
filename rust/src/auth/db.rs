@@ -77,15 +77,14 @@ impl Db {
     }
 }
 
-pub async fn make_tables(url: &str) -> Result<(), sqlx::Error> {
-    let schema = if url.starts_with("file:") {
-        include_str!("../../../schema/sqlite.sql")
-    } else {
-        include_str!("../../../schema/postgres.sql")
-    };
+/// `false` when they were there already.
+pub async fn make_tables(url: &str, sqlite: &'static str, postgres: &'static str) -> Result<bool, sqlx::Error> {
     let db = Db::open(url, true).await?;
-    db.pool.execute(schema).await?;
-    Ok(())
+    if sqlx::query("SELECT id FROM auth_user LIMIT 1").fetch_optional(&db.pool).await.is_ok() {
+        return Ok(false);
+    }
+    db.pool.execute(if db.is_sqlite { sqlite } else { postgres }).await?;
+    Ok(true)
 }
 
 /// Whole unix seconds, as everywhere in the tables.

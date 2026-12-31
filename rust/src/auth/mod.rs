@@ -1,7 +1,7 @@
 //! Sign-up, sign-in and everything around them. Merge [`routes`] into your app, on the same origin as
 //! your pages, and put [`guard`] around your own endpoints.
 //!
-//! What it does and why is in SPEC.md; each file says which part it holds.
+//! What it does and why is in the spec (docs/spec); each file says which part it holds.
 
 mod db;
 mod jwt;
@@ -87,6 +87,12 @@ impl Auth {
         Ok(auth)
     }
 
+    /// The connection, for your own tables.
+    #[allow(dead_code)]
+    pub fn pool(&self) -> &sqlx::AnyPool {
+        self.db.pool()
+    }
+
     async fn clean_up(self) {
         loop {
             tokio::time::sleep(Duration::from_secs(60 * 60)).await;
@@ -97,10 +103,11 @@ impl Auth {
     }
 }
 
-/// Makes the tables in an empty database, for trying things out. A real app does this with its own
-/// migrations, from the files in `schema`.
-pub async fn make_tables() -> Result<(), String> {
-    db::make_tables(&settings::database_url()?).await.map_err(|error| format!("The tables in DATABASE_URL: {error}"))
+/// Makes the tables in an empty database, from the two files in `schema`. For an app that has no
+/// migrations. `false` when they were there already.
+pub async fn make_tables(sqlite: &'static str, postgres: &'static str) -> Result<bool, String> {
+    let made = db::make_tables(&settings::database_url()?, sqlite, postgres).await;
+    made.map_err(|error| format!("The tables in DATABASE_URL: {error}"))
 }
 
 type Answer = Result<Json<Value>, Refusal>;
