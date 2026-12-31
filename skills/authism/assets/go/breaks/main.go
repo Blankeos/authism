@@ -34,7 +34,7 @@ func main() {
 		if _, err := broken(f); err != nil {
 			stale = errors.Join(stale, err)
 		}
-		if part.MatchString(f.name) && (onPostgres || !f.postgres) && (!onPostgres || !f.sqlite) {
+		if part.MatchString(f.name) && (onPostgres || !f.postgres) {
 			chosen = append(chosen, f)
 		}
 	}

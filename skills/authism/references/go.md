@@ -85,7 +85,7 @@ mux.Handle("POST /api/organizations/{organization}/notes",
 	a.SameSiteOnly(a.RequireMember(auth.Admin, http.HandlerFunc(addTeamNote))))
 ```
 
-`OrganizationFrom` then gives its id and name, and the role this person has in it: `auth.Member`, `auth.Admin` or `auth.Owner`, each of which may do what the ones before it may.
+`OrganizationFrom` then gives its id and name, and the role this person has in it: `auth.Member`, `auth.Admin` or `auth.Owner`, each of which may do what the ones before it may. A role that doesn't exist, such as `"Owner"`, stops the app when it starts.
 
 ## What it gives you
 
