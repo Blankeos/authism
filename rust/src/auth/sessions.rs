@@ -81,12 +81,16 @@ pub async fn find(visit: &Visit) -> Result<Option<SignedIn>, Refusal> {
     if now - session.last_used_at >= HOUR {
         session.last_used_at = now;
         session.expires_at = ends_at(now, session.created_at);
-        sqlx::query("UPDATE auth_session SET last_used_at = $1, expires_at = $2 WHERE id = $3")
+        let kept = sqlx::query("UPDATE auth_session SET last_used_at = $1, expires_at = $2 WHERE id = $3")
             .bind(session.last_used_at)
             .bind(session.expires_at)
             .bind(&session.id)
             .execute(db)
             .await?;
+        // Ended a moment ago, perhaps by a new sign-in in another tab: don't put the old cookie over its new one.
+        if kept.rows_affected() == 0 {
+            return Ok(None);
+        }
         visit.set_cookie(Cookie::Session, token, session.expires_at - now);
     }
     Ok(Some(SignedIn { user, session }))
