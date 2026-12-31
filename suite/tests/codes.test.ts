@@ -164,14 +164,18 @@ describe.skipIf(onlyRunning)("with other settings", () => {
     const fresh = await startApp({ AUTH_CONFIRM_EMAIL: "off" })
     const [email, squatter] = [newEmail(), fresh.browser()]
     await squatter.post("/auth/sign-up", { email, password: PASSWORD })
-    await fresh.through(squatter, "github", { id: newId(), email: null }, { link: true })
+    const google = { id: newId(), email: newEmail() }
+    await fresh.through(squatter, "google", google, { link: true })
     const owner = fresh.browser()
     const code = await fresh.code(owner, email)
     const since = fresh.mail.mails.length
     expect((await finish(owner, code)).body.user).toMatchObject({ email, email_confirmed: true, has_password: false, providers: [] })
     expect(await squatter.user()).toBeNull()
     expect((await fresh.browser().signIn(email)).status).toBe(401)
-    expect((await fresh.mail.wait(email, since)).text).toContain("the old password and GitHub taken out")
+    expect((await fresh.mail.wait(email, since)).text).toContain("the old password and Google taken out")
+    // It doesn't link itself again, even when it brings this address now.
+    const back = await fresh.through(fresh.browser(), "google", { ...google, email })
+    expect(back.headers.get("location")).toContain("error=account_exists")
     // It is proven from the inbox now, so a password needs no link.
     expect((await owner.post("/auth/password", { password: OTHER_PASSWORD })).status).toBe(200)
   })
