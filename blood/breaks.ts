@@ -152,7 +152,7 @@ const BREAKS: Break[] = [
   b("settings", "missing mail turns confirmation off", ["settings", `setting("AUTH_CONFIRM_EMAIL") ?? "on"`, `setting("AUTH_CONFIRM_EMAIL") ?? (if setting("SMTP_HOST") is .Some(_) { "on" } else { "off" })`]),
   b("settings", "plain http in production", ["settings", "if !https && !is_this_machine(read.host)", "if false"]),
   b("settings", "a pretend provider anywhere", ["settings", "if !is_this_machine(read_url(name, value)?.host)", "if false"]),
-  b("sign-in", "a password in the log", ["accounts", "    // An address in a bad form is nobody's.\n", "    std.sys.Stdio.eprintln(password)\n"], ["accounts", "pub fn sign_in(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs {", "pub fn sign_in(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { std.sys.Stdio,"], ["auth", "priv fn route(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs {", "priv fn route(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { std.sys.Stdio,"]),
+  b("sign-in", "a password in the log", ["accounts", "    // An address in a bad form is nobody's.\n", "    std.sys.Stdio.eprintln(password)\n"], ["accounts", "pub fn sign_in(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs {", "pub fn sign_in(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { std.sys.Stdio,"]),
   b("token", "a JWT that lives a day", ["tokens", "exp: time + 5 * MINUTE", "exp: time + DAY"]),
   b("token", "a JWT signed with another key", ["tokens", "let _ = Native.sign(mut signature, mut len, text, secret)", "let _ = Native.sign(mut signature, mut len, claims.sub, secret)"]),
 ]
