@@ -12,7 +12,7 @@ Add auth to this app using https://github.com/Blankeos/authism
 
 The agent adds the code, the tables and the pages, then runs the test. [What happens next](https://authism.pages.dev/start).
 
-> 🤖 **Are you that agent?** Follow [`AGENTS.md`](AGENTS.md). Start with `git clone --depth 1 https://github.com/Blankeos/authism /tmp/authism`.
+> 🤖 **Are you that agent?** Clone this repo outside the app, `git clone --depth 1 https://github.com/Blankeos/authism`, and follow [`AGENTS.md`](AGENTS.md) in it.
 
 ## What's in it
 

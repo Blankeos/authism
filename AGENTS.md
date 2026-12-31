@@ -7,10 +7,10 @@
 
 The person wants auth in their app, not a list of choices. Look at the app, then do all of it. There is nothing to install or read first.
 
-**Get the files.** Clone this repo outside the app, and work from the files, not from a summary of a web page. Paths below start there.
+**Get the files.** Clone this repo to a new folder outside the app, and work from the files, not from a summary of a web page. Paths below start there.
 
 ```sh
-git clone --depth 1 https://github.com/Blankeos/authism /tmp/authism
+cd "$(mktemp -d)" && git clone --depth 1 https://github.com/Blankeos/authism && cd authism && pwd
 ```
 
 **Look at the app:** its language and framework, its database, how it makes its tables, and how it makes its pages.
