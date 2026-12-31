@@ -1,5 +1,5 @@
 /**
- * Writes cake-light.svg and cake-dark.svg for the README. Words are turned into
+ * Writes cake-light.svg and cake-dark.svg into docs/[images], for the README and the docs. Words are turned into
  * outlines, because an SVG inside an <img> can't load a font.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -38,6 +38,6 @@ for (const theme of ['light', 'dark'] as const) {
   for (let i = LAYERS.length - 1; i >= 0; i--) art += slab(i, y + i * C.slab, write);
   art += pearl(C.mid - C.lane, y + 40) + cookie(C.mid + C.lane, y + 40, 18);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 724" role="img" aria-labelledby="t d"><title id="t">${TITLE} ${LINE}</title><desc id="d">${ALT}</desc>${art}</svg>\n`;
-  writeFileSync(new URL(`cake-${theme}.svg`, import.meta.url), svg);
+  writeFileSync(new URL(`../docs/[images]/cake-${theme}.svg`, import.meta.url), svg);
   console.log(`cake-${theme}.svg ${(svg.length / 1024).toFixed(0)} KB`);
 }
