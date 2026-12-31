@@ -1,0 +1,148 @@
+import { deleteCookie, getCookie, setCookie } from "hono/cookie"
+import { type SessionRow, type Tx, type UserRow, db, now } from "./db"
+import { type Ctx, Refusal, addressOf } from "./http"
+import { hashSecret, newId, newSecret } from "./secrets"
+import { settings } from "./settings"
+
+const HOUR = 3600
+const DAY = 24 * HOUR
+const IDLE = 7 * DAY
+const LONGEST = 30 * DAY
+const FRESH = 10 * 60
+
+export type Current = { user: UserRow; session: SessionRow }
+export type NewSession = { token: string; session: SessionRow }
+
+// __Host- cookies can't be planted by a subdomain or a page without https.
+const SESSION = settings.https ? "__Host-auth_session" : "auth_session"
+const FLOW = settings.https ? "__Host-auth_flow" : "auth_flow"
+const shared = { path: "/", httpOnly: true, secure: settings.https, sameSite: "Lax" } as const
+
+const readSecret = (c: Ctx, name: string) => {
+  const value = getCookie(c, name)
+  return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null
+}
+
+const sendSession = (c: Ctx, token: string, session: SessionRow) =>
+  setCookie(c, SESSION, token, { ...shared, maxAge: session.expires_at - now() })
+export const clearSession = (c: Ctx) => void deleteCookie(c, SESSION, shared)
+
+export const readFlow = (c: Ctx) => readSecret(c, FLOW)
+export const sendFlow = (c: Ctx, secret: string, maxAge: number) => setCookie(c, FLOW, secret, { ...shared, maxAge })
+export const clearFlow = (c: Ctx) => void deleteCookie(c, FLOW, shared)
+
+/** Who is signed in, or null. This is the check for your own endpoints too. */
+export async function currentUser(c: Ctx): Promise<Current | null> {
+  const token = readSecret(c, SESSION)
+  if (!token) return null
+  const time = now()
+  let session = await db
+    .selectFrom("auth_session").selectAll()
+    .where("token_hash", "=", hashSecret(token)).where("expires_at", ">", time)
+    .executeTakeFirst()
+  if (!session) return null
+  if (session.last_used_at <= time - HOUR) {
+    // No row back: it was ended a moment ago.
+    session = await db
+      .updateTable("auth_session")
+      .set({ last_used_at: time, expires_at: Math.min(time + IDLE, session.created_at + LONGEST) })
+      .where("id", "=", session.id).returningAll()
+      .executeTakeFirst()
+    if (!session) return null
+    sendSession(c, token, session)
+  }
+  const user = await db.selectFrom("auth_user").selectAll().where("id", "=", session.user_id).executeTakeFirst()
+  return user ? { user, session } : null
+}
+
+const signedOut = () => new Refusal(401, "signed_out", "Sign in first.")
+
+export async function needUser(c: Ctx): Promise<Current> {
+  const current = await currentUser(c)
+  if (!current) throw signedOut()
+  return current
+}
+
+/** For big changes: signed in within the last 10 minutes. */
+export async function needFreshUser(c: Ctx): Promise<Current> {
+  const current = await needUser(c)
+  if (current.session.created_at <= now() - FRESH) throw new Refusal(403, "sign_in_again", "Sign in again to do this.")
+  return current
+}
+
+/**
+ * The first step of every transaction that changes an account for someone who is signed in. Updating the
+ * user's row makes such transactions wait for each other; then the session must still be there.
+ */
+export async function holdUser(tx: Tx, { user, session }: Current): Promise<UserRow> {
+  const held = await tx
+    .updateTable("auth_user").set({ updated_at: now() }).where("id", "=", user.id).returningAll()
+    .executeTakeFirst()
+  const alive = await tx.selectFrom("auth_session").select("id").where("id", "=", session.id).executeTakeFirst()
+  if (!held || !alive) throw signedOut()
+  return held
+}
+
+const cut = (text: string | undefined, most: number) => (text ? [...text].slice(0, most).join("") : null)
+
+/** Always a new token: one that a browser brought along is never taken over. */
+export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSession> {
+  const token = newSecret()
+  const time = now()
+  const session = {
+    id: newId(),
+    token_hash: hashSecret(token),
+    user_id: userId,
+    created_at: time,
+    last_used_at: time,
+    expires_at: time + IDLE,
+    ip: addressOf(c),
+    user_agent: cut(c.req.header("user-agent"), 400),
+  }
+  await tx.insertInto("auth_session").values(session).execute()
+  return { token, session }
+}
+
+/** After the transaction: ends the session this browser had, and gives it the new one. */
+export async function signIn(c: Ctx, { token, session }: NewSession) {
+  await deleteSession(c)
+  sendSession(c, token, session)
+}
+
+export async function signOut(c: Ctx) {
+  await deleteSession(c)
+  clearSession(c)
+}
+
+async function deleteSession(c: Ctx) {
+  const token = readSecret(c, SESSION)
+  if (token) await db.deleteFrom("auth_session").where("token_hash", "=", hashSecret(token)).execute()
+}
+
+/** Every session, except perhaps this one, and every link: whoever held one is out. */
+export async function endEverything(tx: Tx, userId: string, except = "") {
+  await tx.deleteFrom("auth_session").where("user_id", "=", userId).where("id", "!=", except).execute()
+  await tx.deleteFrom("auth_token").where("user_id", "=", userId).execute()
+}
+
+export const showSession = (session: SessionRow, currentId: string) => ({
+  id: session.id,
+  created_at: session.created_at,
+  last_used_at: session.last_used_at,
+  expires_at: session.expires_at,
+  ip: session.ip,
+  user_agent: session.user_agent,
+  current: session.id === currentId,
+})
+
+export async function showUser(user: UserRow) {
+  const identities = await db.selectFrom("auth_identity").select("provider").where("user_id", "=", user.id).orderBy("provider").execute()
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    created_at: user.created_at,
+    has_password: user.password_hash !== null,
+    providers: identities.map((identity) => identity.provider),
+  }
+}

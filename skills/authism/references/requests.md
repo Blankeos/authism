@@ -1,0 +1,48 @@
+# Requests and answers
+
+All paths start with `/auth`. Bodies and answers are JSON in UTF-8.
+
+**A request that is not GET or HEAD must** pass these, in this order, before anything else happens:
+
+1. `Origin`, if present, equals `AUTH_URL`, and `Sec-Fetch-Site`, if present, is `same-origin` or `none`. Otherwise `403 cross_site`. *Both headers absent is fine: that is a program, not a browser, and holds no one's cookies.*
+2. The body, if there is one, is `application/json` (parameters such as `charset` allowed). Otherwise `415 not_json`. *Why: a form on another site cannot send that type.*
+3. The body is at most 16 KiB. Otherwise `413 too_large`. Do not trust `Content-Length` alone.
+4. It parses to an object whose named fields have the right type. Otherwise `400 invalid_request`. Unknown fields are ignored, and `null` in an optional one counts as left out. A string containing a NUL character is `400 invalid_request`.
+
+GET never changes anything, except the provider callbacks. Never send CORS headers.
+
+**Success** is `200` with the object shown, or `{"ok": true}` where none is shown. **Failure** is:
+
+```json
+{ "error": { "code": "invalid_credentials", "message": "That email and password don't match." } }
+```
+
+Codes are fixed; messages are for people and may be reworded or translated.
+
+| Status | Codes |
+|---|---|
+| 400 | `invalid_request` `invalid_email` `weak_password` `invalid_token` |
+| 401 | `signed_out` `invalid_credentials` |
+| 403 | `cross_site` `sign_in_again` |
+| 404 | `not_found` `method_off` |
+| 409 | `email_taken` `last_way_in` |
+| 413, 415 | `too_large`, `not_json` |
+| 429 | `too_many_requests`, with `Retry-After` in seconds |
+| 500 | `internal`, and nothing about what went wrong |
+
+Every answer under `/auth` has `Cache-Control: no-store`, except the public keys.
+
+**The user** and **a session** always look like this:
+
+```json
+{ "id": "…", "email": "ana@example.com", "name": "Ana", "created_at": 1798700000,
+  "has_password": true, "providers": ["github", "google"] }
+```
+```json
+{ "id": "…", "created_at": 1798700000, "last_used_at": 1798700000, "expires_at": 1799304800,
+  "ip": "203.0.113.7", "user_agent": "Mozilla/5.0 …", "current": true }
+```
+
+`name` may be `null`. `providers` is sorted. `ip` and `user_agent` may be `null`; in the user agent, bytes that are not UTF-8 are replaced, and it is cut at 400 characters (code points, not bytes).
+
+**A name** is optional: 1 to 100 characters after trimming, no control characters, otherwise `400 invalid_request`. A provider's name is cleaned and cut to fit instead. It is what someone typed: escape it wherever you show it.

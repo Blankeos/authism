@@ -1,0 +1,40 @@
+# Your frontend
+
+Authism is a backend. Any frontend works, in any framework or none: it calls the [endpoints](../references/endpoints.md) and brings these pages. [`example/index.html`](../assets/example/index.html) does all of it in one plain file.
+
+## The pages
+
+| Path in your app | What it does |
+|---|---|
+| `/sign-in` | Asks for email and password, offers what `/auth/methods` says is on. Shows `?error=<code>` in your own words, and never prints the raw value. |
+| `/sign-up`, `/reset-password` | Ask for the email, then say "check your inbox", whatever happens. |
+| `/sign-up/finish`, `/reset-password/finish` | Read `token` after the `#`, then remove it from the address bar. Ask `/auth/link` which address it is for and show it. Act only when the person presses the button. |
+| `/change-email/finish` | The same, signed in. When signed out, send them to sign in and come back with the token. |
+
+## Calling
+
+From the same origin as `AUTH_URL`, with `fetch` as it comes: the browser sends the cookie and the headers by itself. Send `Content-Type: application/json`. The session cookie is `HttpOnly`: ask `/auth/session` who is signed in, never look for the cookie.
+
+## Reading the answer
+
+Decide on `error.code`, never on `message`.
+
+| When you get | Do |
+|---|---|
+| `signed_out` | Go to `/sign-in`. |
+| `sign_in_again` | Ask them to sign in again, with their password or their provider, then repeat what they were doing. |
+| `invalid_token` | Say the link is old or already used, and offer a new one. |
+| `too_many_requests` | Say how long to wait, from `Retry-After`. |
+| `account_exists` | Say that address already has an account: sign in the usual way, then link the provider in the account settings. |
+
+## Google and GitHub
+
+POST to `/auth/:provider/start`, then `location.assign(url)`. The person comes back to `return_to`, or to `/sign-in?error=…`.
+
+## Passwords
+
+Offer to show what is typed, let people paste, use `autocomplete="username"`, `"current-password"` and `"new-password"`, and send `password.normalize("NFC")`.
+
+## Your own endpoints
+
+They find the user with the same session check, and those that change things need the same cross-site check as `/auth`.

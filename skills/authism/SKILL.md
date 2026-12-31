@@ -1,0 +1,84 @@
+---
+name: authism
+description: Adds self-owned authentication to an app by copying Authism's code (sign-up with confirmed email, passwords, Google and GitHub sign-in, password reset, sessions, rate limits) instead of installing an auth library, then checks it with a shared test suite. Use when someone asks for auth, login, sign-up, sessions or OAuth in their app, wants to replace an auth library or service, mentions Authism, or wants to port Authism to another language.
+---
+
+# Authism
+
+A small auth backend you copy into an app. It comes with its rules (`references/`), and its code, tables and tests (`assets/`). Links here lead to files in this folder. Nothing needs downloading except the packages the code uses.
+
+- **The app is in JavaScript or TypeScript:** add it.
+- **Any other language:** port it.
+- **It is there already and something is wrong:** run the tests, then read the reference for what failed.
+
+It is only a backend. Pages are the app's own, in whatever it already uses.
+
+## Add it
+
+<!-- from the docs: add -->
+1. **Pick the version** in the app's language: [JavaScript](references/javascript.md). If there is none, [port it](references/porting.md).
+2. **Copy the auth folder**: [`javascript/src/auth`](assets/javascript/src/auth), whole, to `src/auth`. Don't rewrite it. Install the packages it uses; the [language page](references/javascript.md) lists them.
+3. **Make the tables** from [`schema`](assets/schema), with the app's own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
+4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
+5. **Set the environment**: `AUTH_URL` and `DATABASE_URL` to start. [Settings](references/settings.md) has the rest. Behind a proxy, set `AUTH_TRUSTED_PROXIES` to how many there are. Too low and everyone shares one limit; too high and anyone can pretend to be anyone.
+6. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
+7. **Bring the pages** in [Your frontend](references/frontend.md), made with whatever the app uses. [`example/index.html`](assets/example/index.html) shows every call.
+8. **Run the tests** [against the app](references/testing.md). Say what passed, what failed, and what was not run.
+<!-- end -->
+
+## Port it
+
+Read the docs named here from `references/`, and copy the tables and the tests from `assets/`.
+
+<!-- from the docs: port -->
+1. **Read** [the beliefs](references/beliefs.md) and every page of [the spec](references/spec.md).
+2. **Choose the parts.** No auth libraries. Fine to use: a web framework, a database driver, an Argon2 library, an SMTP client, the language's own crypto.
+3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `limits`, `settings`, `token`.
+4. **Run them on every database you support.** PostgreSQL finds races and deadlocks that SQLite can't.
+5. **Check by hand** every line marked ◦.
+6. **Break your code on purpose**, as [`breaks.ts`](assets/javascript/breaks.ts) does, and see that the tests notice.
+<!-- end -->
+
+## Run the tests
+
+From `assets/suite`, with [Bun](https://bun.sh). They start the app themselves, with an empty database of their own.
+
+```sh
+AUTHISM_CMD="bun src/server.ts" AUTHISM_DIR=/path/to/the/app bun run.ts
+```
+
+If the server doesn't start, or a test fails for no clear reason, read [what the app must do](references/testing.md#what-your-app-must-do).
+
+## Never
+
+- **Never loosen a test, or skip one, to get a pass.** When code and spec disagree, the spec is right.
+- **Never rewrite the copied code from memory** or swap parts of it for an auth library.
+- **Never link accounts because the emails match**, and never sign anyone in from an unverified email.
+- **Never log or print** a token, password, code, cookie or mail body, and never commit a real key.
+- **Never say it is "secure".** Say which tests passed, on which database, and what was not run.
+
+## References
+
+Load only what the step needs.
+
+<!-- from the docs: references -->
+- [Add it to your app](references/add.md): The steps from an empty app to a working sign-in, checked by the tests.
+- [The beliefs](references/beliefs.md): The thirteen rules every version holds to, and never breaks.
+- [Your frontend](references/frontend.md): The pages you bring, what they send, and what to do with each answer.
+- [JavaScript](references/javascript.md): TypeScript on Bun, with Hono and Kysely, for PostgreSQL and SQLite.
+- [What it does not cover](references/not-covered.md): What is left out, and what no test here can see.
+- [Port it to a new language](references/porting.md): How to write Authism in another language from the spec and the tests.
+- [Endpoints](references/endpoints.md): Every path under /auth, and what each one does, step by step.
+- [The spec](references/spec.md): How to read the spec, and which page holds what.
+- [Limits](references/limits.md): What is counted, how much is allowed, and how to find the caller's address.
+- [Mail](references/mail.md): Which mails go out, to whom, and what they may hold.
+- [Emails and passwords](references/passwords.md): What counts as an email, what makes a good password, and how it is hashed.
+- [Google and GitHub](references/providers.md): Start, callback, who comes in, linking and unlinking.
+- [Races](references/races.md): What to do when two requests come at the same moment.
+- [Requests and answers](references/requests.md): Checks on every request, the shape of every answer, and the error codes.
+- [Sessions and cookies](references/sessions.md): Cookie names and attributes, how long a session lives, and what fresh means.
+- [Settings](references/settings.md): Environment variables, and when the server must refuse to start.
+- [Tables and secrets](references/tables.md): The six tables, and how tokens are made and stored.
+- [Test your app](references/testing.md): Run the shared tests against your own app, and read the result.
+- [JWT add-on](references/tokens.md): Trade a session for a five-minute token that another service can check.
+<!-- end -->

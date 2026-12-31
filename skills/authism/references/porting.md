@@ -1,0 +1,17 @@
+# Port it to a new language
+
+You need three things: the [spec](../references/spec.md), the [tables](../assets/schema) and the [tests](../references/testing.md). You shouldn't need to read another version. If you do, the spec has a gap: fix the spec.
+
+## Steps
+
+1. **Read** [the beliefs](../references/beliefs.md) and every page of [the spec](../references/spec.md).
+2. **Choose the parts.** No auth libraries. Fine to use: a web framework, a database driver, an Argon2 library, an SMTP client, the language's own crypto.
+3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `limits`, `settings`, `token`.
+4. **Run them on every database you support.** PostgreSQL finds races and deadlocks that SQLite can't.
+5. **Check by hand** every line marked ◦.
+6. **Break your code on purpose**, as [`breaks.ts`](../assets/javascript/breaks.ts) does, and see that the tests notice.
+
+## Take these along
+
+- [`data/common-passwords.txt`](../assets/data/common-passwords.txt), read at start
+- [`schema`](../assets/schema), unchanged: the same names in every language

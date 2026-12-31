@@ -1,0 +1,193 @@
+// Breaks the code on purpose, one flaw at a time, and checks that the suite notices each.
+// bun breaks.ts [part of a name]     AUTHISM_DATABASE picks the database, as for the suite.
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+
+type Break = { tests: string; flaw: string; file: string; from: string | RegExp; to: string; onlyOn?: "postgres"; also?: [file: string, from: string, to: string] }
+/** The test files that should notice, then the flaw, the file, and what to change. */
+const b = (tests: string, flaw: string, file: string, from: string | RegExp, to: string, onlyOn?: "postgres", also?: Break["also"]): Break => ({ tests, flaw, file, from, to, onlyOn, also })
+
+const BREAKS: Break[] = [
+  b("requests", "any site may post", "http.ts", "(origin !== undefined && origin !== settings.url)", "false"),
+  b("requests", "Sec-Fetch-Site is ignored", "http.ts", `(site !== undefined && site !== "same-origin" && site !== "none")`, "false"),
+  b("requests", "same-site counts as our own", "http.ts", `site !== "none"`, `site !== "none" && site !== "same-site"`),
+  b("requests", "the origin may only start like ours", "http.ts", "origin !== settings.url)", "!origin.startsWith(settings.url))"),
+  b("requests", "a form's content type is read", "http.ts", `if (type !== "application/json")`, `if (type === "multipart/form-data")`),
+  b("requests", "no limit on the body", "http.ts", "size > most", "false"),
+  b("requests", "NUL characters reach the database", "http.ts", ` || value.includes("\\0")`, ""),
+  b("limits settings", "the first X-Forwarded-For value is believed", "http.ts", "forwarded.at(-settings.trustedProxies)", "forwarded.at(0)"),
+  b("limits settings", "X-Forwarded-For is believed without a proxy", "http.ts", "if (settings.trustedProxies === 0) return own", ""),
+  b("limits settings", "every IPv6 address counts alone", "http.ts", `if (!address.includes(":")) return address`, "return address"),
+  b("limits settings", "IPv4 inside IPv6 is someone else", "http.ts", "if (!mapped) return short", "return short"),
+  b("requests", "answers may be cached", "index.ts", `c.header("Cache-Control", "no-store")`, ""),
+
+  b("sign-up", "tokens are stored as they are", "secrets.ts", `createHash("sha256").update(secret).digest("hex")`, "secret"),
+  b("sign-up", "a weak password hash", "password.ts", "memoryCost: 19456, timeCost: 2", "memoryCost: 4096, timeCost: 1"),
+  b("sign-in", "an unknown address answers at once", "password.ts", "const right =", "if (!stored) return false\n  const right ="),
+  b("sign-in", "hashes with old settings stay", "routes-email.ts", "isOutdated(verified) ?", "false ?"),
+  b("sign-up", "short passwords", "words.ts", "characters.length < 15", "characters.length < 8"),
+  b("sign-up", "length counted in UTF-16 units", "words.ts", "characters.length < 15", "password.length < 15"),
+  b("sign-up", "no list of common passwords", "words.ts", "common.has(lower) || ", ""),
+  b("sign-up", "your email as your password", "words.ts", "lower === email || ", ""),
+  b("sign-up", "passwords are trimmed", "password.ts", "=> hash(password, COST)", "=> hash(password.trim(), COST)"),
+  b("sign-up", "Unicode lower case for emails", "words.ts", `typed.trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase())`, "typed.trim().toLowerCase()"),
+  b("sign-up", "capitals make another address", "words.ts", ".replace(/[A-Z]/g, (letter) => letter.toLowerCase())", ""),
+
+  b("sign-up", "sign-up says when an address is known", "routes-email.ts", "  mailSignUp(email)\n", `  if (await db.selectFrom("auth_user").select("id").where("email", "=", email).executeTakeFirst()) throw emailTaken()\n  mailSignUp(email)\n`),
+  b("sign-up", "the answer waits for the mail", "http.ts", "setTimeout(() => work().catch((error) => report(what, error)), 0)", "return work()", undefined,
+    ["routes-email.ts", "  mailReset(email)", "  await mailReset(email)"]),
+  b("sign-up", "a known address gets a sign-up link", "mail.ts", "if (await findUser(email)) return send(email, accountExists, { url: `${url}/sign-in` })\n    await send(email, signUp", "await send(email, signUp"),
+  b("reset", "links come from the Host header", "mail.ts", "`${url}${page}#token", "`${(globalThis as any).base ?? url}${page}#token", undefined,
+    ["routes-email.ts", "  mailReset(email)", `  ;(globalThis as any).base = "http://" + c.req.header("x-forwarded-host"); mailReset(email)`]),
+  b("sign-up", "a link never expires", "links.ts", /\.where\("expires_at", ">", now\(\)\)/g, ""),
+  b("sign-up", "a link works for any purpose", "links.ts", /\.where\("purpose", "=", purpose\)/g, ""),
+  b("sign-up reset", "a link works twice", "links.ts", /const link = await tx\n    \.deleteFrom\("auth_token"\)\n([\s\S]*?)\.returningAll\(\)/, `const link = await tx.selectFrom("auth_token").selectAll()\n$1`, undefined,
+    ["sessions.ts", `await tx.deleteFrom("auth_token").where("user_id", "=", userId).execute()`, ""]),
+  b("sign-up", "two sign-up links wait for each other forever", "routes-email.ts", "    const time = now()\n", `    const time = now()\n    await useLink(tx, fields.token, "sign_up")\n`, "postgres",
+    ["routes-email.ts", `    if (!user) throw emailTaken()\n    await useLink(tx, fields.token, "sign_up")\n`, "    if (!user) throw emailTaken()\n"]),
+  b("sign-up", "looking at a link uses it up", "routes-email.ts", "return c.json({ purpose, email })", `await db.deleteFrom("auth_token").execute()\n  return c.json({ purpose, email })`),
+  b("sign-up", "a weak password uses the link up", "routes-email.ts", "  needGoodPassword(fields.password, email)", `  if (fields.password.length < 15) await db.deleteFrom("auth_token").where("email", "=", email).execute()\n  needGoodPassword(fields.password, email)`),
+
+  b("sign-in", "a planted session is adopted", "sessions.ts", "export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSession> {\n  const token = newSecret()", "export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSession> {\n  const token = readSecret(c, SESSION) ?? newSecret()"),
+  b("sign-in", "the old session stays", "sessions.ts", "await deleteSession(c)\n  sendSession", "sendSession"),
+  b("sessions", "signing out only clears the cookie", "sessions.ts", "await deleteSession(c)\n  clearSession", "clearSession"),
+  b("sessions", "sessions never expire", "sessions.ts", `.where("expires_at", ">", time)`, ""),
+  b("sessions", "sessions slide past 30 days", "sessions.ts", "Math.min(time + IDLE, session.created_at + LONGEST)", "time + IDLE"),
+  b("sessions", "sessions don't slide", "sessions.ts", "session.last_used_at <= time - HOUR", "false"),
+  b("sessions", "every request writes the session", "sessions.ts", "session.last_used_at <= time - HOUR", "true"),
+  b("sign-up settings", "pages can read the cookie", "sessions.ts", "httpOnly: true", "httpOnly: false"),
+  b("sign-up settings", "the cookie goes with every request", "sessions.ts", `sameSite: "Lax"`, `sameSite: "None"`),
+  b("sign-up settings", "the cookie may travel without https", "sessions.ts", "secure: settings.https", "secure: false"),
+  b("sign-up settings", "the cookie has a plain name on https", "sessions.ts", `settings.https ? "__Host-auth_session" : "auth_session"`, `"auth_session"`),
+  b("sessions", "you can end anyone's session", "routes-account.ts", `.where("id", "=", id).where("user_id", "=", user.id)`, `.where("id", "=", id)`),
+  b("account", "big changes need no fresh sign-in", "sessions.ts", "current.session.created_at <= now() - FRESH", "false"),
+  b("account", "using a session makes it fresh", "sessions.ts", "current.session.created_at <= now() - FRESH", "current.session.last_used_at <= now() - FRESH"),
+
+  b("reset account", "a reset leaves sessions alone", "sessions.ts", `await tx.deleteFrom("auth_session").where("user_id", "=", userId).where("id", "!=", except).execute()`, ""),
+  b("reset account", "a reset leaves other links alone", "sessions.ts", `await tx.deleteFrom("auth_token").where("user_id", "=", userId).execute()`, ""),
+  b("reset account", "the old password slips in during a reset", "routes-email.ts", `.where("id", "=", found.id).where("password_hash", "=", verified)`, `.where("id", "=", found.id)`),
+  b("reset account", "a reset link opens an address that moved", "routes-email.ts", `.where("email", "=", link.email).returning("id")`, `.returning("id")`),
+  b("account", "anyone may finish an email change", "routes-account.ts", "if (link.user_id !== current.user.id) throw invalidToken()", ""),
+  b("account", "the notice goes to the new address", "routes-account.ts", "mailNotice(old.email", "mailNotice(user.email"),
+  b("reset", "an ended session can still make changes", "sessions.ts", "if (!held || !alive)", "if (!held)"),
+  b("account", "taken addresses crash", "routes-account.ts", "throw isTaken(error) ? emailTaken() : error", "throw error"),
+
+  b("providers", "a matching email links by itself", "routes-providers.ts", /const user = await tx\n      \.insertInto\("auth_user"\)/, `const same = await tx.selectFrom("auth_user").select("id").where("email", "=", person.email).executeTakeFirst()\n    if (same) return makeSession(tx, c, same.id)\n    const user = await tx\n      .insertInto("auth_user")`),
+  b("providers", "Google's email_verified is ignored", "providers.ts", "claims.email_verified === true ?", "true ?"),
+  b("providers", "Google's email_verified may be a word", "providers.ts", "claims.email_verified === true ?", "claims.email_verified ?"),
+  b("providers", "the issuer is ignored", "providers.ts", "!google.issuers.includes(claims.iss)", "false"),
+  b("providers", "the audience is ignored", "providers.ts", "audience !== google.id", "false"),
+  b("providers", "one of many audiences is enough", "providers.ts", "audience !== google.id", "![claims.aud].flat().includes(google.id)"),
+  b("providers", "an old ID token is fine", "providers.ts", `typeof claims.exp !== "number" || claims.exp <= time - 60`, "false"),
+  b("providers", "the nonce is ignored", "providers.ts", "claims.nonce !== nonce", "false"),
+  b("providers", "GitHub's unverified address is fine", "providers.ts", "entry?.primary === true && entry.verified === true", "entry?.primary === true"),
+  b("providers", "GitHub's second address is fine", "providers.ts", "entry?.primary === true && entry.verified === true", "entry?.verified === true"),
+  b("providers", "GitHub's public address is fine", "providers.ts", "asEmail(main?.email)", "asEmail(main?.email ?? user.email)"),
+  b("providers", "no PKCE", "providers.ts", "    code_challenge: challengeOf(verifier),\n", ""),
+  b("providers", "another browser may finish", "routes-providers.ts", `.where("browser_hash", "=", hashSecret(browser))`, ""),
+  b("providers", "another browser uses the visit up", "routes-providers.ts", "if (!state || !browser) return undefined", `if (state && !browser) await db.deleteFrom("auth_flow").where("state_hash", "=", hashSecret(state)).execute()\n  if (!state || !browser) return undefined`),
+  b("providers", "a visit never expires", "routes-providers.ts", `.where("expires_at", ">", now())`, ""),
+  b("providers", "one provider's visit ends at the other", "routes-providers.ts", `.where("provider", "=", name).where("expires_at"`, `.where("expires_at"`),
+  b("providers", "a visit works twice", "routes-providers.ts", ".deleteFrom(\"auth_flow\")\n", ".selectFrom(\"auth_flow\").selectAll()\n"),
+  b("providers", "coming back may leave the app", "routes-providers.ts", " || !isPathHere(return_to)", ""),
+  b("providers", "// may follow", "routes-providers.ts", "(?!\\/)", ""),
+  b("providers", "a backslash may follow", "routes-providers.ts", ` && !path.includes("\\\\")`, ""),
+  b("providers", "the provider's error is repeated", "routes-providers.ts", `error === "access_denied" ? "sign_in_cancelled" : "sign_in_failed"`, "error as any"),
+  b("providers", "the id alone names a person", "routes-providers.ts", `.where("provider", "=", name).where("provider_user_id"`, `.where("provider_user_id"`),
+  b("account", "linking needs no fresh sign-in", "routes-providers.ts", "await needFreshUser(c)", "await currentUser(c)"),
+  b("providers", "a link ends in whoever is signed in", "routes-providers.ts", "if (current?.user.id !== userId) throw new Failed(\"sign_in_expired\")", "if (!current) throw new Failed(\"sign_in_expired\")\n  userId = current.user.id"),
+  b("providers", "someone else's Google can be linked", "routes-providers.ts", "?.user_id !== userId) throw new Failed(\"already_linked\")", "?.user_id === undefined) throw new Failed(\"already_linked\")"),
+  b("providers", "redirects are followed with the secret", "providers.ts", `redirect: "manual"`, `redirect: "follow"`),
+  b("providers", "the last way in can go", "routes-account.ts", "!user.password_hash && !linked.some", "false && !linked.some"),
+  b("providers", "two ways in can go at once", "sessions.ts", `.updateTable("auth_user").set({ updated_at: now() }).where("id", "=", user.id).returningAll()\n    .executeTakeFirst()\n  const alive`, `.selectFrom("auth_user").selectAll().where("id", "=", user.id)\n    .executeTakeFirst()\n  const alive`, "postgres"),
+
+  b("limits", "guesses are not counted", "limits.ts", "if (row.count > most)", "if (false)"),
+  b("limits", "guesses are counted after a look", "limits.ts", "  const time = now()\n", `  const time = now()\n  const before = await db.selectFrom("auth_limit").selectAll().where("key", "=", key).executeTakeFirst()\n`, "postgres",
+    ["limits.ts", "ELSE auth_limit.count + 1 END`", "ELSE ${before?.count ?? 0} + 1 END`"]),
+  b("limits", "limits never end", "limits.ts", "auth_limit.resets_at <= ${time}", "1 = 0"),
+  b("limits", "a correct password doesn't clear the count", "limits.ts", /await db\.deleteFrom\("auth_limit"\).*\n/, "\n"),
+  b("limits", "no limit per account from everywhere", "limits.ts", "if (email) await count({ key: `sign_in_email:", "if (false) await count({ key: `sign_in_email:"),
+  b("limits", "no limit per address", "limits.ts", "  await count({ key: `sign_in_address:${network}`, most: 100, seconds: 15 * MINUTE })\n", "", undefined,
+    ["limits.ts", "if (address) throw", "if (false) throw"]),
+  b("limits", "a blocked address still writes a row per email", "limits.ts", "if (address) throw tooMany(address.resets_at)", ""),
+  b("limits", "sign-up mails use up the resets", "limits.ts", "`mail:${purpose}:${email}`", "`mail:${email}`"),
+  b("sign-in", "a second sign-in loses to a new hash", "routes-email.ts", "(await tryPassword(c, email, password)) ?? (await tryPassword(c, email, password))", "await tryPassword(c, email, password)"),
+  b("requests", "no body rules where no field is asked for", "index.ts", "auth.use(readBody)\n", `auth.use((c, next) => /sign-out|user/.test(c.req.path) ? next() : readBody(c, next))\n`),
+  b("providers", "unlinking leaves the others signed in", "routes-account.ts", "await endEverything(tx, user.id, current.session.id)", ""),
+  b("account", "a notice sends people to a reset that can't help", "routes-account.ts", `account was changed.", "contact")`, `account was changed.", "reset")`),
+  b("settings", "a database address nobody can read", "settings.ts", "databaseUrl: databaseUrl()", `databaseUrl: needed("DATABASE_URL")`),
+  b("reset", "two reset links wait for each other forever", "routes-email.ts", "    // The address must still be the account's: a link to an old inbox opens nothing.\n", `    await useLink(tx, token, "reset_password")\n`, "postgres",
+    ["routes-email.ts", `    if (!user) throw invalidToken()\n    await useLink(tx, token, "reset_password")\n`, "    if (!user) throw invalidToken()\n"]),
+  b("limits", "no limit on mail to one inbox", "limits.ts", "  await count({ key: `mail:${purpose}:${email}`, most: 5, seconds: HOUR })\n", ""),
+  b("limits", "only known addresses are limited", "routes-email.ts", "await countSignIn(network, email)", `await countSignIn(network, email && (await db.selectFrom("auth_user").select("id").where("email", "=", email).executeTakeFirst()) ? email : null)`),
+
+  b("sign-in reset", "a password in the log", "routes-email.ts", "await countSignIn(network, email)", "console.log(typed, password)\n  await countSignIn(network, email)"),
+  b("sign-in reset", "a token in the log", "links.ts", "const time = now()", "const time = now()\n  console.log(token)"),
+  b("settings", "a setting's value in the error", "settings.ts", "throw new Error(`${name} ${why}`)", "throw new Error(`${name} ${why} ${process.env.GOOGLE_CLIENT_SECRET}`)"),
+  b("settings", "plain http in production", "settings.ts", `(url.protocol === "http:" && isThisMachine(url.hostname))`, `url.protocol === "http:"`),
+  b("settings", "a pretend provider anywhere", "settings.ts", "if (value && !isThisMachine(readUrl(name, value).hostname))", "if (false)"),
+  b("token", "a JWT that lives a day", "routes-token.ts", "exp: time + 300", "exp: time + 86400"),
+]
+
+const here = import.meta.dir
+const kind = (process.env.AUTHISM_DATABASE ?? "sqlite") === "sqlite" ? "sqlite" : "postgres"
+const chosen = BREAKS.filter((one) => (!one.onlyOn || one.onlyOn === kind) && (!process.argv[2] || one.flaw.includes(process.argv[2])))
+
+async function runSuite(folder: string, tests: string[]) {
+  const run = Bun.spawn(["bun", "run.ts", ...tests], {
+    cwd: resolve(here, "../suite"), stdout: "pipe", stderr: "ignore",
+    env: { ...process.env, AUTHISM_CMD: "bun src/server.ts", AUTHISM_DIR: folder, AUTHISM_AT_ONCE: "2" },
+  })
+  const output = await new Response(run.stdout).text()
+  await run.exited
+  const failed = [...new Set([...output.matchAll(/^\(fail\) (.+?) \[/gm)].map((m) => m[1]!))]
+  return { failed, passed: Number(/^(\d+) passed/m.exec(output)?.[1] ?? 0), output }
+}
+
+/** Without this, a broken machine would look like a very good suite. */
+async function mustPass(when: string) {
+  const { failed, passed, output } = await runSuite(here, [])
+  if (failed.length || !passed) throw new Error(`The unbroken code fails ${when}, so nothing below means anything:\n${output}`)
+}
+
+/** The files as they are with this flaw. */
+function broken({ flaw, file, from, to, also }: Break) {
+  const files: Record<string, string> = {}
+  for (const [name, find, put] of [[file, from, to] as const, ...(also ? [also] : [])]) {
+    const before = files[name] ?? readFileSync(join(here, "src/auth", name), "utf8")
+    files[name] = typeof find === "string" ? before.replace(find, () => put) : before.replace(find, put)
+    if (files[name] === before) throw new Error(`"${flaw}" no longer matches ${name}: bring it up to date`)
+  }
+  return files
+}
+
+async function tryOne(one: Break): Promise<boolean> {
+  const { tests, flaw } = one
+  const root = mkdtempSync(join(tmpdir(), "authism-break-"))
+  try {
+    mkdirSync(join(root, "javascript"))
+    cpSync(join(here, "src"), join(root, "javascript/src"), { recursive: true })
+    symlinkSync(join(here, "node_modules"), join(root, "javascript/node_modules"))
+    for (const shared of ["data", "schema", "example"]) symlinkSync(resolve(here, "..", shared), join(root, shared))
+    for (const [name, text] of Object.entries(broken(one))) writeFileSync(join(root, "javascript/src/auth", name), text)
+    // Caught means a named test failed, while others show that the server still works.
+    const { failed, passed } = await runSuite(join(root, "javascript"), tests.split(" "))
+    const caught = failed.length > 0 && (passed > 0 || tests === "token")
+    console.log(`${caught ? "caught" : "MISSED"}  ${flaw}${failed.length ? `  ←  ${failed.join(" | ")}` : ""}${passed ? "" : "  (nothing passed)"}`)
+    return caught
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+for (const one of BREAKS) broken(one)
+await mustPass("before")
+const queue = [...chosen]
+let caught = 0
+await Promise.all(Array.from({ length: 4 }, async () => {
+  for (let one = queue.shift(); one; one = queue.shift()) if (await tryOne(one)) caught++
+}))
+await mustPass("after")
+console.log(`\n${kind}: ${caught} of ${chosen.length} flaws caught`)
+process.exit(caught === chosen.length ? 0 : 1)

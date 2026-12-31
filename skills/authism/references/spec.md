@@ -1,0 +1,22 @@
+# The spec
+
+Everything an implementation needs, in any language, with no need to read another implementation.
+
+- **Must** is checked by the [tests](../references/testing.md) wherever a request can show it.
+- **◦** marks what can't be seen from outside. Review it by hand.
+- ***Why*** gives the reason for a choice that isn't obvious.
+
+| Page | What it settles |
+|---|---|
+| [Settings](../references/settings.md) | Environment variables, and when to refuse to start |
+| [Tables and secrets](../references/tables.md) | The six tables, how tokens are made and stored |
+| [Emails and passwords](../references/passwords.md) | What counts as valid, and how passwords are hashed |
+| [Requests and answers](../references/requests.md) | Checks on every request, error codes, the shape of a user |
+| [Sessions and cookies](../references/sessions.md) | Cookie names, how long a session lives, what *fresh* means |
+| [Endpoints](../references/endpoints.md) | Every path under `/auth`, step by step |
+| [Google and GitHub](../references/providers.md) | Going there, coming back, linking |
+| [Mail](../references/mail.md) | Which mails, to whom, holding what |
+| [Limits](../references/limits.md) | What is counted, and how to find the caller's address |
+| [Races](../references/races.md) | Two requests at the same moment |
+
+Two more pages belong to it: [Your frontend](../references/frontend.md) and the [JWT add-on](../references/tokens.md).
