@@ -320,7 +320,9 @@ impl Client {
             TokenStyle::Query => http.get(format!("{address}?{}", form(&fields))),
         };
         let answer = fetch(request, headers).await?;
-        if answer.is_object() { Ok(answer) } else { Err("the token answer isn't an object".into()) }
+        // Also where only the ID token is read: some report a bad code with status 200.
+        let is_whole = answer["access_token"].as_str().is_some_and(|token| !token.is_empty());
+        if is_whole { Ok(answer) } else { Err("there was no access token".into()) }
     }
 
     /// A signed note in place of a fixed secret, good for five minutes.
