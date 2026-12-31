@@ -94,6 +94,15 @@ func TestBusyMailServerIsAskedAgain(t *testing.T) {
 	}
 }
 
+func TestMisspelledRole(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("a role that doesn't exist is accepted, and would let every member in")
+		}
+	}()
+	(&Auth{}).RequireMember("Owner", http.NotFoundHandler())
+}
+
 func TestDangerousStoredHashes(t *testing.T) {
 	const rest = "$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAA"
 	if _, _, _, err := readHash("$argon2id$v=19$m=65536,t=3,p=4" + rest); err != nil {

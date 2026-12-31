@@ -26,12 +26,22 @@ func (a *Auth) getSession(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *Auth) postSignOut(w http.ResponseWriter, r *http.Request) error {
-	if token := readCookie(r, a.sessionCookie()); token != "" {
-		if err := endSession(r.Context(), a.db, token); err != nil {
+	if token := a.readToken(r); token != "" {
+		err := a.inTx(r.Context(), func(ctx context.Context, tx *sql.Tx) error {
+			// The user's row first, like every other change: in the middle of an unlink it would undo that.
+			_, err := tx.ExecContext(ctx, `
+				UPDATE auth_user SET updated_at = $1 WHERE id = (SELECT user_id FROM auth_session WHERE token_hash = $2)`,
+				now(), hashSecret(token))
+			if err != nil {
+				return err
+			}
+			return endSession(ctx, tx, token)
+		})
+		if err != nil {
 			return err
 		}
 	}
-	a.clearSession(w)
+	a.clearSession(w, r)
 	return answerOK(w)
 }
 
@@ -71,24 +81,28 @@ func (a *Auth) deleteSessions(w http.ResponseWriter, r *http.Request) error {
 		if _, err := hold(ctx, tx, who); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "DELETE FROM auth_session WHERE user_id = $1", who.user.id)
+		if _, err := tx.ExecContext(ctx, "DELETE FROM auth_session WHERE user_id = $1", who.user.id); err != nil {
+			return err
+		}
+		// A code on its way to an app is a session a moment from now.
+		_, err := tx.ExecContext(ctx, "DELETE FROM auth_token WHERE user_id = $1 AND purpose = $2", who.user.id, appSignIn)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	a.clearSession(w)
+	a.clearSession(w, r)
 	return answerOK(w)
 }
 
 func (a *Auth) deleteSession(w http.ResponseWriter, r *http.Request) error {
 	ctx, id := r.Context(), r.PathValue("id")
+	if err := needIDs(r, "id"); err != nil {
+		return err
+	}
 	who, err := a.needUser(w, r)
 	if err != nil {
 		return err
-	}
-	if !isPrintable(id) {
-		return notFound()
 	}
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if _, err := hold(ctx, tx, who); err != nil {
@@ -108,7 +122,7 @@ func (a *Auth) deleteSession(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if id == who.session.ID {
-		a.clearSession(w)
+		a.clearSession(w, r)
 	}
 	return answerOK(w)
 }
@@ -152,14 +166,22 @@ func (a *Auth) postPassword(w http.ResponseWriter, r *http.Request) error {
 
 	var user *userRow
 	var made *newSession
+	what := "A password was added to your account."
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
 		if user, err = hold(ctx, tx, who); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE auth_user SET password_hash = $1 WHERE id = $2", hash, user.id); err != nil {
+		had, err := accountsOf(ctx, tx, user.id)
+		if err != nil {
 			return err
 		}
-		if err := endEverything(ctx, tx, user.id, ""); err != nil {
+		if len(had) > 0 && had[0].provider == byPassword {
+			what = "Your password was changed."
+		}
+		if err := setPassword(ctx, tx, user.id, hash); err != nil {
+			return err
+		}
+		if err := a.endEverything(ctx, tx, user.id, ""); err != nil {
 			return err
 		}
 		made, err = a.makeSession(ctx, tx, r, user.id, who.provider)
@@ -168,11 +190,6 @@ func (a *Auth) postPassword(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	what := "Your password was changed."
-	if user.passwordHash == nil {
-		what = "A password was added to your account."
-	}
-	user.passwordHash = &hash
 	a.mailNotice(user, what, emails.AdviceReset)
 	return a.answerSignedIn(w, r, user, made)
 }
@@ -208,7 +225,7 @@ func (a *Auth) postEmail(w http.ResponseWriter, r *http.Request) error {
 	if err := a.countChange(ctx, who.user.id, email); err != nil {
 		return err
 	}
-	return answerFirst(w, func() { a.mailChangeEmail(email, who.user.id) })
+	return answerFirst(w, done, func() { a.mailChangeEmail(email, who) })
 }
 
 func (a *Auth) postEmailFinish(w http.ResponseWriter, r *http.Request) error {
@@ -248,7 +265,7 @@ func (a *Auth) postEmailFinish(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if err := endEverything(ctx, tx, user.id, ""); err != nil {
+		if err := a.endEverything(ctx, tx, user.id, ""); err != nil {
 			return err
 		}
 		made, err = a.makeSession(ctx, tx, r, user.id, who.provider)
@@ -272,6 +289,11 @@ func (a *Auth) deleteUser(w http.ResponseWriter, r *http.Request) error {
 		if user, err = hold(ctx, tx, who); err != nil {
 			return err
 		}
+		if a.settings.organizations {
+			if err := leaveAll(ctx, tx, user.id); err != nil {
+				return err
+			}
+		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM auth_user WHERE id = $1", user.id)
 		return err
 	})
@@ -279,15 +301,13 @@ func (a *Auth) deleteUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.mailNotice(user, "Your account was deleted.", emails.AdviceContact)
-	a.clearSession(w)
+	a.clearSession(w, r)
 	return answerOK(w)
 }
 
-func (a *Auth) deleteIdentity(w http.ResponseWriter, r *http.Request) error {
+// deleteProvider unlinks. It may be a provider that this app no longer has.
+func (a *Auth) deleteProvider(w http.ResponseWriter, r *http.Request) error {
 	ctx, name := r.Context(), r.PathValue("provider")
-	if _, known := a.provider(name); !known {
-		return notFound()
-	}
 	who, err := a.needFreshUser(w, r)
 	if err != nil {
 		return err
@@ -298,17 +318,20 @@ func (a *Auth) deleteIdentity(w http.ResponseWriter, r *http.Request) error {
 		if user, err = hold(ctx, tx, who); err != nil {
 			return err
 		}
-		linked, err := identitiesOf(ctx, tx, user.id)
+		all, err := accountsOf(ctx, tx, user.id)
 		if err != nil {
 			return err
 		}
-		if !slices.ContainsFunc(linked, func(one identity) bool { return one.provider == name }) {
+		if name == byPassword || !slices.ContainsFunc(all, func(one account) bool { return one.provider == name }) {
 			return notFound()
 		}
-		if user.passwordHash == nil && !a.anotherWayIn(linked, name) {
+		another := slices.ContainsFunc(all, func(one account) bool { return one.provider != name && a.opens(one) })
+		// A code is a way in too, once the person has shown that they have the inbox.
+		byCode := a.settings.codeKey != nil && user.fromMail == 1
+		if !another && !byCode {
 			return &refusal{status: 409, code: "last_way_in", message: "This is your only way to sign in. Set a password first."}
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM auth_identity WHERE user_id = $1 AND provider = $2", user.id, name); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM auth_account WHERE user_id = $1 AND provider = $2", user.id, name); err != nil {
 			return err
 		}
 		// No longer what opened anything: a first reset would keep another one linked in its place.
@@ -320,7 +343,7 @@ func (a *Auth) deleteIdentity(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.ExecContext(ctx, "UPDATE auth_user SET auto_link = 0 WHERE id = $1", user.id); err != nil {
 			return err
 		}
-		if err := endEverything(ctx, tx, user.id, who.session.ID); err != nil {
+		if err := a.endEverything(ctx, tx, user.id, who.session.ID); err != nil {
 			return err
 		}
 		made, err = changeToken(ctx, tx, who.session)
@@ -329,15 +352,7 @@ func (a *Auth) deleteIdentity(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	a.sendSession(w, made)
+	a.sendSession(w, r, made)
 	a.mailNotice(user, a.nameOf(name)+" was unlinked from your account.", emails.AdviceReset)
-	return answerOK(w)
-}
-
-// anotherWayIn looks for a linked provider that also works here now.
-func (a *Auth) anotherWayIn(linked []identity, except string) bool {
-	return slices.ContainsFunc(linked, func(one identity) bool {
-		p, _ := a.provider(one.provider)
-		return one.provider != except && p != nil && p.opens(one.id)
-	})
+	return answerJSON(w, 200, withToken(r, map[string]any{"ok": true}, made))
 }

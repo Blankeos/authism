@@ -56,11 +56,27 @@ func (a *Auth) makeCountedLink(ctx context.Context, purpose, email string, userI
 	return token, nil
 }
 
-// findLink looks at a link without using it up.
+// findLink looks at a link without using it up, and says at once when a reset link opens nothing any more.
+// Only at links: the codes in the same table are none.
 func (a *Auth) findLink(ctx context.Context, token string) (*link, error) {
-	return scanLink(a.db.QueryRowContext(ctx,
-		"SELECT purpose, email, user_id FROM auth_token WHERE token_hash = $1 AND expires_at > $2", hashSecret(token), now()))
+	l, err := scanLink(a.db.QueryRowContext(ctx, `
+		SELECT purpose, email, user_id FROM auth_token
+		WHERE token_hash = $1 AND purpose IN ($2, $3, $4) AND expires_at > $5`,
+		hashSecret(token), signUp, resetPassword, changeEmail, now()))
+	if err != nil || l.purpose != resetPassword {
+		return l, err
+	}
+	user, err := scanUser(a.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM auth_user WHERE "+opensWith, l.email, l.userID))
+	if err == nil && user == nil {
+		return nil, invalidToken()
+	}
+	return l, err
 }
+
+// opensWith is the account that a reset link opens. The address must still be the account's: a link to an
+// old inbox opens nothing. While nobody has shown that inbox, any account that has it will do: whoever took
+// the address may have deleted the one the link was made for, and made another.
+const opensWith = "email = $1 AND (id = $2 OR from_mail = 0)"
 
 func (a *Auth) findLinkFor(ctx context.Context, purpose, token string) (*link, error) {
 	l, err := a.findLink(ctx, token)
@@ -75,6 +91,12 @@ func useLink(ctx context.Context, tx *sql.Tx, purpose, token string) error {
 	_, err := scanLink(tx.QueryRowContext(ctx, `
 		DELETE FROM auth_token WHERE token_hash = $1 AND purpose = $2 AND expires_at > $3
 		RETURNING purpose, email, user_id`, hashSecret(token), purpose, now()))
+	return err
+}
+
+// endSignUps ends the other links to an address that has an account now.
+func endSignUps(ctx context.Context, tx *sql.Tx, email string) error {
+	_, err := tx.ExecContext(ctx, "DELETE FROM auth_token WHERE purpose = $1 AND email = $2", signUp, email)
 	return err
 }
 

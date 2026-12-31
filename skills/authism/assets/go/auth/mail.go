@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"errors"
 	"fmt"
 	"mime"
@@ -55,7 +56,7 @@ func (a *Auth) mailReset(email string) {
 	})
 }
 
-func (a *Auth) mailChangeEmail(email, userID string) {
+func (a *Auth) mailChangeEmail(email string, who *signedIn) {
 	a.later("the change-email mail was not sent", func(ctx context.Context) error {
 		taken, err := findUser(ctx, a.db, email)
 		if err != nil {
@@ -64,7 +65,16 @@ func (a *Auth) mailChangeEmail(email, userID string) {
 		if taken != nil {
 			return a.sendTaken(ctx, taken)
 		}
-		token, err := makeLink(ctx, a.db, changeEmail, email, &userID)
+		// Signed out since the answer, by a reset perhaps? Then no link: it would outlive the session.
+		var token string
+		err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+			user, err := hold(ctx, tx, who)
+			if err != nil {
+				return err
+			}
+			token, err = makeLink(ctx, tx, changeEmail, email, &user.id)
+			return err
+		})
 		if err != nil {
 			return err
 		}
@@ -111,6 +121,20 @@ func (a *Auth) sendConfirm(ctx context.Context, user *userRow) error {
 	return a.send(ctx, user.email, emails.ConfirmEmailSubject, emails.ConfirmEmailText(props), emails.RenderConfirmEmail(props))
 }
 
+func (a *Auth) mailCode(email, code string) {
+	a.later("the code was not sent", func(ctx context.Context) error {
+		props := emails.SignInCodeProps{Code: code}
+		return a.send(ctx, email, emails.SignInCodeSubject, emails.SignInCodeText(props), emails.RenderSignInCode(props))
+	})
+}
+
+func (a *Auth) mailInvitation(email, token string) {
+	a.later("the invitation was not sent", func(ctx context.Context) error {
+		props := emails.InvitationProps{URL: a.link("/invitation", token)}
+		return a.send(ctx, email, emails.InvitationSubject, emails.InvitationText(props), emails.RenderInvitation(props))
+	})
+}
+
 // mailNotice tells the owner what changed, in case it wasn't them. An address nobody proved gets
 // none: it may be a stranger's.
 func (a *Auth) mailNotice(user *userRow, what, advice string, linked ...string) {
@@ -138,12 +162,16 @@ func (a *Auth) send(ctx context.Context, to, subject, text, html string) error {
 	}
 	err = s.deliver(ctx, to, message)
 	said, _ := errors.AsType[*textproto.Error](err)
-	// 421 is "too many connections": it may still count one that we just closed.
-	for _, pause := range []time.Duration{100 * time.Millisecond, 500 * time.Millisecond} {
-		if said == nil || said.Code != 421 {
+	// From 400 to 499 means "not now": too many connections, perhaps with one that we just closed.
+	for _, pause := range []time.Duration{0, time.Second, 3 * time.Second} {
+		if said == nil || said.Code < 400 || said.Code > 499 {
 			break
 		}
-		time.Sleep(pause)
+		select {
+		case <-time.After(pause):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		err = s.deliver(ctx, to, message)
 		said, _ = errors.AsType[*textproto.Error](err)
 	}
