@@ -97,12 +97,12 @@ func (a *Auth) deleteSessions(w http.ResponseWriter, r *http.Request) error {
 
 func (a *Auth) deleteSession(w http.ResponseWriter, r *http.Request) error {
 	ctx, id := r.Context(), r.PathValue("id")
+	if err := needIDs(r, "id"); err != nil {
+		return err
+	}
 	who, err := a.needUser(w, r)
 	if err != nil {
 		return err
-	}
-	if !isID(id) {
-		return notFound()
 	}
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if _, err := hold(ctx, tx, who); err != nil {

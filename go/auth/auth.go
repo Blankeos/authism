@@ -249,6 +249,9 @@ type organizationKey struct{}
 // someone who is taken out is out at once. The next handler finds them with UserFrom, and what they are in
 // with OrganizationFrom.
 func (a *Auth) RequireMember(least Role, next http.Handler) http.Handler {
+	if least.rank() < 0 { // a slip in your code, found when the app starts: it would let every member in
+		panic("auth: RequireMember wants auth.Member, auth.Admin or auth.Owner")
+	}
 	return a.let(next, func(w http.ResponseWriter, r *http.Request) (context.Context, error) {
 		if !a.settings.organizations {
 			return nil, methodOff()
