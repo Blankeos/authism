@@ -55,8 +55,7 @@ const COMING_BACK = {
   sign_in_cancelled: "Cancelled. Nothing changed.",
   sign_in_expired: "That took too long, or started in another browser. Try again.",
   sign_in_failed: "That didn't work. Try again.",
-  email_not_verified: "That account's email isn't verified. Verify it there, or sign up with your email.",
-  account_exists: "That email already has an account. Sign in the way you usually do, then link it from your account.",
+  account_exists: "That email already has an account. Sign in the way you usually do, then link this one from your account.",
   confirm_email: "Confirm your email first. We sent you a link.",
   already_linked: "Can't link that one. It belongs to another account, or you have one linked already.",
 }
@@ -70,8 +69,6 @@ function takeError() {
 }
 
 // ---- Pieces --------------------------------------------------------------------------------
-
-const NAMES = { google: "Google", github: "GitHub" }
 
 const field = (label, props) => el("label", {}, label, el("input", { required: true, ...props }))
 const emailField = (label = "Email", value = "") =>
@@ -144,12 +141,11 @@ async function leaveFor(provider, body) {
 }
 
 function providerButtons(methods, returnTo = ACCOUNT) {
-  const on = Object.keys(NAMES).filter((name) => methods[name])
-  if (!on.length) return null
+  if (!methods.providers.length) return null
   const line = saidLine()
   return el("div.stack", {},
     el("div.or", {}, "or"),
-    ...on.map((name) => el("button", { type: "button", onclick: () => leaveFor(name, { return_to: returnTo }).catch((error) => say(line, explain(error), true)) }, `Continue with ${NAMES[name]}`)),
+    ...methods.providers.map(({ id, name }) => el("button", { type: "button", onclick: () => leaveFor(id, { return_to: returnTo }).catch((error) => say(line, explain(error), true)) }, `Continue with ${name}`)),
     line)
 }
 
@@ -257,7 +253,7 @@ async function account(message = "") {
   const { user } = await call("GET", "/session")
   if (!user) return go("/sign-in")
   const [methods, { sessions }] = await Promise.all([call("GET", "/methods"), call("GET", "/sessions")])
-  const showEmail = user.email_confirmed ? user.email : `${user.email} · Not confirmed`
+  const showEmail = !user.email ? "None yet" : user.email_confirmed ? user.email : `${user.email} · Not confirmed`
   const line = saidLine()
   // Going to a provider and back forgets what they were doing, so say what is left to do.
   const back = { "?again": "Signed in again. Now make your change.", "?open-link": "Signed in. Now open the link in your mail again." }[location.search]
@@ -313,16 +309,16 @@ async function account(message = "") {
     return el("div", {}, el("div.row", {}, el("span", {}, el("b", {}, title), detail && el("span.quiet", {}, detail)), button), place)
   }
 
-  const provider = (name) => {
-    const linked = user.providers.includes(name)
-    return el("div.row", {}, el("span", {}, el("b", {}, NAMES[name]), el("span.quiet", {}, linked ? "Linked" : "Not linked")),
+  const provider = ({ id, name }) => {
+    const linked = user.providers.includes(id)
+    return el("div.row", {}, el("span", {}, el("b", {}, name), el("span.quiet", {}, linked ? "Linked" : "Not linked")),
       el("button.small", {
         type: "button",
-        ariaLabel: `${linked ? "Unlink" : "Link"} ${NAMES[name]}`,
+        ariaLabel: `${linked ? "Unlink" : "Link"} ${name}`,
         onclick: act(() => fresh(async () => {
-          if (!linked) return leaveFor(name, { link: true, return_to: ACCOUNT })
-          await call("DELETE", `/identities/${name}`)
-          await account(`${NAMES[name]} unlinked. Other devices are signed out.`)
+          if (!linked) return leaveFor(id, { link: true, return_to: ACCOUNT })
+          await call("DELETE", `/identities/${id}`)
+          await account(`${name} unlinked. Other devices are signed out.`)
         })),
       }, linked ? "Unlink" : "Link"))
   }
@@ -348,15 +344,16 @@ async function account(message = "") {
     error,
     line,
     el("section", { ariaLabel: "Ways to sign in" },
-      methods.mail && editable("Email", showEmail, "Change", (cancel) => form("Send me a link", [emailField("New email")], (typed) => fresh(async () => {
+      methods.mail && editable("Email", showEmail, user.email ? "Change" : "Add", (cancel) => form("Send me a link", [emailField(user.email ? "New email" : "Email")], (typed) => fresh(async () => {
         await call("POST", "/email", typed)
         await account(`Open the link we sent to ${typed.email}.`)
       }), cancel)),
-      editable("Password", user.has_password ? "Set" : "Not set", user.has_password ? "Change" : "Add", (cancel) => form("Save password", [passwordField("New password", "new-password")], (typed) => fresh(async () => {
+      // A password needs an email to go with it.
+      user.email && editable("Password", user.has_password ? "Set" : "Not set", user.has_password ? "Change" : "Add", (cancel) => form("Save password", [passwordField("New password", "new-password")], (typed) => fresh(async () => {
         await call("POST", "/password", typed)
         await account("Password saved. Other devices are signed out.")
       }), cancel)),
-      ...Object.keys(NAMES).filter((name) => methods[name]).map(provider)),
+      ...methods.providers.map(provider)),
     el("section", {},
       el("h2", {}, "Where you're signed in"),
       el("ul", {}, ...sessions.map(session)),

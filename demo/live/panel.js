@@ -29,6 +29,7 @@ const REFUSED = {
   confirm_email: [WAYS, "Right password, but nobody has confirmed this email. A link is on its way."],
   weak_password: [WAYS, "Too easy to guess."],
   invalid_token: [WAYS, "That link is old or already used."],
+  no_email: [WAYS, "A password needs an email to go with it."],
   email_taken: [WAYS, "Someone has that email already."],
   last_way_in: [WAYS, "It's the only way in, so it stays."],
   signed_out: [SESSIONS, "No session, so no further."],
@@ -39,9 +40,8 @@ const CAME_BACK = {
   sign_in_cancelled: "Cancelled there. Nothing changed.",
   sign_in_expired: "Too late, or another browser. Nothing changed.",
   sign_in_failed: "The provider's answer didn't hold up.",
-  email_not_verified: "The provider never checked that email, so it counts for nothing.",
   confirm_email: "Nobody has confirmed that account's email yet. A link is on its way.",
-  account_exists: "Same email, but that proves nothing. Accounts are never joined by themselves.",
+  account_exists: "Same email as an account here, but not enough proof to open it. Sign in first, then link.",
   already_linked: "Already linked elsewhere.",
 }
 
@@ -64,11 +64,14 @@ const WENT = {
   "DELETE /auth/user": [DATABASE, "The account and everything tied to it is deleted.", "Delete account"],
 }
 
+/** The providers' own names, by their id. */
+let names = {}
+
 function meaning(visit) {
   const path = visit.path.split("?")[0]
   const code = visit.got.body?.error?.code
-  const provider = /^\/auth\/(google|github)\//.exec(path)?.[1]
-  const name = provider === "google" ? "Google" : "GitHub"
+  const provider = /^\/auth\/([a-z]+)\/(start|callback)$/.exec(path)?.[1]
+  const name = names[provider] ?? provider
   const known = WENT[`${visit.method} ${path}`]
   let title = known?.[2] ?? path
   let good = known
@@ -83,7 +86,7 @@ function meaning(visit) {
   if (path === "/auth/sign-up" && visit.got.body?.user) good = [DATABASE, "An account and a session, for an email nobody has confirmed."]
   if (path.startsWith("/auth/sessions/")) [title, good] = ["End a session", [DATABASE, "That browser is signed out from now on."]]
   if (path.startsWith("/auth/identities/")) {
-    const which = path.endsWith("google") ? "Google" : "GitHub"
+    const which = names[path.split("/").at(-1)] ?? "it"
     ;[title, good] = [`Unlink ${which}`, [DATABASE, `${which} no longer opens this account.`]]
   }
   if (path === "/auth/session" && visit.status === 200 && !visit.got.body?.user) return { title, reach: SESSIONS, text: "Nobody is signed in." }
@@ -165,7 +168,7 @@ const skipButton = el("button.small", {
     skipped.textContent = res?.ok ? "20 minutes went by. Short waits are over, and sign-ins aren't fresh any more." : "That didn't work."
   },
 }, "Skip 20 minutes")
-const foot = el("p.quiet", {}, "Demo only: Google, GitHub and mail are pretend. Secrets are cut short.")
+const foot = el("p.quiet", {}, "Demo only: providers and mail are pretend. Secrets are cut short.")
 document.querySelector("#live").append(el("div", {}, el("div.top", {}, answeredBy, skipButton, skipped), inbox, cakeBox, what, detail, earlier, foot))
 
 const shorter = (_, value) => (typeof value === "string" && value.length > 60 ? `${value.slice(0, 44)}…` : value)
@@ -264,7 +267,8 @@ function listen() {
   events.onerror = () => (answeredBy.textContent = "The demo stopped. Start it again.")
 }
 
-function start({ run: now, language, history }) {
+function start({ run: now, language, providers, history }) {
+  names = providers
   // Started again with an empty database: nothing on this page is true any more.
   if (run && run !== now) return location.reload()
   answeredBy.textContent = `Answered by ${language}`

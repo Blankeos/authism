@@ -11,7 +11,7 @@ Open http://localhost:4420/sign-up. Ctrl+C stops it and deletes everything.
 |---|---|
 | `site` | The pages: plain HTML, CSS and JavaScript. No framework, no build. Any backend can serve them. |
 | `start.ts` | Starts one backend with an empty database and stands in front of it |
-| `live` | The panel beside the page, and the pretend Google and GitHub |
+| `live` | The panel beside the page, and the page of the pretend providers |
 
 The cake shows how deep a request went. When something says no, it shows which layer did.
 
@@ -19,7 +19,9 @@ The cake shows how deep a request went. When something says no, it shows which l
 
 - Sign up, open the mail beside the page, and try `password123` before a good password.
 - Sign in with a wrong password six times.
-- Continue with Google as someone whose email already has an account.
+- Sign up as `alex@example.com`, then continue with GitHub as Alex: it opens the same account and a mail says so. Google doesn't, because it is sure only of its own addresses.
+- Continue with Roblox, which never tells an email.
+- Show others: `DEMO_PROVIDERS=apple,microsoft,discord`, or `all`.
 - Ask to reset an email that has no account: the page says the same, and no mail comes.
 - Sign in from a private window too, then change your password in the first.
 - Start it with `AUTH_CONFIRM_EMAIL=off` and sign up without a mail.
