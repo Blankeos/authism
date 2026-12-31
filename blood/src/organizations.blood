@@ -101,6 +101,8 @@ pub fn route_organization(s: Settings, v: Visit, method: str, parts: Vec<str>, m
     if !s.organizations { fail No { why: .MethodOff } }
     let id = if parts.len() > 3 { parts[3].clone() } else { "" }
     let one = if parts.len() > 5 { parts[5].clone() } else { "" }
+    // What can't be an id is nobody's, so there is no need to sign in to hear that.
+    if parts[2] == "organizations" { for at in [3u64, 5] { if parts.len() > at && !is_id(parts[at]) { fail No { why: .NotFound } } } }
     let shape = match parts.len() {
         3 => parts[2].clone(),
         4 => if parts[2] == "invitation" { "invitation/$id" } else { "organizations/:id" },

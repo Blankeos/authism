@@ -129,14 +129,15 @@ pub fn sign_in(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response nee
     }
 }
 
-/// `POST /auth/sign-out`. Their row first, as in every change to someone's sessions.
+/// `POST /auth/sign-out`. Their row first, as in every change to someone's sessions. The session is looked up
+/// before that wait and ended by its id: an unlink under way gives it another token.
 pub fn sign_out(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
-    if v.session is .Some(token) {
-        let _ = sql.tx_write(|mut tx: sql.Tx| -> bool {
+    let hash = hash_secret(v.session ?? "")
+    if sql"SELECT * FROM auth_session WHERE token_hash = $hash".query_opt<Session>()? is .Some(session) {
+        let _ = sql.tx_write(|mut tx: sql.Tx| -> i64 {
             provide { sql.InTx(tx.id()) } {
-                let _ = sql"UPDATE auth_user SET updated_at = ${now()} WHERE id = (SELECT user_id FROM auth_session WHERE token_hash = ${hash_secret(token)})".exec()?
-                end_this(v)?
-                true
+                let _ = sql"UPDATE auth_user SET updated_at = ${now()} WHERE id = ${session.user_id}".exec()?
+                sql"DELETE FROM auth_session WHERE id = ${session.id}".exec()?
             }
         })?
     }
@@ -208,6 +209,7 @@ pub fn list_sessions(s: Settings, v: Visit, mut cookies: Cookies) -> http.Respon
 
 /// `DELETE /auth/sessions/:id`. Someone else's is as unknown as one that never was.
 pub fn end_session(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    if !is_id(id) { fail No { why: .NotFound } }
     let who = need_user(s, v, mut cookies)?
     let _ = sql.tx_write(|mut tx: sql.Tx| -> bool {
         provide { sql.InTx(tx.id()) } {
