@@ -3,6 +3,8 @@ title: JavaScript
 description: TypeScript on Bun, with Hono and Kysely, for PostgreSQL and SQLite.
 ---
 
+**You can build this with the web framework and the ORM or query builder you like, or none at all. We just chose Hono, Bun, Kysely and PostgreSQL.** The spec is what matters. [Use your own](/javascript#with-your-own-framework-or-orm).
+
 TypeScript on [Bun](https://bun.sh), with Hono for the routes and Kysely for the database. Works with PostgreSQL and SQLite. No build step, and no frontend framework.
 
 ## Install
@@ -14,7 +16,7 @@ bun add hono kysely kysely-postgres-js postgres nodemailer @node-rs/argon2
 bun add -d @types/bun @types/nodemailer
 ```
 
-TypeScript needs `"module": "esnext"` and `"moduleResolution": "bundler"`.
+TypeScript needs `"module": "esnext"` and `"moduleResolution": "bundler"`. If it lists its `lib`, `dom` needs `dom.iterable` and `dom.asynciterable` beside it.
 
 ## Make the tables
 
@@ -65,7 +67,76 @@ process.once("SIGTERM", async () => {
 
 `Bun.serve` replaces an `export default { fetch }` you may have. Keep the `address` line: it is how the limits tell people apart. Mails go out after the answer: `finish` waits for the last ones when a new version replaces the old.
 
-**An app that isn't Hono** keeps its own server and puts the code above in a small Hono app beside it. Hand it every request whose path starts with `/auth/`, and the endpoints that need a signed-in user: `needUser` and `sameSiteOnly` only work inside Hono. `app.fetch(request, { address })` takes a standard `Request` and returns a `Response`.
+## With your own framework or ORM
+
+Leave out `hono`, `kysely` and `kysely-postgres-js`, and put what the app uses in their place. Copy the folder, then change only these, file by file, with the original beside you:
+
+| What | Where |
+|---|---|
+| Hono | `index.ts` `http.ts` `sessions.ts` and `routes-*.ts` |
+| Kysely | `db.ts`, and the queries in `sessions.ts` `limits.ts` `links.ts` `mail.ts` `index.ts` and `routes-*.ts` |
+
+The rest has neither. Keep everything that isn't a call to a library: the order of the checks, what is inside each transaction, the conditions of each query, the status codes and the headers. Then [run the tests](/testing): they don't care what is underneath.
+
+Where others went wrong first:
+
+- An address with a broken `%` in it, such as `/auth/sessions/%ff`, answers 404, not 500. Some frameworks fail on it before your code runs.
+- Some servers give a `DELETE` without a body an empty one. Don't ask for JSON then.
+- `better-sqlite3` runs a transaction without `await`: hash passwords before it starts.
+- An error from the database may hold the values of the query. Don't log those.
+
+## On Node
+
+The code is written for Bun, and three things differ on Node. The snippets keep Hono and Kysely; in an app with others, only the ideas carry over. The shared tests pass there too, on SQLite, with these changes.
+
+1. **SQLite.** `bun add` becomes `npm install`, and at the end of `src/auth/db.ts` your own driver replaces Bun's. PostgreSQL needs no change.
+
+   ```ts title="src/auth/db.ts"
+   const { default: Database } = await import("better-sqlite3")
+   const file = new Database(url.slice("file:".length))
+   file.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL")
+   return new SqliteDialect({ database: file })
+   ```
+
+   `setup.ts` reads its file with `readFile` from `node:fs/promises`. When it runs as `prestart`, and only makes what isn't there, `npm start` stays the only command.
+2. **TypeScript.** Unless the app has a bundler, start it with [tsx](https://tsx.is): `node --env-file-if-exists=.env --import tsx src/server.js`.
+3. **The server.** `@hono/node-server` stands in for `Bun.serve`. Beside a server of another kind, before any body parser:
+
+   ```js title="src/server.js"
+   import { getRequestListener } from "@hono/node-server"
+
+   // `api` is the Hono app from above.
+   const toAuth = getRequestListener((request, { incoming }) => {
+     // Node gives a DELETE without a body an empty one, and the auth would ask for JSON.
+     const empty = !incoming.headers["transfer-encoding"] && !Number(incoming.headers["content-length"] ?? 0)
+     if (empty && request.method !== "GET" && request.method !== "HEAD")
+       request = new Request(request.url, { method: request.method, headers: request.headers })
+     return api.fetch(request, { address: incoming.socket.remoteAddress })
+   })
+   app.use((req, res, next) => (req.path.startsWith("/auth/") ? toAuth(req, res) : next()))
+   ```
+
+### Next.js
+
+`/auth` lives in route handlers, `app/auth/[...path]/route.ts`, as in [your own framework](/javascript#with-your-own-framework-or-orm). But they can't see the connection's address, and without it everyone shares one limit. So a small server starts Next and tells them. It also means the app can't run on serverless hosting such as Vercel:
+
+```js title="server.mjs"
+import { createServer } from "node:http"
+import next from "next"
+
+const port = Number(process.env.PORT || 3000)
+const server = createServer()
+const web = next({ dev: process.env.NODE_ENV !== "production", hostname: "localhost", port, httpServer: server })
+const page = web.getRequestHandler()
+await web.prepare()
+server.on("request", (req, res) => {
+  req.headers["x-authism-address"] = req.socket.remoteAddress ?? "" // always replaced: anyone can send this header
+  void page(req, res)
+})
+server.listen(port, process.env.HOST || "127.0.0.1")
+```
+
+`npm run dev` and `npm start` run that file instead of `next`, `start` with `NODE_ENV=production`. Started any other way, that header is whatever the visitor claims, so don't. The [page headers](/frontend#headers) need a nonce for Next's own scripts: make it in `proxy.ts`. While developing, Next also needs `'unsafe-eval'` for scripts and `'unsafe-inline'` for styles. Run the tests on a build, because `next dev` runs only once per folder.
 
 ## Your own tables
 

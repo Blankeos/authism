@@ -3,11 +3,21 @@ title: Test your app
 description: Run the shared tests against your own app, and read the result.
 ---
 
+Your agent runs these when it adds Authism. To run them again, say:
+
+```text
+Run the Authism tests against this app
+```
+
+A single command for it is on its way. Until then, this is what the agent does.
+
+## How it works
+
 One set of tests for every language. It starts your server with an empty database, plays the browser, every provider and the mail server, attacks it over HTTP, and looks into the database. It knows nothing about your code.
 
 ## Run it
 
-From the [`suite`](https://github.com/Blankeos/authism/tree/main/suite) folder. It needs [Bun](https://bun.sh) and nothing to install.
+From the [`suite`](https://github.com/Blankeos/authism/tree/main/suite) folder. It needs [Bun](https://bun.sh) and nothing to install. Without Bun, `npx -y bun run.ts` does the same.
 
 ```sh
 AUTHISM_CMD="bun src/server.ts" AUTHISM_DIR=/path/to/your/app bun run.ts
@@ -23,6 +33,12 @@ Add part of a file name to run less: `bun run.ts reset`.
 | `AUTHISM_AT_ONCE` | How many files run side by side. Default 4. |
 | `AUTHISM_ORGANIZATIONS` | `on` when your server has [organizations](/spec/organizations). Otherwise those tests are skipped. |
 | `AUTHISM_LIST` | Set it to see every test, not only failures. |
+
+## When your app has only some providers
+
+The tests sign in with every provider, so they need the whole [`providers.json`](https://github.com/Blankeos/authism/blob/main/data/providers.json). An app keeps only the ones it uses. So run them on a throwaway copy of the app with the whole file put back, and built again: the code is the same, only that list differs.
+
+Run on the app as it is, the tests for missing providers fail, and so do those that use one along the way. With none, that is most of the tests; with Google and GitHub, about a third. It doesn't mean your app is broken, and it isn't a pass.
 
 ## What your app must do
 
@@ -44,7 +60,7 @@ Tests that need other settings are skipped, and output isn't searched for secret
 
 ## Read the result
 
-A pass means these checks pass, no more: see [what it does not cover](/not-covered). When one fails, the [spec](/spec) is right and the code is wrong. Never loosen a test to get past it.
+A pass means these checks pass, no more: see [what it does not cover](/not-covered). When one fails, the [spec](/spec) is right and the code is wrong. Never loosen a test to get past it. A few measure time, and can fail on a busy machine: run that file again by itself before you believe it, or set `AUTHISM_AT_ONCE=1`.
 
 ## Do the tests notice?
 

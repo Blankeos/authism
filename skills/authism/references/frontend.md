@@ -11,7 +11,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 | `/sign-up/finish`, `/reset-password/finish` | Read `token` after the `#`, then remove it from the address bar. Ask `/auth/link` which address it is for and show it. Act only when the person presses the button. |
 | `/change-email/finish` | The same, signed in. When signed out, send them to sign in and come back with the token. |
 | `/invitation` | Only with [organizations](../references/organizations.md). Reads `token` like the others and asks `/auth/invitation` what it is for. When nobody is signed in with that address, has them sign in or up first, keeping the token. Joins when the person presses the button. |
-| `/account`, or any path you like | Password, email (which may be missing), linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `redirect_url` set to this page: without it the person lands on `/`. When you copy the demo's pages, change `ACCOUNT` at the top of `app.js`. |
+| `/account`, or any path you like | Password, email (which may be missing), linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `redirect_url` set to this page: without it the person lands on `/`. When you copy the demo's pages, set `ACCOUNT` and `HOME`, where signing in ends up, at the top of `app.js`. |
 
 ## Calling
 
@@ -35,7 +35,7 @@ Decide on `error.code`, never on `message`.
 
 ## Providers
 
-Show a button for each entry of `providers` in `/auth/methods`: its `name`, and its `id` for the address. It is a plain link:
+Show a button for each entry of `providers` in `/auth/methods`, and nothing when it is empty: its `name`, and its `id` for the address. It is a plain link:
 
 ```html
 <a href="/auth/sign-in/google?redirect_url=/inbox">Continue with Google</a>
@@ -65,10 +65,12 @@ X-Content-Type-Options: nosniff
 
 The first also stops inline scripts and styles: move them into files. Loosen it only for what the app really loads.
 
+A page with a plain HTML form that posts by itself needs `Referrer-Policy: same-origin` instead. With `no-referrer` the browser sends `Origin: null`, and the cross-site check refuses the app's own form. Keep `no-referrer` on the pages whose address holds a token.
+
 ## Passwords
 
 Offer to show what is typed, let people paste, use `autocomplete="username"`, `"current-password"` and `"new-password"`, and send `password.normalize("NFC")`.
 
 ## Your own endpoints
 
-They find the user with the same session check, and those that change things need the same cross-site check as `/auth`.
+They find the user with the same session check, and those that change things need the same cross-site check as `/auth`. Both answer with an error as JSON: a page that the server makes sends signed-out people to `/sign-in` itself.

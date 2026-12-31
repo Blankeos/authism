@@ -1,25 +1,42 @@
 ---
 title: Providers
-description: 34 providers that need only settings, which ones prove an email and link by themselves, and how each was checked.
+description: Google, GitHub and 32 others to pick from, and how to add one. Which ones prove an email, and how each was checked.
 ---
 
-Set a provider's id and secret, and it is on. No code: every one is an entry in [one file](/spec/provider-data).
+Google, GitHub, Apple, Discord and 30 others to pick from. A new app starts with email, password and Google. Adding another is just asking your agent:
+
+```text
+Add Discord sign-in using https://github.com/Blankeos/authism
+```
+
+## Turn one on
+
+1. **Paste its entry**, unchanged, from [`data/providers.json`](https://github.com/Blankeos/authism/blob/main/data/providers.json) into the `providers.json` in the app's auth folder. Leave the others there alone. Settings for a provider that isn't in there do nothing.
+2. **Add its button** to the sign-in, sign-up and account pages. Pages that draw a button for each one that `/auth/methods` names have it already.
+3. **Name its keys**, `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`, in `.env` and `.env.example`, empty until the person has them, and wherever the app's README lists them. A few providers need more: [the list](/provider-list#the-list) says which. `AUTH_URL` is needed once they are filled in: until then its line can stay commented out.
+4. **Say which callback to register** at the provider: `AUTH_URL/auth/sign-in/<id>/callback`, such as `https://app.example.com/auth/sign-in/google/callback`.
+5. **Run the tests** [with the whole list](/testing#when-your-app-has-only-some-providers), then start the app. `/auth/methods` names the provider once its keys are set, and not before.
+6. **Sign in with it once.** The entries were checked against the providers' docs, not with real keys.
 
 ```sh title=".env"
 AUTH_URL=https://app.example.com
-DISCORD_CLIENT_ID=…
-DISCORD_CLIENT_SECRET=…
+GOOGLE_CLIENT_ID=…
+GOOGLE_CLIENT_SECRET=…
 ```
 
-Register `AUTH_URL/auth/sign-in/<id>/callback` as the callback, such as `https://app.example.com/auth/sign-in/discord/callback`. Unless the table says otherwise, the variables are `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`.
+Someone whose account has the same email comes into that account, when the provider [proves the address](/provider-list#the-list). Several don't: their people start without an email. `AUTH_LINK_BY_EMAIL=off` turns that off: then they sign in first and link it themselves.
 
 ## How far to trust this list
+
+Every provider is an entry in [one file](/spec/provider-data).
 
 - **Checked** is the day its entry was read against the provider's own docs. **Tried** is whether someone has signed in with real keys. Nobody has, for any of them. Until you do, expect to find something.
 - Try each one you switch on, and tell us with an [issue](https://github.com/Blankeos/authism/issues) what happened.
 - Providers change their addresses. When one stops working, compare its entry with its docs first.
 
 ## The list
+
+Unless the table says otherwise, the settings are `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`.
 
 **Proves the email** says when the provider's word is good enough. Then the account has that email, and one that has it already is [linked by itself](/spec/providers#who-comes-in). Everybody else can sign in too, but their account has no email until they [confirm one](/frontend#accounts-without-an-email).
 
