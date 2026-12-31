@@ -1,0 +1,125 @@
+// What every request passes before anything else, and what every answer looks like.
+import type { Context, MiddlewareHandler } from "hono"
+import { isIP } from "node:net"
+import { settings } from "./settings"
+
+/** `address` is the connection's own, handed over by the server. */
+export type Env = { Bindings: { address?: string } }
+export type Ctx = Context<Env>
+
+/** Throw one anywhere; the person gets its code and message. */
+export class Refusal extends Error {
+  constructor(
+    public status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 429,
+    public code: string,
+    message: string,
+    public headers: Record<string, string> = {},
+  ) {
+    super(message)
+  }
+}
+
+export function answerError(error: Error, c: Ctx) {
+  if (error instanceof Refusal)
+    return c.json({ error: { code: error.code, message: error.message } }, error.status, error.headers)
+  report("a request failed", error)
+  return c.json({ error: { code: "internal", message: "Something went wrong. Try again." } }, 500)
+}
+
+/** Only the kind and message: never a body, a query's values or a header. */
+export function report(what: string, error: unknown) {
+  console.error(`auth: ${what}: ${error instanceof Error ? `${error.name}: ${error.message}` : "unknown"}`)
+}
+
+/** Work that happens after the answer, so nobody can time it. */
+export function afterAnswering(what: string, work: () => Promise<unknown>) {
+  setTimeout(() => work().catch((error) => report(what, error)), 0)
+}
+
+/** Refuses changes that another site asks for. Put it on your own endpoints too. */
+export const sameSiteOnly: MiddlewareHandler<Env> = async (c, next) => {
+  if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+    const origin = c.req.header("origin")
+    const site = c.req.header("sec-fetch-site")
+    if ((origin !== undefined && origin !== settings.url) || (site !== undefined && site !== "same-origin" && site !== "none"))
+      throw new Refusal(403, "cross_site", "This request came from another site.")
+  }
+  await next()
+}
+
+const LARGEST_BODY = 16 * 1024
+
+/** The body's named strings. A name ending in ? may be left out, and is null then. */
+export async function readFields<const N extends string>(c: Ctx, ...names: N[]) {
+  const body = await readJson(c)
+  const fields: Record<string, string | null> = {}
+  for (const asked of names) {
+    const name = asked.replace("?", "")
+    const value = body[name] ?? null
+    if (value === null ? !asked.endsWith("?") : typeof value !== "string" || value.includes("\0")) throw badRequest()
+    fields[name] = value as string | null
+  }
+  return fields as { [K in N as K extends `${infer Name}?` ? Name : K]: K extends `${string}?` ? string | null : string }
+}
+
+export const badRequest = () => new Refusal(400, "invalid_request", "This request is not in the right form.")
+
+export async function readJson(c: Ctx): Promise<Record<string, unknown>> {
+  const stream = c.req.raw.body
+  if (!stream) return {}
+  const type = c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase()
+  if (type !== "application/json") throw new Refusal(415, "not_json", "Send JSON.")
+  const bytes = await readAtMost(stream, LARGEST_BODY)
+  if (!bytes) throw new Refusal(413, "too_large", "This request is too large.")
+  let value: unknown
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
+  } catch {
+    throw badRequest()
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw badRequest()
+  return value as Record<string, unknown>
+}
+
+/** Everything in the stream, or null as soon as it is more than `most`, whatever it said about its size. */
+export async function readAtMost(stream: ReadableStream<Uint8Array>, most: number): Promise<Uint8Array | null> {
+  const pieces: Uint8Array[] = []
+  let size = 0
+  for await (const piece of stream) {
+    size += piece.byteLength
+    if (size > most) return null
+    pieces.push(piece)
+  }
+  return Buffer.concat(pieces)
+}
+
+/** Who is asking: the connection's address, or what your own proxies say, counted from the right. */
+export function addressOf(c: Ctx): string {
+  const own = plainAddress(c.env.address) ?? "unknown"
+  if (settings.trustedProxies === 0) return own
+  const forwarded = (c.req.header("x-forwarded-for") ?? "").split(",")
+  return plainAddress(forwarded.at(-settings.trustedProxies)?.trim()) ?? own
+}
+
+/** The address in one spelling, with IPv4 written as IPv6 turned back into IPv4. */
+function plainAddress(address: string | undefined): string | null {
+  if (!address) return null
+  if (isIP(address) === 4) return address
+  const [bare = ""] = address.split("%")
+  if (isIP(bare) !== 6) return null
+  const short = new URL(`http://[${bare}]`).hostname.slice(1, -1)
+  const mapped = /^::ffff:([0-9a-f]+):([0-9a-f]+)$/.exec(short)
+  if (!mapped) return short
+  const [high, low] = [parseInt(mapped[1]!, 16), parseInt(mapped[2]!, 16)]
+  return [high >> 8, high & 255, low >> 8, low & 255].join(".")
+}
+
+/** One home or server usually holds a whole /64 of IPv6, so it counts as one. */
+export function networkOf(address: string): string {
+  if (!address.includes(":")) return address
+  const [left = "", right] = address.split("::")
+  const start = left ? left.split(":") : []
+  const end = right ? right.split(":") : []
+  const groups = right === undefined ? start : [...start, ...Array(8 - start.length - end.length).fill("0"), ...end]
+  return `${groups.slice(0, 4).join(":")}::/64`
+}

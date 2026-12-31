@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "esnext", "module": "esnext", "moduleResolution": "bundler",
+    "strict": true, "noUncheckedIndexedAccess": true, "noUnusedLocals": true,
+    "noEmit": true, "skipLibCheck": true, "types": ["bun"]
+  },
+  "include": ["src"]
+}
