@@ -69,6 +69,11 @@ pub fn picture(address: &str) -> Option<String> {
     fine.then(|| url.into())
 }
 
+/// Whether it could be an id of ours, from a path. PostgreSQL can't even look for a NUL.
+pub fn is_id(text: &str) -> bool {
+    (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
 /// Whether a path stays in this app. `//evil.example` and `/\evil.example` don't.
 pub fn is_own_path(path: &str) -> bool {
     path.starts_with('/')
