@@ -80,7 +80,12 @@ export class App {
   base = ""
   /** What the server believes its address is. */
   origin = ""
-  output = ""
+  /** What the server has printed. */
+  get output() {
+    if (RUNNING) throw new NotChecked("reads what the app prints, which this run can't see")
+    return this.printed
+  }
+  private printed = ""
   private secrets = new Set<string>()
   private env: Env = {}
   private process?: Bun.Subprocess<"ignore", "pipe", "pipe">
@@ -120,7 +125,7 @@ export class App {
 
   private async collect(log: ReadableStreamDefaultReader<Uint8Array>) {
     const decoder = new TextDecoder()
-    for (let part = await log.read(); !part.done; part = await log.read()) this.output += decoder.decode(part.value, { stream: true })
+    for (let part = await log.read(); !part.done; part = await log.read()) this.printed += decoder.decode(part.value, { stream: true })
   }
 
   /** Nobody reads what it prints any more, as when the program that kept its log ended. */
@@ -154,7 +159,7 @@ export class App {
   }
 
   leaked() {
-    return [...this.secrets, ...this.providers.secrets].filter((s) => this.output.includes(s))
+    return [...this.secrets, ...this.providers.secrets].filter((s) => this.printed.includes(s))
   }
 
   /** Every change of this kind to this table fails while `work` runs, as when the database is in trouble. */
@@ -199,7 +204,8 @@ export class App {
     await this.tables?.close()
     await this.dropDatabase()
     const next = await newDatabase([])
-    Object.assign(this, { tables: next.db, dropDatabase: next.drop, folder: next.folder, output: "" })
+    Object.assign(this, { tables: next.db, dropDatabase: next.drop, folder: next.folder })
+    this.printed = ""
     this.run({ ...this.env, DATABASE_URL: next.url, THROWAWAY: next.folder })
     await this.ready()
   }
@@ -319,7 +325,7 @@ export class Browser {
     const url = new URL(path, this.app.origin)
     const res = await fetch(this.app.base + url.pathname + url.search, { method, headers, body, redirect: "manual" })
     const text = await res.text()
-    if (res.status >= 500 && AUTHISM) throw new Error(`${method} ${path} answered ${res.status}: ${text}\n${this.app.output.slice(-2000)}`)
+    if (res.status >= 500 && AUTHISM) throw new Error(`${method} ${path} answered ${res.status}: ${text}\n${RUNNING ? "" : this.app.output.slice(-2000)}`)
     const cookies = res.headers.getSetCookie().map(parseCookie)
     for (const cookie of cookies) {
       if (cookie.attributes["max-age"] === "0" || cookie.value === "") this.jar.delete(cookie.name)
@@ -546,6 +552,9 @@ export async function startApp(changes: Env = {}): Promise<App> {
 
 /** Level 2 is tested only when you say that your server has it. */
 export const withOrganizations = process.env.AUTHISM_ORGANIZATIONS === "on"
+
+/** SQLite has one writer at a time, so some races can't happen there. */
+export const onSqlite = RUNNING ? process.env.DATABASE_URL?.startsWith("file:") !== false : DATABASE === "sqlite"
 
 /** True when a test needs to start its own server, and there is only a running one. */
 export const onlyRunning = Boolean(RUNNING)

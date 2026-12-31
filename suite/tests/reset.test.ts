@@ -1,5 +1,5 @@
 import { expect, test } from "../lib/check"
-import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp } from "../lib/harness"
+import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp, onSqlite } from "../lib/harness"
 import { ONE, called } from "../lib/providers"
 
 const app = await startApp()
@@ -131,7 +131,7 @@ test("whoever holds a stolen session cannot change the password just after a res
 })
 
 // SQLite has one writer at a time: the request itself waits, and then there is no account.
-test.skipIf(app.db.options.adapter === "sqlite")("deleting the account at that moment doesn't stop the mail", async () => {
+test.skipIf(onSqlite)("deleting the account at that moment doesn't stop the mail", async () => {
   const { email, id } = await app.member()
   const since = app.mail.mails.length
   const asked = await app.during((tx) => tx`DELETE FROM auth_user WHERE id = ${id}`, () => app.browser().post("/auth/reset-password", { email }))

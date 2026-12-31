@@ -255,11 +255,8 @@ async function init(argv: string[]) {
 
 /** For an app that runs already: what it must be started with, so that its mail and providers are the pretend ones. */
 async function env() {
-  process.env.AUTHISM_CONFIG = JSON.stringify(read(process.cwd()) ?? {})
-  process.env.AUTHISM_PROVIDERS = (read(process.cwd())?.providers ?? []).join(",")
-  const { attachSettings } = await import("./lib/harness")
-  for (const [name, value] of Object.entries(attachSettings())) if (value !== undefined) console.log(`export ${name}='${value}'`)
-  return 0
+  const folder = process.cwd()
+  return Bun.spawn([process.execPath, join(import.meta.dir, "lib/env.ts")], { env: settingsFor(read(folder) ?? {}, folder), stdout: "inherit", stderr: "inherit" }).exited
 }
 
 try {

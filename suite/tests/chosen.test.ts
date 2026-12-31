@@ -1,6 +1,6 @@
 // An app keeps only the providers it chose, perhaps none. This starts it with the settings of all of them.
 import { expect, test } from "../lib/check"
-import { OTHER_PASSWORD, newId, startApp } from "../lib/harness"
+import { OTHER_PASSWORD, newId, onlyRunning, startApp } from "../lib/harness"
 import { ALL, PROVIDERS, providerSettings } from "../lib/providers"
 
 const chosen = Object.keys(PROVIDERS)
@@ -11,7 +11,7 @@ const left = Object.keys(ALL).find((name) => ![...chosen, ...more].includes(name
 const { AUTH_TEST_PROVIDERS, ...all } = providerSettings("", ALL)
 const app = await startApp(all)
 
-test("only the chosen providers are there", async () => {
+test.skipIf(onlyRunning)("only the chosen providers are there", async () => {
   const { browser } = await app.member()
   const { providers } = (await browser.get("/auth/methods")).body
   expect(providers.filter((one: any) => !more.includes(one.id))).toEqual(chosen.map((id) => ({ id, name: PROVIDERS[id]!.name })))

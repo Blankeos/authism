@@ -1,5 +1,5 @@
 import { describe, expect, test } from "../lib/check"
-import { type Answer, OTHER_PASSWORD, PASSWORD, newEmail, linkIn, newId, onlyRunning, startApp } from "../lib/harness"
+import { type Answer, OTHER_PASSWORD, PASSWORD, newEmail, linkIn, newId, onlyRunning, startApp, onSqlite } from "../lib/harness"
 import { ANY, ONE, PROVIDERS, SURE, called, moved, need } from "../lib/providers"
 
 const app = await startApp()
@@ -486,7 +486,7 @@ describe("linking from the account page", () => {
 })
 
 // SQLite writes one at a time, so nothing can come in between there.
-test.skipIf(app.db.options.adapter === "sqlite")("a link removed while its provider is coming back opens nothing", async () => {
+test.skipIf(onSqlite)("a link removed while its provider is coming back opens nothing", async () => {
   const person = { id: newId(), email: newEmail() }
   const { browser, id } = await app.member()
   await app.through(browser, ANY, person, { link: true })
