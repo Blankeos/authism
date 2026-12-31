@@ -22,7 +22,7 @@ It is only a backend. Pages are the app's own, in whatever it already uses.
 4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
 5. **Set the environment**: `AUTH_URL` and `DATABASE_URL` to start. [Settings](references/settings.md) has the rest. Behind a proxy, set `AUTH_TRUSTED_PROXIES` to how many there are. Too low and everyone shares one limit; too high and anyone can pretend to be anyone.
 6. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
-7. **Bring the pages** in [Your frontend](references/frontend.md), made with whatever the app uses. [`example/index.html`](assets/example/index.html) shows every call.
+7. **Bring the pages** in [Your frontend](references/frontend.md), made with whatever the app uses. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
 8. **Run the tests** [against the app](references/testing.md). Say what passed, what failed, and what was not run.
 <!-- end -->
 
@@ -36,7 +36,8 @@ Read the docs named here from `references/`, and copy the tables and the tests f
 3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `limits`, `settings`, `token`.
 4. **Run them on every database you support.** PostgreSQL finds races and deadlocks that SQLite can't.
 5. **Check by hand** every line marked ◦.
-6. **Break your code on purpose**, as [`breaks.ts`](assets/javascript/breaks.ts) does, and see that the tests notice.
+6. **Add one line** to `LANGUAGES` in [`demo/start.ts`](https://github.com/Blankeos/authism/blob/main/demo/start.ts), and go through the demo with it.
+7. **Break your code on purpose**, as [`breaks.ts`](assets/javascript/breaks.ts) does, and see that the tests notice.
 <!-- end -->
 
 ## Run the tests

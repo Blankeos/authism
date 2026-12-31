@@ -13,7 +13,7 @@ Authism is code to copy, not a package to install. The code and its rules are yo
 4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
 5. **Set the environment**: `AUTH_URL` and `DATABASE_URL` to start. [Settings](/spec/settings) has the rest. Behind a proxy, set `AUTH_TRUSTED_PROXIES` to how many there are. Too low and everyone shares one limit; too high and anyone can pretend to be anyone.
 6. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
-7. **Bring the pages** in [Your frontend](/frontend), made with whatever the app uses. [`example/index.html`](https://github.com/Blankeos/authism/blob/main/example/index.html) shows every call.
+7. **Bring the pages** in [Your frontend](/frontend), made with whatever the app uses. [`demo/site/app.js`](https://github.com/Blankeos/authism/blob/main/demo/site/app.js) shows every call.
 8. **Run the tests** [against the app](/testing). Say what passed, what failed, and what was not run.
 
 ## Google and GitHub

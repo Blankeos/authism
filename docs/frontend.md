@@ -3,7 +3,7 @@ title: Your frontend
 description: The pages you bring, what they send, and what to do with each answer.
 ---
 
-Authism is a backend. Any frontend works, in any framework or none: it calls the [endpoints](/spec/endpoints) and brings these pages. [`example/index.html`](https://github.com/Blankeos/authism/blob/main/example/index.html) does all of it in one plain file.
+Authism is a backend. Any frontend works, in any framework or none: it calls the [endpoints](/spec/endpoints) and brings these pages. [`demo/site`](https://github.com/Blankeos/authism/tree/main/demo/site) does all of it in plain files, which any backend can serve: a file when its name matches, `index.html` for every other path outside `/auth`.
 
 ## The pages
 
@@ -25,7 +25,7 @@ Decide on `error.code`, never on `message`.
 | When you get | Do |
 |---|---|
 | `signed_out` | Go to `/sign-in`. |
-| `sign_in_again` | Ask them to sign in again, with their password or their provider, then repeat what they were doing. |
+| `sign_in_again` | Ask them to sign in again, with their password or their provider, check that it is still the same account, then repeat what they were doing. |
 | `invalid_token` | Say the link is old or already used, and offer a new one. |
 | `too_many_requests` | Say how long to wait, from `Retry-After`. |
 | `account_exists` | Say that address already has an account: sign in the usual way, then link the provider in the account settings. |

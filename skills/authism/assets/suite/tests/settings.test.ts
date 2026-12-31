@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { PASSWORD, linkIn, newEmail, onlyRunning, startApp, tryToStart } from "../lib/harness"
 
+/** An app on https, where pretend providers are not allowed. */
+const HTTPS = { AUTH_URL: "https://app.example.com", GOOGLE_ISSUER: undefined, GITHUB_URL: undefined, GITHUB_API_URL: undefined }
+
 describe.skipIf(onlyRunning)("settings", () => {
   test("half a setting, or a dangerous one, stops the server and is named", async () => {
     const wrong: [string, Record<string, string | undefined>][] = [
@@ -20,6 +23,8 @@ describe.skipIf(onlyRunning)("settings", () => {
       ["SMTP_TLS", { SMTP_TLS: "maybe" }],
       ["GOOGLE_ISSUER", { GOOGLE_ISSUER: "https://evil.example" }],
       ["GITHUB_API_URL", { GITHUB_API_URL: "http://127.0.0.1.evil.example/api" }],
+      ["GOOGLE_ISSUER", { ...HTTPS, GOOGLE_ISSUER: "http://127.0.0.1:1" }],
+      ["GITHUB_URL", { ...HTTPS, GITHUB_URL: "http://127.0.0.1:1" }],
       ["AUTH_TRUSTED_PROXIES", { AUTH_TRUSTED_PROXIES: "yes" }],
       ["AUTH_TOKEN_KEY", { AUTH_TOKEN_KEY: "c2hvcnQ=" }],
       ["AUTH_TOKEN_AUDIENCE", { AUTH_TOKEN_AUDIENCE: undefined }],
@@ -34,7 +39,7 @@ describe.skipIf(onlyRunning)("settings", () => {
   })
 
   test("over https the cookies are locked to this one address", async () => {
-    const app = await startApp({ AUTH_URL: "https://app.example.com" })
+    const app = await startApp(HTTPS)
     const { browser, email } = await app.member()
     const answer = await browser.signIn(email)
     const cookie = answer.cookies.find((c) => c.value)!
@@ -62,7 +67,7 @@ describe.skipIf(onlyRunning)("settings", () => {
 
   test("what is not set up is off, and says so", async () => {
     const off = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "SMTP_HOST", "SMTP_PORT", "SMTP_TLS", "SMTP_FROM", "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE"]
-    const app = await startApp({ AUTH_URL: "https://app.example.com", ...Object.fromEntries(off.map((k) => [k, undefined])) })
+    const app = await startApp({ ...HTTPS, ...Object.fromEntries(off.map((k) => [k, undefined])) })
     const browser = app.browser()
     expect((await browser.get("/auth/methods")).body).toEqual({ email: false, google: false, github: false })
     for (const [path, json] of [["/auth/sign-up", { email: newEmail() }], ["/auth/reset-password", { email: newEmail() }], ["/auth/google/start", {}], ["/auth/github/start", {}]] as const) {
@@ -82,7 +87,7 @@ describe.skipIf(onlyRunning)("settings", () => {
     let link = null
     for (let i = 0; i < 200 && !link; i++) {
       await Bun.sleep(10)
-      link = linkIn({ to: "", subject: "", raw: "", text: app.output })
+      link = linkIn({ to: "", subject: "", raw: "", html: "", text: app.output })
     }
     expect((await browser.post("/auth/sign-up/finish", { token: link!.token, password: PASSWORD })).status).toBe(200)
   })

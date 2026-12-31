@@ -9,7 +9,8 @@ You need three things: the [spec](../references/spec.md), the [tables](../assets
 3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `limits`, `settings`, `token`.
 4. **Run them on every database you support.** PostgreSQL finds races and deadlocks that SQLite can't.
 5. **Check by hand** every line marked ◦.
-6. **Break your code on purpose**, as [`breaks.ts`](../assets/javascript/breaks.ts) does, and see that the tests notice.
+6. **Add one line** to `LANGUAGES` in [`demo/start.ts`](https://github.com/Blankeos/authism/blob/main/demo/start.ts), and go through the demo with it.
+7. **Break your code on purpose**, as [`breaks.ts`](../assets/javascript/breaks.ts) does, and see that the tests notice.
 
 ## Take these along
 

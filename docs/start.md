@@ -5,16 +5,14 @@ description: Run Authism on your machine in a minute, then add it to your app.
 
 ## Try it
 
-You need [Bun](https://bun.sh). Mail is printed in the terminal.
+You need [Bun](https://bun.sh), and no keys or accounts:
 
 ```sh
-git clone https://github.com/Blankeos/authism && cd authism/javascript
-bun install
-export AUTH_URL=http://localhost:3000 DATABASE_URL=file:app.db
-bun run setup && bun run dev
+git clone https://github.com/Blankeos/authism && cd authism
+bun demo/start.ts
 ```
 
-Open http://localhost:3000/sign-up. The pages are [one plain HTML file](https://github.com/Blankeos/authism/blob/main/example/index.html).
+Open http://localhost:4420/sign-up. Google, GitHub and mail are pretend. Beside each page you see the request, the answer, the cookie, and how deep into the cake it went. [What to try](https://github.com/Blankeos/authism/blob/main/demo/README.md).
 
 ## Add it with a coding agent
 

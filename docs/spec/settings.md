@@ -25,7 +25,7 @@ The server **must not start**, and must exit with an error that names the variab
 - a needed one is missing, or `DATABASE_URL` can't be read as an address (a `/`, `?`, `#` or `@` in its password must be percent-encoded);
 - one is set without its partner;
 - `AUTH_URL` is not an origin, or is `http:` for anything but `localhost`, `127.0.0.1` or `[::1]`;
-- `SMTP_TLS=none` or a test provider address points anywhere but this machine;
+- `SMTP_TLS=none` or a test provider address points anywhere but this machine, or a test provider address is set while `AUTH_URL` is `https:`. *Why: a pretend Google lets anyone be anyone, so it must not be possible to leave one on in production;*
 - `AUTH_TRUSTED_PROXIES` is not a whole number from 0 up, or `AUTH_TOKEN_KEY` is not 32 bytes in base64.
 
 **Without mail**, sign-up, reset and changing an email answer `404 method_off`; everything else works. One exception for development: when `AUTH_URL` is `http:` and mail is off, print each mail to the terminal and treat mail as on.
