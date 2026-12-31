@@ -128,6 +128,7 @@ const BREAKS: Break[] = [
   b("settings", "a setting's value in the error", ["../main.rs", `eprintln!("{error}");`, `eprintln!("{error} {:?}", env::var("GOOGLE_CLIENT_SECRET"));`]),
   b("settings", "plain http in production", ["settings.rs", `"http" if is_this_machine(&url) => Ok(origin)`, `"http" if true => Ok(origin)`]),
   b("settings", "a pretend provider anywhere", ["settings.rs", "if !Url::parse(&value).is_ok_and(|url| is_this_machine(&url))", "if false"]),
+  b("settings", "a pretend provider in production", ["settings.rs", "if on_https {", "if false {"]),
   b("unconfirmed", "confirmation is off and nobody is told", ["mod.rs", "if !settings.confirm_email", "if false"]),
   b("unconfirmed", "an unproven address counts as proven", ["routes_email.rs", "email_confirmed_at: None", "email_confirmed_at: Some(now())"]),
   b("unconfirmed", "an old unproven account signs in as if proven", ["routes_email.rs", "if auth.settings.confirm_email && user.email_confirmed_at.is_none()", "if false"]),
@@ -175,7 +176,7 @@ function lane(name: string) {
   const crate = join(root, "rust")
   mkdirSync(crate, { recursive: true })
   for (const file of ["Cargo.toml", "Cargo.lock"]) cpSync(join(here, file), join(crate, file))
-  for (const shared of ["data", "schema", "example"]) {
+  for (const shared of ["schema", "demo"]) {
     rmSync(join(root, shared), { force: true })
     symlinkSync(resolve(here, "..", shared), join(root, shared))
   }

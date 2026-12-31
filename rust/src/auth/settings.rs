@@ -50,9 +50,9 @@ impl Settings {
     pub fn from_env() -> Result<Self, String> {
         let database_url = database_url()?;
         let smtp = smtp()?;
-        let clients = clients()?;
-
         let given_url = get("AUTH_URL")?;
+        let clients = clients(given_url.as_deref().is_some_and(|url| url.starts_with("https:")))?;
+
         let url = match given_url {
             Some(url) => own_url(&url)?,
             None if smtp.is_none() && clients.is_empty() => {
@@ -176,12 +176,17 @@ fn smtp() -> Result<Option<Smtp>, String> {
     Ok(Some(Smtp { host, port, tls, from, login }))
 }
 
-fn clients() -> Result<Vec<Client>, String> {
+fn clients(on_https: bool) -> Result<Vec<Client>, String> {
     let mut clients = Vec::new();
     for provider in PROVIDERS {
         let mut pretend = Vec::new();
         for var in provider.pretend_vars() {
-            pretend.extend(pretend_origin(var)?.map(|origin| (var, origin)));
+            if let Some(origin) = pretend_origin(var)? {
+                if on_https {
+                    return Err(format!("{var} is for tests, and can't be used when AUTH_URL is https"));
+                }
+                pretend.push((var, origin));
+            }
         }
         if let Some((id, secret)) = pair(provider.id_var, provider.secret_var)? {
             clients.push(Client { provider, id, secret, pretend });
