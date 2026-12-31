@@ -8,7 +8,12 @@ type Organization = Tables["auth_organization"]
 
 /** From the least to the most. Each may do what the ones before it may. */
 const ROLES: Role[] = ["member", "admin", "owner"]
-const rank = (role: Role) => ROLES.indexOf(role)
+/** A slip such as "Owner" must stop here: ranked below everyone, it would let every member in. */
+function rank(role: Role) {
+  const at = ROLES.indexOf(role)
+  if (at < 0) throw new Error(`There is no role "${role}". There are: ${ROLES.join(", ")}`)
+  return at
+}
 
 export function needRole(typed: string): Role {
   const role = ROLES.find((one) => one === typed)
@@ -28,6 +33,7 @@ const findMember = (on: Tx | typeof db, organizationId: string, userId: string) 
  * right now. The request names the organization. One you are not in looks like one that doesn't exist.
  */
 export async function needMember(c: Ctx, organizationId: string, least: Role = "member") {
+  const needed = rank(least)
   const current = await needUser(c)
   const organization = await db
     .selectFrom("auth_organization").selectAll("auth_organization")
@@ -35,7 +41,7 @@ export async function needMember(c: Ctx, organizationId: string, least: Role = "
     .where("auth_organization.id", "=", organizationId).where("auth_member.user_id", "=", current.user.id)
     .executeTakeFirst()
   if (!organization) throw notFound()
-  if (rank(organization.role) < rank(least)) throw notAllowed()
+  if (rank(organization.role) < needed) throw notAllowed()
   return { ...current, organization, role: organization.role }
 }
 

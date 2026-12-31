@@ -7,7 +7,7 @@ Set `AUTH_ORGANIZATIONS=on` and run [the second file](/spec/schema#level-2-organ
 
 ## Which one
 
-**The request names the organization, in its address, and membership is checked every time.** Nothing in the session says which one is open. *Why: two tabs can show two organizations, someone who is taken out is out at once, and level 1 stays as it is.* Your own endpoints do the same: put the id in the path, and call the same check. Remember the last one someone opened wherever you like, but only as a wish.
+**The request names the organization, in its address, and membership is checked every time.** Nothing in the session says which one is open. *Why: two tabs can show two organizations, someone who is taken out is out at once, and level 1 stays as it is.* Your own endpoints do the same: put the id in the path, and call the same check. A role that doesn't exist, such as `Owner` for `owner`, is a mistake in your code: that check must stop with an error, at start or at the first request, and never let anyone in. ◦ Remember the last one someone opened wherever you like, but only as a wish.
 
 An organization you are not in answers `404 not_found`, exactly like one that doesn't exist.
 
@@ -22,9 +22,9 @@ An organization you are not in answers `404 not_found`, exactly like one that do
 Anything your role doesn't cover is `403 not_allowed`.
 
 - **Nobody hands out a role above their own**, by changing one or by inviting, and nobody changes, takes out or replaces a member or an invitation with a role above theirs. Who sent the invitation doesn't matter.
-- **What touches an owner takes a [fresh](/spec/sessions) sign-in**: making one, changing or taking out one, and deleting the organization. *Why: the others couldn't undo it.*
+- **What touches an owner takes a [fresh](/spec/sessions) sign-in**: making one, changing or taking out one, and deleting the organization. *Why: the others couldn't undo it.* An invitation counts when it is **sent** and makes an owner, also in place of another one. Accepting one and taking one back never need it. *Why: the owner who sent it signed in for it, and taking it back gives nobody anything.*
 - **There is always an owner.** The last one can't leave, step down or delete their account: `409 last_owner`. They make someone else an owner first, or delete the organization.
-- **Whoever is taken out, leaves or gets a lower role** loses the invitations they sent. *Why: they could have invited themselves.* Whoever is taken out or leaves also loses one that waits for the email they have. One for another address of theirs can't be recognised, so look at the list.
+- **Whoever is taken out, leaves or gets a lower role** loses the invitations they sent. *Why: they could have invited themselves.* Whoever is taken out or leaves also loses one that waits for the email they have. One for another address of theirs can't be recognised, so look at the list. Deleting an account ends no invitation to its address: it belongs to the organization, and opens only for whoever has that inbox.
 - **Whatever ends all of someone's other sessions by itself** (a reset, a new password or email, an unlink) ends the invitations they sent too, in every organization. *Why: whoever was in the account could have invited themselves.*
 
 ## Invitations
