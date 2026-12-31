@@ -30,7 +30,7 @@ export function providerPage(providers: Providers) {
       const person: Person = { id: idOf(email), email, name: known?.name ?? email.split("@")[0], verified: Boolean(known) || form.has("verified") }
       return Response.redirect(providers.approve(req.url, person), 303)
     }
-    return new Response(page(name, { email: Boolean(tells), verified: Array.isArray(verified) }), {
+    return new Response(page(name, { email: Boolean(tells), verified: Boolean(verified) }), {
       headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" },
     })
   }
