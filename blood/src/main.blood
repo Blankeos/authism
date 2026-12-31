@@ -8,8 +8,10 @@ priv const AT_PROVIDERS: u64 = 32
 priv const MAILS_AT_ONCE: u64 = 4
 /// How many may stand in line for those places. Beyond it the web server answers 503.
 priv const IN_LINE: u64 = 1024
-/// When stopping: a little longer than the slowest provider may take, at 10 seconds a request.
-priv const LAST_ANSWERS_MS: u64 = 32_000
+/// When stopping: how long the requests that are here may still take, and then the mails.
+priv const LAST_ANSWERS_MS: u64 = 10_000
+/// A body that stops arriving for this long is given up.
+priv const SLOWEST_BODY_MS: u64 = 10_000
 
 /// Hands every request to a worker, so a slow one never holds up the rest.
 priv layer Site: http.App {
@@ -85,7 +87,7 @@ priv fn serve(s: Settings) needs { sql.Db, Native, std.tasks.Tasks, std.sys.Host
     provide { Passwords.Live(std.tasks.Tasks.width()), Web.Live(AT_PROVIDERS), Later.Queue, Peers.Live, Desk.Live, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
         if s.confirm == .Off { std.sys.Stdio.eprintln("AUTH_CONFIRM_EMAIL is off: anyone can sign up with an address that isn't theirs.") }
         let listener = std.sys.Net.listen(s.listen, std.sys.ListenOptions { backlog: 512 })?
-        let config = http.ServerConfig { port, config: http.Config {}, drain_ms: LAST_ANSWERS_MS }
+        let config = http.ServerConfig { port, config: http.Config { read_progress_ms: SLOWEST_BODY_MS }, drain_ms: LAST_ANSWERS_MS }
         let (server, handle) = http.BoundServer.from_listener(move listener, http.BoundAddr.Tcp { addr: http.LOOPBACK, port }, config)
         defer http.ServerHandle.release(move handle)
         std.sys.Stdio.eprintln("Authism is at ${s.url}, listening on port $port")
@@ -103,12 +105,15 @@ priv fn serve(s: Settings) needs { sql.Db, Native, std.tasks.Tasks, std.sys.Host
                 std.sys.IoError { path, kind } => "$path $kind",
                 e => "$e",
             }
-            // In this order, so that every request gets its answer and what it asked for still goes out.
+            // In this order, so that what every request asked for still goes out. Whoever is still waiting for a
+            // provider had their time.
+            Native.give_up_fetching(0)
             pool.close()
             std.tasks.Task.join_ok(move web)
             Desk.close()
             for one in move desks { std.tasks.Task.join_ok(move one) }
             Later.close()
+            Native.give_up_mailing(LAST_ANSWERS_MS.to_i32())
             for one in move mails { std.tasks.Task.join_ok(move one) }
             stop.notify_all()
             std.tasks.Task.join_ok(move cleaner)
