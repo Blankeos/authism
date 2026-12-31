@@ -14,9 +14,13 @@ It starts the app with the `start` script in `package.json`. No such script, as 
 npx github:Blankeos/authism test --start "./server"
 ```
 
+It uses SQLite. An app that only knows PostgreSQL also needs `--database`, with [a server where databases may be made](../references/testing.md#the-config).
+
+After a fix, build again before you test again.
+
 ## If your app is different
 
-Is Authism at `/auth`, as it comes? Then you need no config. Otherwise put an `authism.json` in the app's folder, with only what differs:
+Is Authism at `/auth`, as it comes? Then it runs without a config, but checks no providers, organizations or phone app. For those, or when something differs, put an `authism.json` in the app's folder, with only what the test must know:
 
 ```json title="authism.json"
 {
@@ -28,7 +32,17 @@ Is Authism at `/auth`, as it comes? Then you need no config. Otherwise put an `a
 
 A route takes everything under it along: here `/sign-in/google` is at `/api/auth/login/google`.
 
-`npx github:Blankeos/authism init` looks at your app and writes a first one. It says what it found and what it didn't, so read it before you trust it.
+`npx github:Blankeos/authism init` looks at your app and writes a first one. It says what it found and what it didn't, so read it before you trust it. Without a `start` script in `package.json`, it needs `--start` too.
+
+**Does the app stop when its tables aren't there?** Our Go example does. `test` makes the auth tables first, but `init` doesn't, so it can't start that app. Write the file by hand then, with the newest `version` from [what changed](../references/changes.md):
+
+```json title="authism.json"
+{
+  "version": "0.1.0",
+  "start": "./server",
+  "providers": ["google"]
+}
+```
 
 ## Read the result
 
@@ -102,7 +116,7 @@ What each route is sent. Only a name that differs goes in the config.
 
 - **Read `PORT` and `DATABASE_URL` from the environment**, and Authism's other [settings](../references/settings.md). What is set there must win over the app's `.env`.
 - **Answer on `127.0.0.1`.**
-- **Leave the auth tables to the test.** It makes them from [`schema`](../assets/schema). Your own tables are yours to make: use `IF NOT EXISTS`, and don't fail when only the auth tables are there.
+- **Leave the auth tables to the test**, when it starts the app. It makes them from [`schema`](../assets/schema). Your own tables are yours to make: use `IF NOT EXISTS`, and don't fail when only the auth tables are there.
 
 Test it the way it runs in production: built, and with `NODE_ENV=production` in `start`. Many apps switch their limits off otherwise.
 
@@ -146,7 +160,7 @@ The app is started anew for each check, so `start` must also make its tables. It
 
 ## An app that already runs
 
-Better let the test start it, since then it can check more. If it can't, for example because the app needs a debugger, start it with the test's settings and an empty database that may be lost:
+Better let the test start it, since then it can check more. If it can't, for example because the app needs a debugger, start it with the test's settings and an empty database that may be lost. Here nobody makes the auth tables for you, so let the app make them first, the way it does for a new database. Put your own command in place of `npm start`:
 
 ```sh
 eval "$(npx github:Blankeos/authism env)"
