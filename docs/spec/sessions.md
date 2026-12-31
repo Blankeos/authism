@@ -11,4 +11,6 @@ The cookie is `__Host-auth_session` with `Path=/; HttpOnly; Secure; SameSite=Lax
 - **Using it** (any `/auth` request that reads it, or your app's own check) updates `last_used_at` and `expires_at`, at most once an hour, and sends the cookie again when it does.
 - **A session is fresh** for 10 minutes after it was made. Actions marked *fresh* below answer `403 sign_in_again` otherwise. The page then asks the person to sign in again, the way they always do, which makes a new session. *Why not "current password": people who only use Google have none, and one rule is easier to get right.*
 
+**A [phone app](/spec/apps)** sends the same token as `Authorization: Bearer …` instead, and gets a new one in the answer. The rules above are the same.
+
 A cookie that names no live session counts as signed out. Leave it alone: clearing it could remove the new one that another tab just got.

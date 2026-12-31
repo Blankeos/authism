@@ -49,6 +49,7 @@
         { "label": "Signing in with a provider", "path": "/spec/providers" },
         { "label": "The provider file", "path": "/spec/provider-data" },
         { "label": "Signing in with a code", "path": "/spec/codes" },
+        { "label": "Phone apps", "path": "/spec/apps" },
         { "label": "Organizations", "path": "/spec/organizations" },
         { "label": "Mail", "path": "/spec/mail" },
         { "label": "Limits", "path": "/spec/limits" },

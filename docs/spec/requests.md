@@ -7,7 +7,7 @@ All paths are `/auth` or start with `/auth/`. Bodies and answers are JSON in UTF
 
 **A request that is not GET or HEAD must** pass these, in this order, before anything else happens:
 
-1. (Not for [the form of a provider](/spec/providers).) `Origin`, if present, equals `AUTH_URL`, and `Sec-Fetch-Site`, if present, is `same-origin` or `none`. Otherwise `403 cross_site`. *Both headers absent is fine: that is a program, not a browser, and holds no one's cookies.*
+1. (Not for [the form of a provider](/spec/providers). For [an app](/spec/apps) both must be missing, and that also for `GET`.) `Origin`, if present, equals `AUTH_URL`, and `Sec-Fetch-Site`, if present, is `same-origin` or `none`. Otherwise `403 cross_site`. *Both headers absent is fine: that is a program, not a browser, and holds no one's cookies.*
 2. The body, if there is one, is `application/json` (parameters such as `charset` allowed). Otherwise `415 not_json`. *Why: a form on another site cannot send that type.*
 3. The body is at most 16 KiB. Otherwise `413 too_large`. Do not trust `Content-Length` alone.
 4. It parses to an object whose named fields have the right type. Otherwise `400 invalid_request`. Unknown fields are ignored, and `null` in an optional one counts as left out. A NUL character in a named field is `400 invalid_request`.
@@ -38,7 +38,7 @@ GET changes nothing for the person, except on the way to a provider and back: it
 { "error": { "code": "invalid_credentials", "message": "That email and password don't match." } }
 ```
 
-Codes are fixed; messages are for people and may be reworded or translated.
+An [app](/spec/apps) also gets `"token"` when its session is new or has a new one. Codes are fixed; messages are for people and may be reworded or translated.
 
 | Status | Codes |
 |---|---|
@@ -46,7 +46,7 @@ Codes are fixed; messages are for people and may be reworded or translated.
 | 401 | `signed_out` `invalid_credentials` |
 | 403 | `cross_site` `sign_in_again` `confirm_email` `not_allowed` `other_email` |
 | 404 | `not_found` `method_off` |
-| 409 | `email_taken` `last_way_in` `no_email` `last_owner` `already_member` |
+| 409 | `email_taken` `last_way_in` `no_email` `already_linked` `last_owner` `already_member` |
 | 413, 415 | `too_large`, `not_json` |
 | 429 | `too_many_requests`, with `Retry-After` in seconds |
 | 500 | `internal`, and nothing about what went wrong. A server with too much to do may answer 503 anywhere |
