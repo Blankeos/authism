@@ -56,7 +56,9 @@ impl Settings {
         let url = match given_url {
             Some(url) => own_url(&url)?,
             None if smtp.is_none() && clients.is_empty() => {
-                format!("http://localhost:{}", port()?)
+                // As browsers write it: without the port when that is 80.
+                let own = Url::parse(&format!("http://localhost:{}", port()?)).map_err(|error| error.to_string())?;
+                own.origin().ascii_serialization()
             }
             None => return Err("AUTH_URL is missing: where people open the app, like https://app.example.com".into()),
         };
