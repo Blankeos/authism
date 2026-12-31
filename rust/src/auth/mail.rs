@@ -4,7 +4,7 @@ use std::{future::Future, sync::PoisonError, time::Duration};
 
 use lettre::{
     Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
-    message::{Mailbox, header::ContentType},
+    message::{Mailbox, MultiPart},
     address::Envelope,
     transport::smtp::authentication::Credentials,
 };
@@ -72,8 +72,7 @@ impl Mailer {
                     .to(Mailbox::new(None, to))
                     .envelope(envelope.map_err(|error| error.to_string())?)
                     .subject(mail.subject)
-                    .header(ContentType::TEXT_PLAIN)
-                    .body(mail.text)
+                    .multipart(MultiPart::alternative_plain_html(mail.text.clone(), html(&mail.text)))
                     .map_err(|error| error.to_string())?;
                 smtp.transport.send(message).await.map(|_| ()).map_err(|error| error.to_string())
             }
@@ -226,6 +225,29 @@ impl Auth {
     fn site(&self) -> &str {
         self.settings.url.split_once("://").map_or("", |(_, host)| host)
     }
+}
+
+/// The same words with real links. An address on a line of its own becomes the button.
+fn html(text: &str) -> String {
+    let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
+    let link = |url: &str, style: &str, label: &str| format!(r#"<a href="{}"{style}>{label}</a>"#, escape(url));
+    let is_url = |word: &str| word.starts_with("https://") || word.starts_with("http://");
+    let button = r#" style="display:inline-block;padding:10px 16px;border-radius:6px;background:#1a1a1a;color:#ffffff;text-decoration:none""#;
+    let paragraphs = text.split("\n\n").map(|paragraph| {
+        let inside = if is_url(paragraph) && !paragraph.contains(' ') {
+            link(paragraph, button, "Open the link")
+        } else {
+            let words = paragraph.split(' ').map(|word| if is_url(word) { link(word, "", &escape(word)) } else { escape(word) });
+            words.collect::<Vec<_>>().join(" ")
+        };
+        format!("<p>{inside}</p>\n")
+    });
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<body style=\"margin:0;padding:32px 16px;background:#ffffff;color:#1a1a1a;\
+         font:16px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif\">\n\
+         <div style=\"max-width:480px;margin:0 auto\">\n{}</div>\n</body>\n</html>\n",
+        paragraphs.collect::<String>()
+    )
 }
 
 fn already_have_one(auth: &Auth) -> Mail {
