@@ -7,6 +7,7 @@ import * as notice from "./emails/notice"
 import * as resetPassword from "./emails/reset-password"
 import * as signUp from "./emails/sign-up"
 import { afterAnswering } from "./http"
+import { mayReset } from "./limits"
 import { makeLink } from "./links"
 import { mailIsOn, settings } from "./settings"
 
@@ -57,7 +58,7 @@ export const mailSignUp = (email: string) =>
 export const mailReset = (email: string) =>
   afterAnswering("the reset mail was not sent", async () => {
     const user = await findUser(email)
-    if (user) await send(email, resetPassword, { url: link("/reset-password/finish", await makeLink("reset_password", email, user.id)) })
+    if (user && (await mayReset(email))) await send(email, resetPassword, { url: link("/reset-password/finish", await makeLink("reset_password", email, user.id)) })
   })
 
 export const mailChangeEmail = (email: string, userId: string) =>

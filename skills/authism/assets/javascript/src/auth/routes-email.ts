@@ -2,7 +2,7 @@
 import { Hono } from "hono"
 import { type UserRow, db, now } from "./db"
 import { type Ctx, type Env, Refusal, addressOf, networkOf, readFields } from "./http"
-import { countMail, countPassword, countSignIn, countSignUp, forgiveReset, forgiveSignIn } from "./limits"
+import { countAsker, countMail, countPassword, countSignIn, countSignUp, forgiveReset, forgiveSignIn, mayReset } from "./limits"
 import { invalidToken, readLink, useLink } from "./links"
 import { mailConfirm, mailNotice, mailReset, mailSignUp } from "./mail"
 import { checkPassword, hashPassword, isOutdated } from "./password"
@@ -22,7 +22,8 @@ emailRoutes.post("/sign-up", async (c) => {
   if (!mustConfirm) return signUpAtOnce(c)
   const fields = readFields(c, "email")
   const email = needEmail(fields.email)
-  await countMail(networkOf(addressOf(c)), "sign_up", email)
+  await countAsker(networkOf(addressOf(c)))
+  await countMail("sign_up", email)
   mailSignUp(email)
   return c.json({ ok: true })
 })
@@ -88,12 +89,12 @@ export const confirmFirst = () => new Refusal(403, "confirm_email", "Confirm you
 /** An account from when confirmation was off. Five mails an hour are enough: the answer stays the same after that. */
 export async function askToConfirm(c: Ctx, user: UserRow & { email: string }) {
   try {
-    await countMail(networkOf(addressOf(c)), "reset_password", user.email)
+    await countAsker(networkOf(addressOf(c)))
   } catch (error) {
     if (error instanceof Refusal) return
     throw error
   }
-  mailConfirm(user)
+  if (await mayReset(user.email)) mailConfirm(user)
 }
 
 emailRoutes.post("/sign-in", async (c) => {
@@ -119,7 +120,7 @@ emailRoutes.post("/reset-password", async (c) => {
   needMail()
   const fields = readFields(c, "email")
   const email = needEmail(fields.email)
-  await countMail(networkOf(addressOf(c)), "reset_password", email)
+  await countAsker(networkOf(addressOf(c)))
   mailReset(email)
   return c.json({ ok: true })
 })

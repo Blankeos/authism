@@ -634,7 +634,10 @@
     "token": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",
     "issuer": "https://login.microsoftonline.com/{claims.tid}/v2.0",
     "nonce": true,
-    "user_id": "claims.sub",
+    "user_id": [
+      "claims.tid",
+      "claims.sub"
+    ],
     "display_name": "claims.name",
     "email": "claims.email",
     "verified": [

@@ -22,7 +22,7 @@ The server **must not start**, and must exit with an error that names the variab
 
 - a needed one is missing, or `DATABASE_URL` can't be read as an address (a `/`, `?`, `#` or `@` in its password must be percent-encoded);
 - one is set without its partner, or a provider has any of its settings but not all it needs. An optional one alone counts: `MICROSOFT_TENANT` without a client is a mistake;
-- a provider's setting is not what it should be: `…_ISSUER` an `https:` address, `APPLE_PRIVATE_KEY` a P-256 key in PEM (`\n` allowed for line breaks), `MICROSOFT_TENANT` one of its three words or a tenant's id in lower case, the others only letters, digits, `.`, `_` and `-`. *Why: they become part of an address;*
+- a provider's setting is not what it should be: `…_ISSUER` an `https:` address, `OIDC_NAME` 1 to 100 characters without control characters, `APPLE_PRIVATE_KEY` a P-256 key in PEM (`\n` allowed for line breaks), `MICROSOFT_TENANT` one of its three words or a tenant's id in lower case, the others only letters, digits, `.`, `_` and `-`. *Why: they become part of an address;*
 - `AUTH_LINK_BY_EMAIL` is anything but `on` or `off`;
 - `AUTH_CONFIRM_EMAIL` is `on`, set or by default, and there is no `SMTP_HOST`. The error must name `AUTH_CONFIRM_EMAIL=off` as the way out: missing mail settings never turn confirmation off by themselves;
 - `AUTH_CONFIRM_EMAIL` is anything but `on`, `off` or `terminal`, or is `terminal` with an `https:` `AUTH_URL` or with `SMTP_HOST` set;

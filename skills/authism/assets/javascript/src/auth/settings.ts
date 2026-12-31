@@ -123,7 +123,8 @@ function readClients() {
 /** It ends up inside an address, so it may only be one piece of it, unless it is an address itself. */
 function readPart(name: string, value: string) {
   if (name.endsWith("_ISSUER")) return isSafeAddress(value) ? value : refuse(name, "must be an https address")
-  if (name.endsWith("_NAME")) return value
+  // People see it on a button and in mails.
+  if (name.endsWith("_NAME")) return [...value].length <= 100 && !/\p{Cc}/u.test(value) ? value : refuse(name, "must be a name of 1 to 100 characters, on one line")
   if (name.endsWith("_PRIVATE_KEY")) {
     const key = value.replaceAll("\\n", "\n")
     try {

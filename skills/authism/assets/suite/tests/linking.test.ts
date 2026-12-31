@@ -155,19 +155,34 @@ describe("an email that has an account already", () => {
     expect((await next.browser.user()).id).toBe(next.id)
   })
 
-  test("changing the email in between doesn't let them stay", async () => {
-    const [email, next] = [newEmail("moved-on"), newEmail("next")]
-    const squatting = { id: newId(), email }
-    await app.through(app.browser(), "discord", squatting)
+  test("an earlier holder cannot take the account along to an address of their own", async () => {
+    const email = newEmail("moved-on")
+    const squatter = app.browser()
+    await app.through(squatter, "discord", { id: newId(), email })
+    const since = app.mail.mails.length
+    const refused = await squatter.post("/auth/email", { email: newEmail("theirs") })
+    expect([refused.status, refused.body.error.code]).toEqual([403, "confirm_email"])
+    // Whoever has the inbox can, once they have shown it.
+    const { token } = linkIn(await app.mail.wait(email, since))!
+    const owner = app.browser()
+    await owner.post("/auth/reset-password/finish", { token, password: PASSWORD })
+    await owner.signIn(email)
+    const change = await app.link(owner, "/auth/email", newEmail("next"))
+    expect((await owner.post("/auth/email/finish", { token: change.token })).status).toBe(200)
+  })
+
+  test("the first reset keeps no provider that somebody swapped", async () => {
+    const email = newEmail("moved-on")
     const owner = app.browser()
     await app.through(owner, "github", { id: newId(), email })
-    const change = await app.link(owner, "/auth/email", next)
-    expect((await owner.post("/auth/email/finish", { token: change.token })).status).toBe(200)
-    const { token } = await app.link(owner, "/auth/reset-password", next)
-    expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
-    const back = app.browser()
-    await app.through(back, "discord", squatting)
-    expect((await back.user())?.email).not.toBe(next)
+    // Somebody who took the session puts their own GitHub in place of the owner's.
+    const theirs = { id: newId(), email: newEmail("theirs") }
+    await app.through(owner, "twitch", { id: newId(), email: newEmail() }, { link: true })
+    expect((await owner.delete("/auth/identities/github")).status).toBe(200)
+    expect(errorOf(await app.through(owner, "github", theirs, { link: true }))).toBeNull()
+    const { token } = await app.link(owner, "/auth/reset-password", email)
+    expect((await owner.post("/auth/reset-password/finish", { token, password: PASSWORD })).status).toBe(200)
+    expect((await owner.signIn(email)).body.user.providers).toEqual([])
   })
 
   test("what the owner unlinked does not link itself again", async () => {
@@ -233,6 +248,16 @@ describe("an email that has an account already", () => {
     })
     const [first, second] = [await before.user(), await after.user()]
     expect(second.id).not.toBe(first.id)
+  })
+
+  test.skipIf(onlyRunning)("a server that is not set any more is no way in", async () => {
+    const own = await startApp()
+    const browser = own.browser()
+    await own.through(browser, "github", { id: newId(), email: null })
+    await own.through(browser, "gitlab", { id: newId(), email: null }, { link: true })
+    await own.restart({ GITLAB_DOMAIN: "git.example.com" })
+    expect((await browser.delete("/auth/identities/github")).body.error?.code).toBe("last_way_in")
+    expect((await browser.delete("/auth/identities/gitlab")).status).toBe(200)
   })
 
   test.skipIf(onlyRunning)("one setting turns it off", async () => {

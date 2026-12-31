@@ -91,7 +91,16 @@ function readId(told: Told, paths: string | string[]): string {
     if (typeof value === "string" ? !value || value.length > 255 || value.includes("\0") || !value.isWellFormed() : !Number.isSafeInteger(value)) throw new Error("no permanent id")
     return String(value)
   })
-  return parts.length === 1 ? parts[0]! : parts.map((part) => part.replaceAll("%", "%25").replaceAll(":", "%3A")).join(":")
+  return parts.length === 1 ? parts[0]! : parts.map(asPart).join(":")
+}
+
+const asPart = (text: string) => text.replaceAll("%", "%25").replaceAll(":", "%3A")
+
+/** Whether this identity can still sign in: its provider is on, and still the server that the id is from. */
+export function opens(name: string, id: string) {
+  const client = clients.get(name)
+  const first = client && [client.user_id].flat()[0]!
+  return first !== undefined && (!first.startsWith("settings.") || id.startsWith(`${asPart(String(look({ settings: client!.values }, first)))}:`))
 }
 
 /** One check of the data file. */

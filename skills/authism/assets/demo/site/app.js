@@ -105,6 +105,12 @@ function say(line, text, bad = false) {
   line.classList.toggle("bad", bad)
 }
 
+/** Whether it has to wait for the mail that was just sent to the address the account has now. */
+const mustConfirm = (asked) => asked.then(() => false, (error) => {
+  if (error.code !== "confirm_email") throw error
+  return true
+})
+
 /** A form that calls `work` with what was typed, and says what went wrong next to it. */
 function form(button, fields, work, ...extra) {
   const line = saidLine()
@@ -345,15 +351,12 @@ async function account(message = "") {
     line,
     el("section", { ariaLabel: "Ways to sign in" },
       methods.mail && editable("Email", showEmail, user.email ? "Change" : "Add", (cancel) => form("Send me a link", [emailField(user.email ? "New email" : "Email")], (typed) => fresh(async () => {
-        await call("POST", "/email", typed)
-        await account(`Open the link we sent to ${typed.email}.`)
+        const sent = await mustConfirm(call("POST", "/email", typed))
+        await account(sent ? `First show that ${user.email} is yours: open the link we sent there. Then change it.` : `Open the link we sent to ${typed.email}.`)
       }), cancel)),
       // A password needs an email to go with it.
       user.email && editable("Password", user.has_password ? "Set" : "Not set", user.has_password ? "Change" : "Add", (cancel) => form("Save password", [passwordField("New password", "new-password")], (typed) => fresh(async () => {
-        const sent = await call("POST", "/password", typed).then(() => false, (error) => {
-          if (error.code !== "confirm_email") throw error
-          return true
-        })
+        const sent = await mustConfirm(call("POST", "/password", typed))
         await account(sent ? `Open the link we sent to ${user.email}, and choose your password there.` : "Password saved. Other devices are signed out.")
       }), cancel)),
       ...methods.providers.map(provider)),

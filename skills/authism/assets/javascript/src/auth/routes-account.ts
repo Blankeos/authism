@@ -2,15 +2,15 @@
 import { Hono } from "hono"
 import { db, isTaken, now } from "./db"
 import { type Env, Refusal, addressOf, networkOf, readFields } from "./http"
-import { countMail, countPassword } from "./limits"
+import { countAsker, countMail, countPassword } from "./limits"
 import { invalidToken, readLink, useLink } from "./links"
 import { mailChangeEmail, mailNotice } from "./mail"
 import { hashPassword } from "./password"
 import { askToConfirm, confirmFirst, emailTaken, needMail } from "./routes-email"
 import {
-  clearSession, currentUser, endEverything, holdUser, makeSession, mustShowInbox, needFreshUser, needUser, showSession, showUser, signIn, signOut,
+  clearSession, currentUser, endEverything, holdUser, makeSession, mustProve, mustShowInbox, needFreshUser, needUser, showSession, showUser, signIn, signOut,
 } from "./sessions"
-import { isOn, nameOf } from "./providers"
+import { nameOf, opens } from "./providers"
 import { needEmail, needGoodPassword } from "./words"
 
 export const accountRoutes = new Hono<Env>()
@@ -65,7 +65,7 @@ accountRoutes.post("/password", async (c) => {
   const current = await needFreshUser(c)
   const { email } = current.user
   if (!email) throw new Refusal(409, "no_email", "Add an email first. A password needs one to go with it.")
-  if (mustShowInbox(current.user)) {
+  if (mustProve(current.user) || mustShowInbox(current.user)) {
     needMail()
     // The link in that mail chooses the password.
     await askToConfirm(c, current.user)
@@ -90,8 +90,13 @@ accountRoutes.post("/email", async (c) => {
   needMail()
   const fields = readFields(c, "email")
   const { user } = await needFreshUser(c)
+  if (mustShowInbox(user)) {
+    await askToConfirm(c, user)
+    throw confirmFirst()
+  }
   const email = needEmail(fields.email)
-  await countMail(networkOf(addressOf(c)), "change_email", email)
+  await countAsker(networkOf(addressOf(c)))
+  await countMail("change_email", `${user.id}:${email}`)
   mailChangeEmail(email, user.id)
   return c.json({ ok: true })
 })
@@ -110,8 +115,7 @@ accountRoutes.post("/email/finish", async (c) => {
       await useLink(tx, token, "change_email")
       const user = await tx
         .updateTable("auth_user")
-        // The first address of an account was nobody else's before. Any other one leaves things as they were.
-        .set({ email: link.email, email_confirmed_at: now(), ...(!old.email && { from_mail: 1 }) })
+        .set({ email: link.email, email_confirmed_at: now(), from_mail: 1 })
         .where("id", "=", old.id).returningAll()
         .executeTakeFirstOrThrow()
       await endEverything(tx, user.id)
@@ -142,11 +146,12 @@ accountRoutes.delete("/identities/:provider", async (c) => {
   const current = await needFreshUser(c)
   const user = await db.transaction().execute(async (tx) => {
     const user = await holdUser(tx, current)
-    const linked = await tx.selectFrom("auth_identity").select("provider").where("user_id", "=", user.id).execute()
+    const linked = await tx.selectFrom("auth_identity").select(["provider", "provider_user_id"]).where("user_id", "=", user.id).execute()
     if (!linked.some((one) => one.provider === provider)) throw notFound()
-    if (!user.password_hash && !linked.some((one) => one.provider !== provider && isOn(one.provider)))
+    if (!user.password_hash && !linked.some((one) => one.provider !== provider && opens(one.provider, one.provider_user_id)))
       throw new Refusal(409, "last_way_in", "This is your only way to sign in. Set a password first.")
     await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).where("provider", "=", provider).execute()
+    await tx.updateTable("auth_session").set({ provider: null }).where("user_id", "=", user.id).where("provider", "=", provider).execute()
     // Whoever linked it may be signed in too, and would link it again. Or it would link itself.
     await tx.updateTable("auth_user").set({ auto_link: 0 }).where("id", "=", user.id).execute()
     await endEverything(tx, user.id, current.session.id)

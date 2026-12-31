@@ -5,7 +5,7 @@ export type Mail = { to: string; subject: string; text: string; html: string; ra
 
 export class MailServer {
   port = 0
-  /** Wait this long before answering a connection, to see whether anyone is made to wait for mail. */
+  /** Wait this long before answering a connection and before taking a mail, to see whether anyone is made to wait for it. */
   delay = 0
   /** More connections than this at once are turned away, as real mail servers do. */
   most = Infinity
@@ -55,7 +55,8 @@ export class MailServer {
             this.onMail(mail)
           }
           to = []
-          say("250 kept")
+          if (this.delay) setTimeout(() => say("250 kept"), this.delay)
+          else say("250 kept")
           continue
         }
         const end = buffer.indexOf("\r\n")

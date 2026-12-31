@@ -92,10 +92,10 @@ export const mustProve = (user: UserRow): user is UserRow & { email: string } =>
 
 /**
  * A provider proved this address, but nobody has shown its inbox here. An earlier holder of the address may
- * have come first, so a password waits for the inbox: it would stay behind when their provider is unlinked.
+ * have come first, so a password and another email wait for the inbox: with either they would keep the account.
  */
 export const mustShowInbox = (user: UserRow): user is UserRow & { email: string } =>
-  mustProve(user) || (user.email !== null && user.email_confirmed_at !== null && !user.from_mail)
+  user.email !== null && user.email_confirmed_at !== null && !user.from_mail
 
 /** Undefined when the email has an account already: the unique column decides between two at once. */
 export function addUser(tx: Tx, user: Omit<UserRow, "id" | "created_at" | "updated_at">) {
