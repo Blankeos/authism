@@ -38,7 +38,7 @@ priv fn route(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response need
         "POST /auth/sign-in" => sign_in(s, v, mut cookies)?,
         "POST /auth/sign-out" => sign_out(s, v, mut cookies)?,
         "POST /auth/reset-password" => reset_password(s, v)?,
-        "POST /auth/reset-password/finish" => finish_reset(s, v, mut cookies)?,
+        "POST /auth/reset-password/finish" => finish_reset(s, v)?,
         "POST /auth/link" => look_at_link(v)?,
         "GET /auth/sessions" => list_sessions(s, v, mut cookies)?,
         "DELETE /auth/sessions" => end_sessions(s, v, mut cookies)?,
@@ -60,7 +60,8 @@ priv fn route_with_name(s: Settings, v: Visit, method: str, mut cookies: Cookies
     if method == "DELETE" && parts[2] == "identities" && s.knows(parts[3]) { return unlink(s, v, parts[3], mut cookies)? }
     if !s.knows(parts[2]) { fail No { why: .NotFound } }
     if method == "POST" && parts[3] == "start" { return start_provider(s, v, parts[2], mut cookies)? }
-    if method == "GET" && parts[3] == "callback" { return finish_provider(s, v, s.provider(parts[2])?, mut cookies)? }
+    // Previews and scanners send HEAD, and must not use up someone's way back.
+    if method == "GET" && parts[3] == "callback" && !v.is_head { return finish_provider(s, v, s.provider(parts[2])?, mut cookies) }
     fail No { why: .NotFound }
 }
 

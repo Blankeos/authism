@@ -104,3 +104,5 @@ Take the user's id from `need_user`, never from the request. `user.email` is `No
 - **Keep PostgreSQL on a private network.** Its driver is the one place that uses Blood's own crypto and TLS. With SQLite nothing does.
 - Put a proxy with HTTPS in front, and set `AUTH_TRUSTED_PROXIES`.
 - An error such as an index out of range ends a Blood program. Run it under something that starts it again.
+- Stop it with `SIGTERM`. It answers the requests it has and sends the mails that wait, for 10 seconds at most each.
+- A body that stops arriving is given up after 10 seconds, but one that arrives a byte at a time only after 60. A proxy that reads whole bodies first takes care of that.

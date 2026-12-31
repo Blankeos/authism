@@ -80,7 +80,12 @@ pub fn Settings.at(s: Settings, address: str) -> str {
 /// Names the setting and what is wrong with it, never its value.
 pub struct BadSetting { name: str, why: str }
 
-pub fn setting(name: str) -> Option<str> needs { std.sys.Env } { std.sys.Env.var_non_empty(name) }
+/// Without the spaces around it. An empty one is not set.
+pub fn setting(name: str) -> Option<str> needs { std.sys.Env } {
+    let .Some(raw) = std.sys.Env.var_non_empty(name) else { return .None }
+    let value = std.text.trim(raw)
+    if value.is_empty() { .None } else { .Some(value) }
+}
 
 priv fn needed(name: str, why: str) -> str needs { std.sys.Env } fails { BadSetting } {
     let .Some(value) = setting(name) else { fail BadSetting { name: name.clone(), why: why.clone() } }
@@ -159,6 +164,11 @@ priv fn read_from(value: str) -> (str, str) fails { BadSetting } {
 }
 
 priv fn read_smtp(confirm: Confirm) -> Option<Smtp> needs { std.sys.Env } fails { BadSetting } {
+    if setting("SMTP_HOST") is .None {
+        for one in ["SMTP_FROM", "SMTP_PORT", "SMTP_TLS", "SMTP_USER", "SMTP_PASSWORD"] {
+            if setting(one) is .Some(_) { fail bad("SMTP_HOST", "is missing, and $one is set. Without any of them no mail is sent, which needs AUTH_CONFIRM_EMAIL=off") }
+        }
+    }
     let sign_in = pair("SMTP_USER", "SMTP_PASSWORD")?
     let .Some((host, from)) = pair("SMTP_HOST", "SMTP_FROM")? else {
         if confirm == .On {

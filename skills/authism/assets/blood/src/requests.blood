@@ -54,6 +54,8 @@ pub fn fine() -> http.Response { http.Response.json(200, Fine {}) }
 /// One request: who it comes from, and the fields it holds.
 pub struct Visit {
     method: http.Method,
+    /// Asked with HEAD, as previews and scanners do. Otherwise it goes as a GET.
+    is_head: bool,
     path: str,
     query: str,
     /// The visitor's address, when anyone can tell.
@@ -129,7 +131,7 @@ pub fn read_visit(s: Settings, req: http.Request, peer: Option<std.sys.IpAddr>) 
     let cookies = header_text(req, "cookie", "; ") ?? ""
     let agent = cut(std.text.replace(header_text(req, "user-agent", ", ") ?? "", "\0", ""), 400)
     Visit {
-        method, body,
+        method, body, is_head: req.method() == .Head,
         path: std.text.from_utf8_lossy(req.path()),
         query: std.text.from_utf8_lossy(req.query()),
         ip: address_of(s, header_text(req, "x-forwarded-for", ","), peer),
@@ -186,6 +188,11 @@ pub fn Cookies.set_session(mut c: Cookies, s: Settings, token: str, expires_at: 
 pub fn Cookies.clear_session(mut c: Cookies, s: Settings) { c.session = cookie(s, session_cookie(s), "", 0) }
 pub fn Cookies.set_flow(mut c: Cookies, s: Settings, browser: str) { c.flow = cookie(s, flow_cookie(s), browser, 600) }
 pub fn Cookies.clear_flow(mut c: Cookies, s: Settings) { c.flow = cookie(s, flow_cookie(s), "", 0) }
+
+/// For what comes after a change is saved: trouble there goes in the log, because the change itself worked.
+pub fn logged(what: str, done: Result<(), sql.Error>) needs { std.sys.Stdio } {
+    if done is .Err(e) { std.sys.Stdio.eprintln("$what: $e") }
+}
 
 /// Whole unix seconds.
 pub fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }

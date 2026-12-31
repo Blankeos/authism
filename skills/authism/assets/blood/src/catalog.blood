@@ -34,6 +34,11 @@ pub fn Provider.members(p: Provider, field: str) -> Vec<(str, std.json.Value)> {
     let .Some(found) = p.entry.get_view(field) else { return [] }
     members(found)
 }
+/// What the developer filled in for one of its settings.
+pub fn Provider.value(p: Provider, part: str) -> str {
+    for (name, value) in p.values { if name == part { return value.clone() } }
+    ""
+}
 /// Members that are texts.
 pub fn Provider.pairs(p: Provider, field: str) -> Vec<(str, str)> { text_members(p.entry, field) }
 
@@ -82,7 +87,7 @@ pub fn read_provider(id: str, entry: std.json.Value) -> Option<Provider> needs {
 /// It ends up inside an address, so it may only be one piece of it, unless it is one itself.
 priv fn read_part(name: str, part: str, about: std.json.Value, value: str) -> str needs { Native } fails { BadSetting } {
     if part == "issuer" {
-        if !is_safe_address(value, false) { fail bad(name, "must be an https address, with nothing after its path") }
+        if value.contains("?") || !is_safe_address(value, false) { fail bad(name, "must be an https address, with nothing after its path") }
         return value.clone()
     }
     if part == "name" {
@@ -114,9 +119,11 @@ priv fn is_uuid(text: str) -> bool {
     true
 }
 
-/// https, or http on this machine where that is allowed, and nothing that programs read differently.
+/// https, or http on this machine where that is allowed, and nothing that programs read differently. It may
+/// have a query.
 pub fn is_safe_address(text: str, here_too: bool) -> bool {
-    for odd in ["\\", "@", "?", "#", " "] { if text.contains(odd) { return false } }
+    for b in bytes_of(text) { if b <= 32 || b >= 127 || b == '\\' || b == '#' { return false } }
+    if std.text.splitn(text, "?", 2)[0].contains("@") { return false }
     let .Ok(url) = (try std.url.parse(text)) else { return false }
     !url.host.is_empty() && (url.scheme == "https" || (here_too && url.scheme == "http" && is_this_machine(url.host)))
 }

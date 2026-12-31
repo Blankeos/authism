@@ -65,11 +65,11 @@ pub fn as_picture(given: str) -> Option<str> {
     .Some(url.text.clone())
 }
 
-/// Whether `path` stays in this app: one `/`, then anything printable that no browser reads as
+/// Whether `path` stays in this app: one `/`, then only `!` to `~`, and nothing a browser reads as
 /// another host.
 pub fn is_path_here(path: str) -> bool {
     if path.is_empty() || path.len() > 512 || path.byte(0) != '/' { return false }
     if path.len() > 1 && path.byte(1) == '/' { return false }
-    for b in bytes_of(path) { if b < 32 || b >= 127 || b == '\\' { return false } }
+    for b in bytes_of(path) { if b <= 32 || b >= 127 || b == '\\' { return false } }
     true
 }
