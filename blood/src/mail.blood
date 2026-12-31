@@ -55,7 +55,8 @@ pub fn send(s: Settings, to: str, letter: Letter) needs { Native, std.sys.Clock,
     let message = "$head${std.text.replace(letter.text, "\n", "\r\n")}"
     let scheme = if smtp.tls == .Tls { "smtps" } else { "smtp" }
     // The last part is how curl greets the server. Without it, it says this machine's name.
-    let url = "$scheme://${smtp.host}:${smtp.port}/${domain_of(smtp.from_address)}"
+    let host = if smtp.host.contains(":") && !smtp.host.starts_with("[") { "[${smtp.host}]" } else { smtp.host.clone() }
+    let url = "$scheme://$host:${smtp.port}/${domain_of(smtp.from_address)}"
     let code = Native.mail(c_text(url)?, if smtp.tls == .Starttls { 1 } else { 0 }, c_text(smtp.user)?, c_text(smtp.password)?, c_text("<${smtp.from_address}>")?, c_text("<$to>")?, message)
     if code != 0 {
         let words = std.Vec.zeroed_u8(200)
