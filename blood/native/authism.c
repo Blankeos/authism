@@ -4,6 +4,7 @@
 #include <curl/curl.h>
 #include <limits.h>
 #include <netdb.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -41,7 +42,10 @@ static int is_over(void *last, curl_off_t a, curl_off_t b, curl_off_t c, curl_of
   return at != 0 && now_ms() >= at;
 }
 
-int32_t authism_net_start(void) { return (int32_t)curl_global_init(CURL_GLOBAL_DEFAULT); }
+int32_t authism_net_start(void) {
+  signal(SIGPIPE, SIG_IGN); /* whoever hangs up, or stops reading the log, must not end the server */
+  return (int32_t)curl_global_init(CURL_GLOBAL_DEFAULT);
+}
 
 struct answer {
   uint8_t *out;
