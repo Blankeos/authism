@@ -145,12 +145,12 @@ priv fn name_in(user: str) -> str {
 /// looking at this page, so our own trouble is no 500 either.
 pub fn finish_provider(s: Settings, v: Visit, p: Provider, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Web, Later, std.sys.Clock, std.sys.Stdio } {
     let flow = try { take_flow(v, p)? } catch { e => {
-        cookies.clear_flow(s, false)
+        clear_lost(s, v, mut cookies)
         log_failure(p, "the database said $e")
         return go_to("${s.url}/sign-in?error=sign_in_failed")
     } }
     let .Some(mine) = flow else {
-        cookies.clear_flow(s, false)
+        clear_lost(s, v, mut cookies)
         return go_to("${s.url}/sign-in?error=sign_in_expired")
     }
     cookies.clear_flow(s, mine.code_challenge is .Some(_))
@@ -207,6 +207,13 @@ priv fn take_flow(v: Visit, p: Provider) -> Option<Flow> needs { sql.Db, Native,
     let for_app = if v.app_flow is .Some(browser) { hash_secret(browser) } else { "" }
     sql"DELETE FROM auth_flow WHERE state_hash = ${hash_secret(state)} AND browser_hash IN ($for_page, $for_app)
         AND provider = ${p.id} AND expires_at > ${now()} RETURNING purpose, verifier, nonce, redirect_url, code_challenge, user_id".returning_opt<Flow>()?
+}
+
+/// After a visit that isn't there. With a cookie of both kinds nothing tells whose it was, and the other's visit
+/// must not end with it: they last ten minutes anyway.
+priv fn clear_lost(s: Settings, v: Visit, mut cookies: Cookies) {
+    let for_app = v.app_flow is .Some(_)
+    if !for_app || v.flow is .None { cookies.clear_flow(s, for_app) }
 }
 
 /// Where a failure goes: signing in ends at the sign-in page, linking where it began, and an app hears of both.
