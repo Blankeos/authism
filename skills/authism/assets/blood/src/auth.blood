@@ -2,7 +2,7 @@
 namespace authism
 
 pub fn answer(s: Settings, req: http.Request, peer: Option<std.sys.IpAddr>) -> http.Response needs { sql.Db, Native, Passwords, Web, Later, std.sys.Clock, std.sys.Stdio } {
-    let cookies = Cookies { session: .None, flow: .None }
+    let cookies = Cookies.new(is_app(req))
     let out = try {
         if form_from(s, req) is .Some(p) { come_back(s, p, req) } else {
             let v = read_visit(s, req, peer)?
@@ -13,8 +13,7 @@ pub fn answer(s: Settings, req: http.Request, peer: Option<std.sys.IpAddr>) -> h
         Broken { what } => internal(what),
         e => internal("$e"),
     }
-    if cookies.session is .Some(line) { out = out.with_added_header("Set-Cookie", line) }
-    if cookies.flow is .Some(line) { out = out.with_added_header("Set-Cookie", line) }
+    for line in [cookies.session.clone(), cookies.flow.clone(), cookies.code.clone()] { if line is .Some(one) { out = out.with_added_header("Set-Cookie", one) } }
     if out.header("Cache-Control") is .None { out = out.with_header("Cache-Control", "no-store") }
     out
 }
@@ -29,16 +28,19 @@ priv fn route(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response need
     let method: str = match v.method { .Get => "GET", .Post => "POST", .Delete => "DELETE", _ => "" }
     match "$method ${v.path}" {
         "GET /auth/methods" => methods(s),
-        "GET /auth/session" => match current(s, v, mut cookies)? {
-            .Some(who) => signed_in_answer(who.user, who.session)?,
+        "GET /auth" => match current(s, v, mut cookies)? {
+            .Some(who) => signed_in_answer(who.user, who.session, cookies)?,
             .None => signed_out_answer(),
         },
         "POST /auth/sign-up" => sign_up(s, v, mut cookies)?,
         "POST /auth/sign-up/finish" => finish_sign_up(s, v, mut cookies)?,
         "POST /auth/sign-in" => sign_in(s, v, mut cookies)?,
+        "POST /auth/sign-in/code" => send_code(s, v, mut cookies)?,
+        "POST /auth/sign-in/code/finish" => finish_code(s, v, mut cookies)?,
+        "POST /auth/sign-in/token" => trade_app_code(s, v, mut cookies)?,
         "POST /auth/sign-out" => sign_out(s, v, mut cookies)?,
-        "POST /auth/reset-password" => reset_password(s, v)?,
-        "POST /auth/reset-password/finish" => finish_reset(s, v)?,
+        "POST /auth/reset-password" => reset_password(s, v, cookies)?,
+        "POST /auth/reset-password/finish" => finish_reset(s, v, cookies)?,
         "POST /auth/link" => look_at_link(v)?,
         "GET /auth/sessions" => list_sessions(s, v, mut cookies)?,
         "DELETE /auth/sessions" => end_sessions(s, v, mut cookies)?,
@@ -54,37 +56,56 @@ priv fn route(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response need
 
 /// The paths with something of yours or a provider's in them.
 priv fn route_with_name(s: Settings, v: Visit, method: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Web, Later, std.sys.Clock, std.sys.Stdio } fails { No, sql.Error, Broken } {
+    // The first two are "" and "auth".
     let parts = std.text.split(v.path, "/")
-    if parts.len() != 4 || parts[1] != "auth" { fail No { why: .NotFound } }
-    if method == "DELETE" && parts[2] == "sessions" { return end_session(s, v, parts[3], mut cookies)? }
-    if method == "DELETE" && parts[2] == "identities" && s.knows(parts[3]) { return unlink(s, v, parts[3], mut cookies)? }
-    if !s.knows(parts[2]) { fail No { why: .NotFound } }
-    if method == "POST" && parts[3] == "start" { return start_provider(s, v, parts[2], mut cookies)? }
-    // Previews and scanners send HEAD, and must not use up someone's way back.
-    if method == "GET" && parts[3] == "callback" && !v.is_head { return finish_provider(s, v, s.provider(parts[2])?, mut cookies) }
-    fail No { why: .NotFound }
+    if parts.len() < 3 || parts[1] != "auth" { fail No { why: .NotFound } }
+    let place = parts[2].clone()
+    if place == "organizations" || place == "invitation" { return route_organization(s, v, method, parts, mut cookies)? }
+    if parts.len() < 4 || parts.len() > 5 { fail No { why: .NotFound } }
+    let name = parts[3].clone()
+    let rest = if parts.len() == 5 { "/${parts[4]}" } else { "" }
+    if place == "sessions" && method == "DELETE" && rest == "" { return end_session(s, v, name, mut cookies)? }
+    if place == "providers" && method == "DELETE" && rest == "" { return unlink(s, v, name, mut cookies)? }
+    if !s.knows(name) { fail No { why: .NotFound } }
+    match "$method $place$rest" {
+        "GET sign-in" => leave(s, v, name, "sign_in", mut cookies)?,
+        "GET sign-in/callback" => {
+            // Previews and scanners send HEAD, and must not use up someone's way back.
+            if v.is_head { fail No { why: .NotFound } }
+            let p = s.provider(name)?
+            if v.is_app { fail No { why: .InvalidRequest } }
+            finish_provider(s, v, p, mut cookies)
+        },
+        "POST sign-in/callback" => fail No { why: if v.is_app { .InvalidRequest } else { .NotFound } },
+        "GET providers" => leave(s, v, name, "link", mut cookies)?,
+        "POST providers" => start_linking(s, v, name, mut cookies)?,
+        "POST providers/finish" => finish_linking(s, v, name, mut cookies)?,
+        _ => fail No { why: .NotFound },
+    }
 }
 
 /// The provider a request comes back from with a form: the one path without the cross-site check.
 priv fn form_from(s: Settings, req: http.Request) -> Option<Provider> {
-    if req.method() != .Post { return .None }
+    if req.method() != .Post || is_app(req) { return .None }
     let path = std.text.from_utf8_lossy(req.path())
-    for p in s.providers { if p.flag("form_post") && path == "/auth/${p.id}/callback" { return .Some(p.clone()) } }
+    for p in s.providers { if p.flag("form_post") && path == "/auth/sign-in/${p.id}/callback" { return .Some(p.clone()) } }
     .None
 }
 
 @derive(std.Json) priv struct ProviderView { id: str, name: str }
-@derive(std.Json) priv struct Methods { confirm_email: bool, mail: bool, providers: Vec<ProviderView> }
+@derive(std.Json) priv struct Methods { confirm_email: bool, mail: bool, code: bool, organizations: bool, providers: Vec<ProviderView> }
 
 priv fn methods(s: Settings) -> http.Response {
-    http.Response.json(200, Methods { confirm_email: s.must_confirm(), mail: s.mails(), providers: [ProviderView { id: p.id.clone(), name: p.name.clone() } for p in s.providers] })
+    let providers = [ProviderView { id: p.id.clone(), name: p.name.clone() } for p in s.providers]
+    http.Response.json(200, Methods { confirm_email: s.must_confirm(), mail: s.mails(), code: s.code_key is .Some(_), organizations: s.organizations, providers })
 }
 
 /// Rows past their time. Reading checks the time itself; this only keeps the tables small.
-pub fn delete_expired() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn delete_expired(s: Settings) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let time = now()
     let _ = sql"DELETE FROM auth_session WHERE expires_at <= $time".exec()?
     let _ = sql"DELETE FROM auth_token WHERE expires_at <= $time".exec()?
     let _ = sql"DELETE FROM auth_flow WHERE expires_at <= $time".exec()?
     let _ = sql"DELETE FROM auth_limit WHERE resets_at <= $time".exec()?
+    if s.organizations { let _ = sql"DELETE FROM auth_invitation WHERE expires_at <= $time".exec()? }
 }

@@ -1,0 +1,52 @@
+/// What signs someone in: the rows of `auth_account`, a password or an account at a provider.
+namespace authism
+
+/// The `provider` of a password. No real one may have this name.
+pub const PASSWORD: str = "password"
+
+@derive(sql.Row) pub struct Door { id: str, password_hash: Option<str> }
+@derive(sql.Row) priv struct Way { provider: str, provider_user_id: str }
+
+/// Both in one query, whoever asks: a second one would take time that tells whether there is an account.
+pub fn find_password(email: str) -> Option<Door> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT u.id, a.password_hash FROM auth_user u LEFT JOIN auth_account a ON a.user_id = u.id AND a.provider = $PASSWORD WHERE u.email = $email".query_opt<Door>()?
+}
+
+/// The first one, or another. Its key is the user's own id, so a new email doesn't touch it.
+pub fn set_password(user_id: str, hash: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"INSERT INTO auth_account (provider, provider_user_id, user_id, password_hash, created_at) VALUES ($PASSWORD, $user_id, $user_id, $hash, ${now()})
+        ON CONFLICT (user_id, provider) DO UPDATE SET password_hash = excluded.password_hash".exec()?
+}
+
+/// Everything there is, sorted, whether it opens the account today or not.
+pub fn ways_of(user_id: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    sql.column<str>(sql"SELECT provider FROM auth_account WHERE user_id = $user_id ORDER BY provider")?
+}
+
+/// What opens it today: a password, and each provider that is on, at the server or tenant that is set now.
+pub fn ways_in(s: Settings, user_id: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let all = sql"SELECT provider, provider_user_id FROM auth_account WHERE user_id = $user_id ORDER BY provider".query_as<Way>()?
+    [one.provider.clone() for one in all if one.provider == PASSWORD || opens(s, one.provider, one.provider_user_id)]
+}
+
+/// Whose it is: the account that this person at that provider opens.
+pub fn owner_of(provider: str, id: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT user_id FROM auth_account WHERE provider = $provider AND provider_user_id = $id".scalar_opt<str>()?
+}
+
+/// False when it is someone's already, or this user has another one at that provider.
+pub fn add_provider(provider: str, id: str, user_id: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"INSERT INTO auth_account (provider, provider_user_id, user_id, created_at) VALUES ($provider, $id, $user_id, ${now()}) ON CONFLICT DO NOTHING".exec()? > 0
+}
+
+/// The first time someone shows the inbox of an account. Whoever used it before may have been someone else, such
+/// as an earlier holder of the address: what opened it goes, and no provider comes back by itself. The one that
+/// this browser came in with is the owner's own. Returns what went.
+pub fn take_back(v: Visit, user_id: str) -> Vec<str> needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
+    let own = came_with(v, user_id)? ?? ""
+    let gone = [one.clone() for one in ways_of(user_id)? if one != own]
+    let _ = sql"DELETE FROM auth_account WHERE user_id = $user_id AND provider <> $own".exec()?
+    let lost: i64 = if [one.clone() for one in gone if one != PASSWORD].is_empty() { 0 } else { 1 }
+    let _ = sql"UPDATE auth_user SET email_confirmed_at = ${now()}, from_mail = 1, auto_link = CASE WHEN $lost = 1 THEN 0 ELSE auto_link END WHERE id = $user_id".exec()?
+    gone
+}

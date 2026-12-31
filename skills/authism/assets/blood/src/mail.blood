@@ -21,19 +21,32 @@ pub fn change_mail(s: Settings, token: str) -> Letter {
     Letter { subject: "Confirm your new email", text: "Use this address for your account at ${s.host}:\n\n${s.url}/change-email/finish#token=$token\n\nThe link works for 1 hour. $IGNORE\n" }
 }
 
+pub fn code_mail(s: Settings, code: str) -> Letter {
+    Letter { subject: "Your code to sign in", text: "Your code for ${s.host}: ${code[0..4]} ${code[4..8]}\n\nType it where you asked for it. It works once, for 10 minutes, and only there.\n\nNobody will ever ask you for it. $IGNORE\n" }
+}
+/// Not the organization's name: a stranger may have typed anything there. The page behind the link shows it.
+pub fn invitation_mail(s: Settings, token: str) -> Letter {
+    Letter { subject: "You were invited to an organization", text: "Someone invited you to join their organization at ${s.host}. See which one:\n\n${s.url}/invitation#token=$token\n\nThe link works for 7 days, and only for this address. If you didn't expect it, ignore this mail: nothing happens.\n" }
+}
+
 /// What happened, then what really helps if it wasn't them.
 pub fn notice(s: Settings, news: News) -> Letter {
     let reset = "If this wasn't you, choose a new password: ${s.url}/reset-password"
     let contact = "If this wasn't you, contact whoever runs ${s.host}: a password reset from this address no longer helps."
     match news {
         .PasswordSet => told(s, "Your password was changed", "The password of your account was changed.", reset),
-        .PasswordReset { linked, unlinked } => {
-            let gone = if unlinked.is_empty() { "" } else { ", and ${named(s, unlinked)} unlinked" }
-            told(s, "Your password was changed", "Your password was changed with a link from this inbox$gone.${still(s, linked, false)}", reset)
+        .PasswordReset { others, gone } => {
+            let unlinked = if gone.is_empty() { "" } else { ", and ${named(s, gone, "the old password")} unlinked" }
+            told(s, "Your password was changed", "Your password was changed with a link from this inbox$unlinked.${still(s, others)}", reset)
         },
+        .FirstCode { others, gone } => {
+            let out = if gone.is_empty() { "" } else { ", and ${named(s, gone, "the old password")} taken out" }
+            told(s, "Your email was confirmed", "Your email was confirmed with a code from this inbox$out.${still(s, others)}", reset)
+        },
+        .SignedInWithCode { others } => told(s, "Someone signed in with a code", "Someone signed in with a code that was sent to this address.${still(s, others)}", reset),
         .EmailChanged => told(s, "Your email was changed", "The email of your account was changed to another address.", contact),
         .Linked { provider } => linked_mail(s, s.label(provider), "."),
-        .Joined { provider, others, password } => linked_mail(s, s.label(provider), ", because it has the same email.${still(s, others, password)}"),
+        .Joined { provider, others } => linked_mail(s, s.label(provider), ", because it has the same email.${still(s, others)}"),
         .Unlinked { provider } => told(s, "${s.label(provider)} was unlinked", "${s.label(provider)} was unlinked from your account.", reset),
         .Deleted => told(s, "Your account was deleted", "Your account and its sessions were deleted.", contact),
     }
@@ -44,16 +57,19 @@ priv fn linked_mail(s: Settings, name: str, how: str) -> Letter {
         "If this wasn't you, choose a new password first: ${s.url}/reset-password\nThen sign in and unlink $name, which a new password may leave in place.")
 }
 
-priv fn named(s: Settings, providers: Vec<str>) -> str { std.text.join([s.label(one) for one in providers], " and ") }
+/// Those ways in as people call them, a password first.
+priv fn named(s: Settings, ways: Vec<str>, password: str) -> str {
+    let names: Vec<str> = []
+    if ways.contains(PASSWORD) { names.push(password.clone()) }
+    for one in ways { if one != PASSWORD { names.push(s.label(one)) } }
+    std.text.join(names, " and ")
+}
 
 /// What else opens the account. Whoever had it before may know the password.
-priv fn still(s: Settings, providers: Vec<str>, password: bool) -> str {
-    let ways: Vec<str> = []
-    if password { ways.push("A password") }
-    for one in providers { ways.push(s.label(one)) }
-    if ways.is_empty() { return "" }
-    let help = if password { "If one of these isn't yours, reset the password, sign in and unlink the rest." } else { "If one of these isn't yours, sign in and unlink it." }
-    "\n\n${std.text.join(ways, " and ")} can still open this account. $help"
+priv fn still(s: Settings, others: Vec<str>) -> str {
+    if others.is_empty() { return "" }
+    let help = if others.contains(PASSWORD) { "If one of these isn't yours, reset the password, sign in and unlink the rest." } else { "If one of these isn't yours, sign in and unlink it." }
+    "\n\n${named(s, others, "A password")} can still open this account. $help"
 }
 
 priv fn told(s: Settings, subject: str, what: str, help: str) -> Letter {
@@ -75,10 +91,11 @@ pub fn send(s: Settings, to: str, letter: Letter) needs { Native, std.sys.Clock,
     let url = "$scheme://$host:${smtp.port}/${domain_of(smtp.from_address)}"
     let said: i32 = 0
     let code: i32 = 0
-    for pause in [250i64, 1_000, 3_000, 0] {
+    // The pause before the next try, and none after the last.
+    for pause in [0i64, 1_000, 3_000, -1] {
         code = Native.mail(c_text(url)?, if smtp.tls == .Starttls { 1 } else { 0 }, c_text(smtp.user)?, c_text(smtp.password)?, c_text("<${smtp.from_address}>")?, c_text("<$to>")?, message, mut said)
         // From 400 to 499 it says "not now", such as when it has too many connections: again, on a new one.
-        if code == 0 || said < 400 || said >= 500 || pause == 0 { break }
+        if code == 0 || said < 400 || said >= 500 || pause < 0 { break }
         std.sys.Clock.sleep(std.time.Duration { ns: pause * 1_000_000 })
     }
     if code != 0 {

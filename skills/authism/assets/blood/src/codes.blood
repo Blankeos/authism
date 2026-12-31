@@ -1,0 +1,76 @@
+/// Signing in with a code from a mail. Eight digits can be guessed, so three things guard them: only the browser
+/// that asked can use them, it has five tries, and what the database keeps is made with a key.
+namespace authism
+
+@derive(sql.Row) priv struct Sent { token_hash: str, email: str }
+
+/// `POST /auth/sign-in/code`. Every address gets one, so nothing here tells who has an account.
+pub fn send_code(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Later, std.sys.Clock } fails { No, sql.Error } {
+    let .Some(key) = s.code_key else { fail No { why: .MethodOff } }
+    let email = need_email(v.text("email")?)?
+    count_asker(v.network())?
+    count_code(v.network(), email)?
+    let secret = new_secret()
+    let code = new_code()
+    let time = now()
+    let _ = sql"INSERT INTO auth_token (token_hash, purpose, email, created_at, expires_at)
+        VALUES (${hash_code(key, secret, code)}, 'sign_in', $email, $time, ${time + 10 * MINUTE})".exec()?
+    cookies.set_code(s, secret)
+    Later.put(.Code { email, code })
+    fine(cookies)
+}
+
+/// What a correct code came to.
+priv struct Entered { user: User, made: NewSession, news: Option<News> }
+
+/// `POST /auth/sign-in/code/finish`. A code is a sign-up too, for an address that has no account yet.
+pub fn finish_code(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Later, std.sys.Clock, std.sys.Stdio } fails { No, sql.Error } {
+    let .Some(key) = s.code_key else { fail No { why: .MethodOff } }
+    let typed = v.text("code")?
+    let secret = if v.is_app { as_secret(v.text("request")?) } else { v.coder.clone() }
+    let .Some(mine) = secret else { fail No { why: .InvalidCode } }
+    if !count_code_try(v.network(), mine)? { fail No { why: .InvalidCode } }
+    // People type it with the space it is shown with.
+    let hash = hash_code(key, mine, std.text.replace(std.text.replace(typed, " ", ""), "-", ""))
+    let found = sql"SELECT token_hash, email FROM auth_token WHERE token_hash = $hash AND purpose = 'sign_in' AND expires_at > ${now()}".query_opt<Sent>()?
+    let .Some(sent) = found else { fail No { why: .InvalidCode } }
+    // Twice, because someone may make the same account at this moment.
+    let entered = enter_with_code(s, v, sent)?
+    if entered is .None { entered = enter_with_code(s, v, sent)? }
+    let .Some(Entered { user, made, news }) = move entered else { fail No { why: .InvalidCode } }
+    forgive_code(v.network(), sent.email)
+    cookies.clear_code(s)
+    if move news is .Some(what) { notify(user, what) }
+    start_session(s, v, made, mut cookies)
+    signed_in_answer(user, made.session, cookies)?
+}
+
+/// `None` when someone else was quicker to make that account.
+priv fn enter_with_code(s: Settings, v: Visit, sent: Sent) -> Option<Entered> needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> Option<Entered> {
+        provide { sql.InTx(tx.id()) } {
+            // The user first, as when finishing a sign-up.
+            let held = sql"UPDATE auth_user SET updated_at = ${now()} WHERE email = ${sent.email} RETURNING *".returning_opt<User>()?
+            let is_new = held is .None
+            if is_new { held = add_user(sent.email, .None, true)? }
+            let .Some(user) = move held else { return .None }
+            if sql"DELETE FROM auth_token WHERE token_hash = ${sent.token_hash} AND expires_at > ${now()}".exec()? == 0 { fail No { why: .InvalidCode } }
+            let news: Option<News> = .None
+            if is_new {
+                let _ = sql"DELETE FROM auth_token WHERE purpose = 'sign_up' AND email = ${sent.email}".exec()?
+            } else if user.email_confirmed_at is .None {
+                // Someone typed this address, and nobody had proven it. What they left in the account must go.
+                let gone = take_back(v, user.id)?
+                end_everything(s, user.id, "")?
+                user.email_confirmed_at = .Some(now())
+                news = .Some(.FirstCode { others: ways_in(s, user.id)?, gone })
+            } else if user.from_mail == 0 {
+                // A provider proved it as well as this does, so what it opened stays. The owner hears of it.
+                let others = ways_in(s, user.id)?
+                if !others.is_empty() { news = .Some(.SignedInWithCode { others }) }
+            }
+            let made = make_session(v, user.id, .None)?
+            .Some(Entered { user: move user, made, news })
+        }
+    })?
+}

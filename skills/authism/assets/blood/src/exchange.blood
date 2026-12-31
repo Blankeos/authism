@@ -155,7 +155,7 @@ pub fn add(mut form: str, name: str, value: str) {
     std.url.encode_component(mut form, value)
 }
 
-pub fn callback_url(s: Settings, p: Provider) -> str { "${s.url}/auth/${p.id}/callback" }
+pub fn callback_url(s: Settings, p: Provider) -> str { "${s.url}/auth/sign-in/${p.id}/callback" }
 
 /// An address may have a query of its own.
 pub fn with_query(address: str, query: str) -> str { "$address${if address.contains("?") { "&" } else { "?" }}$query" }
@@ -270,7 +270,8 @@ priv fn read_id(told: std.json.Value, paths: Vec<str>) -> str fails { Broken } {
 
 priv fn as_part(text: str) -> str { std.text.replace(std.text.replace(text, "%", "%25"), ":", "%3A") }
 
-/// Whether an identity still opens its account: its provider is on, and at the server or tenant that is set now.
+/// Whether an account at a provider still opens one here: the provider is on, and at the server or tenant that is
+/// set now.
 pub fn opens(s: Settings, provider: str, id: str) -> bool {
     let .Ok(p) = (try s.provider(provider)) else { return false }
     let paths = p.texts("user_id")

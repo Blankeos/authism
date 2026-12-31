@@ -75,6 +75,15 @@ pub fn count_sign_in(network: str, email: Option<str>) needs { sql.Db, std.sys.C
     if email is .Some(who) { count("sign_in_email:$who", 100, DAY)? }
 }
 
+/// False when this code had its five tries. Those count for the address too, so that made-up cookies are no way
+/// around it.
+pub fn count_code_try(network: str, secret: str) -> bool needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    look_at("sign_in_address:$network", 100)?
+    let in_time = fits("code:${hash_secret(secret)}", 5, 10 * MINUTE)?
+    count("sign_in_address:$network", 100, 15 * MINUTE)?
+    in_time
+}
+
 priv fn forgive(keys: Vec<str>) needs { sql.Db, std.sys.Stdio } {
     for key in keys { logged("A limit was not cleared", try clear(key)) }
 }
@@ -94,14 +103,36 @@ pub fn count_sign_up(network: str) needs { sql.Db, std.sys.Clock } fails { No, s
 /// Whoever asks for a mail, whatever comes of it.
 pub fn count_asker(network: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } { count("mail_address:$network", 20, HOUR)? }
 
+/// Openly, before the work: every address gets a code, so this tells nothing. By who asks too, or one stranger
+/// could use up all the codes of someone else.
+pub fn count_code(network: str, email: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    count("mail:sign_in:$email:$network", 5, HOUR)?
+    count("mail:sign_in:$email", 10, HOUR)?
+}
+/// After a correct code.
+pub fn forgive_code(network: str, email: str) needs { sql.Db, std.sys.Stdio } { forgive(["mail:sign_in:$email:$network"]) }
+
+pub fn count_organization(user_id: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } { count("organization:$user_id", 20, DAY)? }
+
+/// The first is for who invites and not for the organization: anyone can make another one.
+pub fn count_invitation(user_id: str, network: str, email: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    count("mail:invitation:$user_id:$email", 5, HOUR)?
+    count("invite:$user_id", 50, DAY)?
+    count("invite_address:$network", 100, DAY)?
+}
+
 /// Counted for who asks: anyone could keep others from adding their address otherwise.
 pub fn count_change(user_id: str, email: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } { count("mail:change_email:$user_id:$email", 5, HOUR)? }
 
 /// Whether one more mail of this kind may go to this inbox. Ask only when it would really go out: counted
 /// earlier, a stranger could use up mails that nobody gets, and the owner would get no link.
 pub fn has_room(kind: str, email: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    fits("mail:$kind:$email", 5, HOUR)?
+}
+
+priv fn fits(key: str, most: i64, seconds: i64) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     try {
-        count("mail:$kind:$email", 5, HOUR)?
+        count(key, most, seconds)?
         true
     } catch { No { .. } => false, _ => ? }
 }
