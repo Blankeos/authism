@@ -16,6 +16,15 @@ go run .            # http://localhost:3000
 
 ## Check it
 
+[One command](../docs/testing.md) attacks it, as it would your own app:
+
+```sh
+go build -o server .
+npx github:Blankeos/authism test --start "./server"
+```
+
+The whole suite, for working on Authism itself:
+
 ```sh
 go build -o server .
 cd ../suite && bun install

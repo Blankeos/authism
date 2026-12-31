@@ -11,7 +11,7 @@ The rules around linking accounts and taking one back were revised on 1 January 
 
 **JavaScript**, on 1 January 2027, passed all 284 tests on PostgreSQL 17, and the 282 that apply on SQLite. On Node, with the [changes for it](/javascript#on-node), it passed the 256 there were a few hours before. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 320 of 320 on SQLite, and 335 of 335 on PostgreSQL before the last changes to the tests. AI agents reviewed it several times, the last rounds only linking and recovery, then codes, organizations and phone apps, each after the fixes of the one before. Everything they found is fixed or written down. The fixes of the last round, and those from a review of the Blood version that applied here too, were tested, but not reviewed afresh.
 
-**Go**, on 1 January 2027, passed the same 260 tests on PostgreSQL 18 and 258 on SQLite. An AI agent reviewed the new parts afresh. What it found is fixed or settled in the spec. The fixes were tested, but not reviewed afresh.
+**Go**, on 1 January 2027, passed all 284 tests on PostgreSQL 18, and the 282 that apply on SQLite. The [one command](/testing) passed too, twice on each, first without a config and then with two providers, organizations and a phone app. An AI agent reviewed the new parts afresh. What it found is fixed or settled in the spec. The fixes were tested, but not reviewed afresh.
 
 **Rust and Blood** passed the 144 tests there were before on PostgreSQL, and the 143 that apply on SQLite. All three were then broken on purpose too, Go with the rules as they are now:
 

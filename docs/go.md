@@ -61,6 +61,31 @@ Take the timeouts of `http.Server` from `main.go` too: Go has none by default. K
 
 The limits read the connection's address from `r.RemoteAddr`. Middleware that changes it must not run before the auth: set [`AUTH_TRUSTED_PROXIES`](/spec/settings) instead.
 
+## Test it
+
+Build the app, then [attack its sign-in](/testing) with one command. It needs [Node](https://nodejs.org), or Bun, but only to run the test:
+
+```sh
+go build -o server .
+npx github:Blankeos/authism test --start "./server"
+```
+
+It makes the tables itself, in a new SQLite database. If your `main.go` imports only the PostgreSQL driver, add `--database` with [a server where databases may be made](/testing#the-config).
+
+To check your providers, organizations and phone app too, write an `authism.json` beside `go.mod`, with only what your app has. `authism init` can't write it here, because `auth.New` stops an app without tables.
+
+```json title="authism.json"
+{
+  "version": "0.1.0",
+  "start": "./server",
+  "providers": ["google", "github"],
+  "organizations": true,
+  "app_url": "https://phone.example.com/signed-in"
+}
+```
+
+Then `npx github:Blankeos/authism test` is enough. Build again after every change: the test runs the program, not the code.
+
 ## Your own tables
 
 Point them at `auth_user.id`, a text column, and use the same `*sql.DB`:
