@@ -111,7 +111,7 @@ export class App {
   }
 
   leaked() {
-    return [...this.secrets].filter((s) => this.output.includes(s))
+    return [...this.secrets, ...this.providers.secrets].filter((s) => this.output.includes(s))
   }
 
   /** The same database, started again with other settings. */

@@ -1,16 +1,16 @@
 import { describe, expect, test } from "bun:test"
 import { type Answer, OTHER_PASSWORD, PASSWORD, newEmail, newId, onlyRunning, startApp } from "../lib/harness"
-import { ANSWERS, PROVIDERS } from "../lib/providers"
+import { PROVIDERS, moved } from "../lib/providers"
 
 const app = await startApp()
 const errorOf = (answer: Pick<Answer, "headers">) => new URL(answer.headers.get("location")!, app.origin).searchParams.get("error")
 const identities = (id: string) => app.db`SELECT provider FROM auth_identity WHERE user_id = ${id}`
 
-/** Whose word is enough to open an account that has the same email. Adding one here needs a source in the data file. */
-const VOUCH = ["apple", "discord", "dropbox", "github", "gitlab", "linkedin", "microsoft", "twitch"]
+/** Whose word for an email is enough. Adding one here needs a source in the data file. */
+const SURE = ["apple", "discord", "github", "gitlab", "google", "linkedin", "microsoft", "twitch"]
 
 describe("an email that has an account already", () => {
-  test("opens it only for the providers that vouch for the address", async () => {
+  test("opens it only for the providers whose word is enough", async () => {
     const opened: string[] = []
     for (const name of Object.keys(PROVIDERS).filter((one) => PROVIDERS[one]!.email)) {
       const { email, id } = await app.member()
@@ -20,7 +20,7 @@ describe("an email that has an account already", () => {
       expect([name, error, user?.id, (await identities(id)).length]).toEqual(error ? [name, "account_exists", undefined, 0] : [name, null, id, 1])
       if (!error) opened.push(name)
     }
-    expect(opened.sort()).toEqual(VOUCH.sort())
+    expect(opened.sort()).toEqual(SURE)
   })
 
   test("links once, tells the owner, and knows the person by id after that", async () => {
@@ -41,13 +41,12 @@ describe("an email that has an account already", () => {
   test("stays shut when the provider doubts the address, or lies about it in another type", async () => {
     const { email, id } = await app.member()
     const doubts: [string, object][] = [
-      ["github", { verified: false }],
-      ["google", {}], // Verified once, but outside Gmail and Workspace: Google says that isn't enough.
-      ["google", { verified: false, set: { "claims.hd": "example.com" } }],
-      ["google", { set: { "claims.hd": "example.com", "claims.email_verified": "true" } }],
+      ...SURE.map((name): [string, object] => [name, { verified: false }]),
+      ["google", { set: { "claims.hd": undefined } }], // Verified once, but outside Gmail and Workspace: Google says that isn't enough.
+      ["google", { set: { "claims.email_verified": "true" } }],
+      ["discord", { set: { "user.verified": undefined } }],
       ["google", { set: { "claims.hd": "" } }],
       ["google", { set: { "claims.hd": true } }],
-      ["microsoft", { verified: false }],
       ["microsoft", { set: { "claims.xms_edov": undefined, "claims.email_verified": true } }],
     ]
     for (const [name, person] of doubts) {
@@ -61,35 +60,41 @@ describe("an email that has an account already", () => {
   test("Google's own addresses, and those of its Workspace customers, are proof", async () => {
     const work = await app.member()
     const gmail = await app.member({ email: `ana.${newId()}@gmail.com` })
-    const cases: [typeof work, object][] = [[work, { set: { "claims.hd": "example.com" } }], [gmail, {}]]
+    const cases: [typeof work, object][] = [[work, {}], [gmail, { set: { "claims.hd": undefined } }]]
     for (const [{ email, id }, more] of cases) {
       const browser = app.browser()
       expect(errorOf(await app.through(browser, "google", { id: newId(), email, ...more }))).toBeNull()
       expect((await browser.user()).id).toBe(id)
     }
     const { email } = await app.member({ email: `ana.${newId()}@notgmail.com` })
-    expect(errorOf(await app.through(app.browser(), "google", { id: newId(), email }))).toBe("account_exists")
+    expect(errorOf(await app.through(app.browser(), "google", { id: newId(), email, set: { "claims.hd": undefined } }))).toBe("account_exists")
   })
 
-  test("an account made on a provider's weak word is opened by nobody else's", async () => {
-    // Someone who still has the Google account of an address that moved on waits for its new owner.
+  test("whoever proves the inbox gets the account to themselves", async () => {
+    // An earlier holder of the address still has a Discord account with it, and was here first.
     const email = newEmail("moved-on")
+    const squatting = { id: newId(), email }
     const squatter = app.browser()
-    const squatting = newId()
-    await app.through(squatter, "google", { id: squatting, email })
-    expect((await squatter.user()).email).toBe(email)
+    await app.through(squatter, "discord", squatting)
+    expect(await squatter.user()).toMatchObject({ email, email_confirmed: true })
     const owner = app.browser()
-    expect(errorOf(await app.through(owner, "github", { id: newId(), email }))).toBe("account_exists")
-    expect(await owner.user()).toBeNull()
+    let since = app.mail.mails.length
+    expect(errorOf(await app.through(owner, "github", { id: newId(), email }))).toBeNull()
+    expect((await app.mail.wait(email, since)).text).toContain("Discord can still open this account")
 
-    // The inbox decides: its owner chooses a password, and the Google account is out.
     const { token } = await app.link(owner, "/auth/reset-password", email)
-    const since = app.mail.mails.length
+    since = app.mail.mails.length
     expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
-    expect((await app.mail.wait(email, since)).text).toContain("Google unlinked")
+    expect((await app.mail.wait(email, since)).text).toContain("Discord and GitHub unlinked")
     expect(await squatter.user()).toBeNull()
-    expect(errorOf(await app.through(squatter, "google", { id: squatting, email }))).toBe("account_exists")
+    expect(errorOf(await app.through(squatter, "discord", squatting))).toBe("account_exists")
     expect((await owner.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual([])
+
+    // From now on a reset leaves what the owner linked.
+    expect(errorOf(await app.through(owner, "google", { id: newId(), email }, { link: true }))).toBeNull()
+    const second = await app.link(owner, "/auth/reset-password", email)
+    await owner.post("/auth/reset-password/finish", { token: second.token, password: PASSWORD })
+    expect((await owner.signIn(email)).body.user.providers).toEqual(["google"])
   })
 
   test("what the owner unlinked does not link itself again", async () => {
@@ -102,6 +107,14 @@ describe("an email that has an account already", () => {
     expect(errorOf(await app.through(app.browser(), "github", thief))).toBe("account_exists")
     expect(errorOf(await app.through(app.browser(), "github", { id: newId(), email }))).toBe("account_exists")
     expect(await identities(id)).toHaveLength(0)
+
+    // Not even after the email went away and came back.
+    await browser.signIn(email, OTHER_PASSWORD)
+    for (const next of [newEmail("other"), email]) {
+      const { token } = await app.link(browser, "/auth/email", next)
+      expect((await browser.post("/auth/email/finish", { token })).status).toBe(200)
+    }
+    expect(errorOf(await app.through(app.browser(), "github", thief))).toBe("account_exists")
   })
 
   test("a second account of the same provider is not let in beside the first", async () => {
@@ -123,16 +136,14 @@ describe("an email that has an account already", () => {
   })
 
   test.skipIf(onlyRunning)("a GitLab of one's own is not sure of anything", async () => {
-    const { gitlab } = PROVIDERS
-    const claims = ANSWERS.gitlab!.claims!
     const own = await startApp({ GITLAB_DOMAIN: "git.example.com" })
-    PROVIDERS.gitlab = JSON.parse(JSON.stringify(gitlab).replaceAll("gitlab.com", "git.example.com"))
-    ANSWERS.gitlab!.claims = { ...claims, iss: "https://git.example.com" }
-    const { email } = await own.member()
-    expect(errorOf(await own.through(own.browser(), "gitlab", { id: newId(), email }))).toBe("account_exists")
-    expect(errorOf(await own.through(own.browser(), "gitlab", { id: newId(), email: newEmail() }))).toBeNull()
-    PROVIDERS.gitlab = gitlab!
-    ANSWERS.gitlab!.claims = claims
+    await moved("gitlab", "gitlab.com", "git.example.com", async () => {
+      const { email } = await own.member()
+      expect(errorOf(await own.through(own.browser(), "gitlab", { id: newId(), email }))).toBe("account_exists")
+      const browser = own.browser()
+      await own.through(browser, "gitlab", { id: newId(), email: newEmail() })
+      expect((await browser.user()).email).toBeNull()
+    })
   })
 
   test.skipIf(onlyRunning)("one setting turns it off", async () => {
