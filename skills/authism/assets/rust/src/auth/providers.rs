@@ -138,9 +138,8 @@ impl Client {
 
     /// Trades the code and learns who it is. The error is for the log, and quotes nothing they sent.
     pub async fn who(self: &Arc<Self>, http: &Http, trade: Trade<'_>) -> Result<Person, String> {
-        let provider = self.ready(http).await?;
-        let person = timeout(LONGEST_VISIT, self.ask_who(http, &provider, trade)).await;
-        person.unwrap_or(Err("it took too long".into()))
+        let asking = async { self.ask_who(http, &*self.ready(http).await?, trade).await };
+        timeout(LONGEST_VISIT, asking).await.unwrap_or(Err("it took too long".into()))
     }
 
     async fn ask_who(&self, http: &Http, provider: &Provider, trade: Trade<'_>) -> Result<Person, String> {

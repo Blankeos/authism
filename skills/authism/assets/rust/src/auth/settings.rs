@@ -228,6 +228,7 @@ fn smtp() -> Result<Option<Smtp>, String> {
     if tls == SmtpTls::None && !matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]") {
         return Err("SMTP_TLS can only be none for a mail server on this machine".into());
     }
+    let host = host.trim_matches(['[', ']']).to_owned(); // around an IPv6 address, as in a URL
     Ok(Some(Smtp { host, port, tls, from, login }))
 }
 
