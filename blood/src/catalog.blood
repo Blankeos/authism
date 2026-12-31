@@ -85,7 +85,10 @@ priv fn read_part(name: str, part: str, about: std.json.Value, value: str) -> st
         if !is_safe_address(value, false) { fail bad(name, "must be an https address, with nothing after its path") }
         return value.clone()
     }
-    if part == "name" { return value.clone() }
+    if part == "name" {
+        if (try need_name(.Some(value.clone()))) is .Err(_) { fail bad(name, "must be 1 to 100 characters, on one line") }
+        return value.clone()
+    }
     if part == "private_key" {
         let key = std.text.replace(value, "\\n", "\n")
         let out: [u8; 64] = [0; 64]
