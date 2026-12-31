@@ -1,11 +1,11 @@
 # Settings
 
-An empty value counts as not set.
+Spaces around a value are not part of it. An empty value counts as not set.
 
 | Name | What it is |
 |---|---|
 | `DATABASE_URL` | **Needed.** `postgres://…` or `file:path/to/app.db` for SQLite. Support at least one. |
-| `AUTH_URL` | Where people open the app: `https://app.example.com`. An origin only: no path, no trailing slash. **Needed** once mail or a provider is set. Until then it is `http://localhost:PORT` (3000). |
+| `AUTH_URL` | Where people open the app: `https://app.example.com`. An origin only, as a browser writes it: no path, no trailing slash, lower case, and no `:443` or `:80`. **Needed** once mail or a provider is set. Until then it is `http://localhost:PORT` (3000). |
 | `AUTH_CONFIRM_EMAIL` | `on` (default), `off`, or `terminal`. See [Unconfirmed emails](../references/unconfirmed.md). |
 | `<ID>_CLIENT_ID`, `<ID>_CLIENT_SECRET` | *Both or neither.* Turns a provider on: `GOOGLE_CLIENT_ID`, `GITHUB_CLIENT_ID` and so on. A few need [more](../references/provider-list.md). Callback to register: `AUTH_URL/auth/<id>/callback` |
 | `AUTH_LINK_BY_EMAIL` | `on` (default) or `off`. Whether a provider that is sure of an email may [open the account that has it](../references/providers.md#who-comes-in). |

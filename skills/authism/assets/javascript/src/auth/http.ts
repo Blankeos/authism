@@ -31,10 +31,22 @@ export function report(what: string, error: unknown) {
   console.error(`auth: ${what}: ${error instanceof Error ? `${error.name}: ${error.message}` : "unknown"}`)
 }
 
+const going = new Set<Promise<unknown>>()
+
 /** Work that happens after the answer, so nobody can time it. */
 export function afterAnswering(what: string, work: () => Promise<unknown>) {
-  setTimeout(() => work().catch((error) => report(what, error)), 0)
+  const done = Bun.sleep(0).then(work).catch((error) => report(what, error)).finally(() => going.delete(done))
+  going.add(done)
 }
+
+/** Waits for the mails that are on their way, 10 seconds at most. Call it before the process ends. */
+export async function finish() {
+  const late = Bun.sleep(10_000)
+  while (going.size && (await Promise.race([Promise.all(going).then(() => true), late.then(() => false)])));
+}
+
+/** For what comes after a change is saved: trouble with it is logged, because the change itself worked. */
+export const quietly = (what: string, work: Promise<unknown>) => work.catch((error) => report(what, error))
 
 /** Refuses changes that another site asks for. Put it on your own endpoints too. */
 export const sameSiteOnly: MiddlewareHandler<Env> = async (c, next) => {
@@ -62,6 +74,7 @@ export function readFields<const N extends string>(c: Ctx, ...names: N[]) {
   return fields as { [K in N as K extends `${infer Name}?` ? Name : K]: K extends `${string}?` ? string | null : string }
 }
 
+export const tooLarge = () => new Refusal(413, "too_large", "This request is too large.")
 export const badRequest = () => new Refusal(400, "invalid_request", "This request is not in the right form.")
 
 /** What `readBody` found; nothing sent counts as no fields. */
@@ -78,8 +91,8 @@ async function readJson(c: Ctx): Promise<Record<string, unknown>> {
   if (!stream) return {}
   const type = c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase()
   if (type !== "application/json") throw new Refusal(415, "not_json", "Send JSON.")
-  const bytes = await readAtMost(stream, LARGEST_BODY)
-  if (!bytes) throw new Refusal(413, "too_large", "This request is too large.")
+  const bytes = await readSoon(stream)
+  if (!bytes) throw tooLarge()
   let value: unknown
   try {
     value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
@@ -88,6 +101,17 @@ async function readJson(c: Ctx): Promise<Record<string, unknown>> {
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw badRequest()
   return value as Record<string, unknown>
+}
+
+/** A small body that takes longer than 10 seconds is somebody holding the line. */
+export async function readSoon(stream: ReadableStream<Uint8Array>) {
+  let timer: Timer | undefined
+  const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(badRequest()), 10_000)))
+  try {
+    return await Promise.race([readAtMost(stream, LARGEST_BODY), late])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** Everything in the stream, or null as soon as it is more than `most`, whatever it said about its size. */

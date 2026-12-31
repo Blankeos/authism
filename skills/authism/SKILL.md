@@ -68,7 +68,7 @@ Read the docs named here from `references/`, and copy the tables and the tests f
 <!-- from the docs: port -->
 1. **Read** [the beliefs](references/beliefs.md) and every page of [the spec](references/spec.md).
 2. **Choose the parts.** No auth libraries. Fine to use: a web framework, a database driver, an Argon2 library, an SMTP client, the language's own crypto.
-3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `linking`, `limits`, `settings`, `token`, `unconfirmed`.
+3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `linking`, `limits`, `settings`, `token`, `unconfirmed`, `trouble`.
 4. **Run them on every database you support.** PostgreSQL finds races and deadlocks that SQLite can't.
 5. **Check by hand** every line marked ◦.
 6. **Add one line** to `LANGUAGES` in [`demo/start.ts`](https://github.com/Blankeos/authism/blob/main/demo/start.ts), and go through the demo with it.

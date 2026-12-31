@@ -7,7 +7,6 @@ By default nobody gets an account before an inbox or an account at a provider is
 - Anyone can register an address that isn't theirs, and its real owner then finds it taken.
 - Sign-up tells whether an address has an account: `409 email_taken`.
 - Without mail settings there is no password reset, and no way to change an email. A stranger guessing on purpose can then also shut the password sign-in of an account for up to a day ([limits](../references/limits.md)), with no way around it unless a provider is linked.
-- Someone holding your address can delete the account and register it again, which ends a link you were just sent. Ask for another one.
 
 ## What it never becomes
 
@@ -23,7 +22,7 @@ Finishing a sign-up or reset link, finishing an email change (for the new addres
 
 **When a reset proves an address for the first time**, the account may have been someone else's until then. Besides the password, every session and every token, also delete its linked identities, in the same transaction. What the account holds stays, and may be a stranger's: its `name`, and everything in your own tables. An account that a provider started can hold the same surprise. So when `auth_user.from_mail` becomes 1, end whatever your app gave out that still opens something, such as API keys, invitations, webhooks and shares.
 
-**While `from_mail` is 0 its `reset_password` tokens stay** when something else ends the user's tokens, such as a new password or an unlink. *Why: whoever took the address could otherwise kill each link before its real owner opens it.*
+**While `from_mail` is 0 its `reset_password` tokens stay** when something else ends the user's tokens, such as a new password or an unlink. They outlive a deleted account too. So a reset link opens the account that has the link's address if it is the one the link was made for, **or if its `from_mail` is 0**. *Why: whoever took the address could otherwise kill each link before its real owner opens it, also by deleting the account and making it again. Why it is safe: only the inbox has the link, and nobody else has shown that inbox.*
 
 ## Turning it on later
 

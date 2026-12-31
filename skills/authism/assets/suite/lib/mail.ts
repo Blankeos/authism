@@ -7,10 +7,20 @@ export class MailServer {
   port = 0
   /** Wait this long before answering a connection, to see whether anyone is made to wait for mail. */
   delay = 0
+  /** More connections than this at once are turned away, as real mail servers do. */
+  most = Infinity
+  /** Says no to this address, and repeats it, as real ones do. */
+  unknown = ""
   mails: Mail[] = []
   /** Called for each mail that arrives. */
   onMail = (_: Mail) => {}
-  private server = net.createServer((socket) => this.talk(socket))
+  private open = 0
+  private server = net.createServer((socket) => {
+    this.open++
+    socket.on("close", () => this.open--)
+    if (this.open > this.most) return void socket.end("421 too many connections\r\n")
+    void this.talk(socket)
+  })
 
   async start(port = 0) {
     await new Promise<void>((done) => this.server.listen(port, "127.0.0.1", done))
@@ -53,7 +63,12 @@ export class MailServer {
         const line = buffer.slice(0, end)
         buffer = buffer.slice(end + 2)
         const verb = line.slice(0, 4).toUpperCase()
-        if (verb === "RCPT") to.push(/<(.*)>/.exec(line)?.[1] ?? "")
+        const address = verb === "RCPT" ? (/<(.*)>/.exec(line)?.[1] ?? "") : ""
+        if (address && address === this.unknown) {
+          say(`550 5.1.1 <${address}>: no such person here`)
+          continue
+        }
+        if (address) to.push(address)
         if (verb === "DATA") {
           inBody = true
           say("354 go on")

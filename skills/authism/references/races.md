@@ -9,4 +9,7 @@
 - **Unlink** counts what is left inside the transaction.
 - Two people creating the same email or identity at once: the unique key decides, and the loser gets the ordinary answer (`email_taken`, `account_exists`), never a 500.
 - **Two first visits of one person at once**, such as a double click: when the answer would be `account_exists`, look once more whether the identity is known by now. If it is, sign it in like any other.
+- **What comes after the transaction can't undo it.** When clearing a limit or ending the replaced session fails, log it and answer as usual: the change is saved.
+- **A browser that hangs up** changes nothing about this: a change that began is finished, with its mail.
+- **A server that is told to stop** answers the requests it has and sends the mails that wait, for 10 seconds at most each.
 - Hash passwords before the transaction, not inside it. ◦

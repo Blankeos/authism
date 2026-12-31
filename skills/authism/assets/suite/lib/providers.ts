@@ -15,7 +15,7 @@ export type Provider = {
   client_params?: [string, string]; pkce: boolean; form_post?: boolean; callback?: string[]
   token: string; token_auth?: string; token_style?: string; token_headers?: Record<string, string>; token_extras?: string[]; signed_secret?: string
   issuer?: string | string[]; nonce?: boolean; discover?: boolean; requests?: Record<string, Request>
-  user_id: string | string[]; display_name?: string | string[]; email?: string; verified?: Check[]
+  cancelled?: string[]; user_id: string | string[]; display_name?: string | string[]; email?: string; verified?: Check[]
 }
 type Json = Record<string, any>
 type Answers = { settings?: Record<string, string>; callback?: Record<string, string>; token?: Json; claims?: Json; expect: { id: string; email: string | null; name: string | null; picture: string | null } } & Json
@@ -43,7 +43,7 @@ export async function moved(name: string, from: string, to: string, work: () => 
   const [provider, answers] = [PROVIDERS[name]!, ANSWERS[name]!]
   const move = <T>(what: T): T => JSON.parse(JSON.stringify(what).replaceAll(from, to))
   PROVIDERS[name] = move(provider)
-  ANSWERS[name] = { ...answers, claims: move(answers.claims) }
+  ANSWERS[name] = { ...answers, claims: move(answers.claims), discovery: move(answers.discovery ?? null) ?? undefined }
   await work().finally(() => Object.assign(PROVIDERS, { [name]: provider }) && Object.assign(ANSWERS, { [name]: answers }))
 }
 
@@ -96,6 +96,9 @@ const read = (answers: Json, path: string): unknown => {
 
 export class Providers {
   url = ""
+  /** How often a discovery document was asked for, and whether the issuer leaves everyone waiting. */
+  discoveries = 0
+  silent = false
   /** What the token endpoints do: the usual, or trouble. */
   trouble: "none" | "broken" | "huge" | "redirect" | "bare" = "none"
   /** Whether someone followed a redirect, which would carry the secret along. */
@@ -111,13 +114,20 @@ export class Providers {
   private server?: ReturnType<typeof Bun.serve>
 
   async start(port = 0) {
-    this.server = Bun.serve({ port, hostname: "127.0.0.1", fetch: (req) => this.answer(req) })
+    this.server = Bun.serve({ port, hostname: "127.0.0.1", idleTimeout: 60, fetch: (req) => this.answer(req) })
     this.url = `http://127.0.0.1:${this.server.port}`
     return this
   }
 
   stop() {
     this.server?.stop(true)
+  }
+
+  /** Nobody answers at all while `work` runs. */
+  async gone(work: () => Promise<void>) {
+    const port = this.server!.port
+    await this.server!.stop(true)
+    await work().finally(() => this.start(port))
   }
 
   /** The address at this server that plays this one. */
@@ -127,7 +137,7 @@ export class Providers {
 
   /** Which provider an address of ours belongs to. */
   whose(address: string) {
-    const bare = (one: string) => one.split(/[?#]/)[0]
+    const bare = (one: string) => one.split(/[?#]/)[0]!
     return Object.entries(PROVIDERS).find(([, one]) => bare(this.at(one.authorize)) === bare(address))?.[0]
   }
 
@@ -150,7 +160,7 @@ export class Providers {
     if (pathname === "/elsewhere") this.followed = true
     if (this.whose(address)) return this.page(req)
     for (const [name, provider] of Object.entries(PROVIDERS)) {
-      if (address === this.at(provider.token)) {
+      if (address === this.at(provider.token.split("?")[0]!)) {
         if (this.trouble === "broken") return new Response("<h1>Oops</h1>", { status: 502 })
         if (this.trouble === "redirect") return Response.redirect(`${this.url}/elsewhere`, 307)
         if (this.trouble === "bare") {
@@ -167,8 +177,11 @@ export class Providers {
           return Response.json({ error: "invalid_grant" }, { status: name === "github" ? 200 : 400 })
         }
       }
-      if (provider.discover && address === this.at(`${provider.issuer}/.well-known/openid-configuration`))
+      if (provider.discover && address === this.at(`${ANSWERS[name]!.discovery.issuer}/.well-known/openid-configuration`)) {
+        this.discoveries++
+        if (this.silent) return new Promise(() => {})
         return Response.json(ANSWERS[name]!.discovery)
+      }
       for (const [part, request] of Object.entries(provider.requests ?? {})) {
         if (address !== this.at(request.url.split("?")[0]!)) continue
         try {

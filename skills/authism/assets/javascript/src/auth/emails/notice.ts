@@ -8,11 +8,14 @@ export type Props = {
   what: string
   /** What helps if it wasn't them. A reset can't bring back a changed email, and leaves linked accounts in place. */
   advice: "reset" | "unlink" | "contact"
-  /** Other ways into the account that a reset left as they were. @example ["Google"] */
+  /** Other ways into the account that are still there. @example ["Google"] */
   linked?: string[]
   /** @default "https://app.example.com" */
   app: string
 }
+
+/** Among `linked`: whoever had the account before may know it. */
+export const PASSWORD = "A password"
 
 const ADVICE = {
   reset: "If not, reset your password now.",
@@ -21,7 +24,7 @@ const ADVICE = {
 }
 
 const others = ({ linked = [] }: Props) =>
-  linked.length ? `${linked.join(" and ")} can still open this account. If you don't know that link, sign in and unlink it.` : ""
+  linked.length ? `${linked.join(" and ")} can still open this account. If one of these isn't yours, ${linked.includes(PASSWORD) ? "reset the password, sign in and unlink the rest" : "sign in and unlink it"}.` : ""
 
 const page = ({ advice, app }: Props) => (advice === "contact" ? app : `${app}/reset-password`)
 

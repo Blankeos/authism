@@ -12,7 +12,7 @@ export type Tables = {
   auth_identity: { provider: string; provider_user_id: string; user_id: string; created_at: number }
   auth_session: {
     id: string; token_hash: string; user_id: string; created_at: number; last_used_at: number; expires_at: number
-    ip: string | null; user_agent: string | null
+    ip: string | null; user_agent: string | null; provider: string | null
   }
   auth_token: { token_hash: string; purpose: string; email: string; user_id: string | null; created_at: number; expires_at: number }
   auth_flow: {

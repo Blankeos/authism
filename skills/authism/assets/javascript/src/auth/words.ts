@@ -38,7 +38,7 @@ export function needName(typed: string | null): string | null {
 /** A provider's name is made to fit instead of refused. */
 export function cleanName(name: unknown): string | null {
   if (typeof name !== "string") return null
-  return [...name.replace(/\p{Cc}/gu, "").trim()].slice(0, 100).join("").trim() || null
+  return [...name.toWellFormed().replace(/\p{Cc}/gu, "").trim()].slice(0, 100).join("").trim() || null
 }
 
 /** Only what is safe to put in an <img>. */

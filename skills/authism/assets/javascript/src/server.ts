@@ -1,7 +1,7 @@
 // A small app around the auth: its pages, one endpoint of its own, and /auth.
 import { Hono } from "hono"
 import { readdirSync } from "node:fs"
-import { type Env, answerError, auth, needUser, sameSiteOnly } from "./auth"
+import { type Env, answerError, auth, finish, needUser, sameSiteOnly } from "./auth"
 
 const app = new Hono<Env>()
 app.onError(answerError)
@@ -32,6 +32,14 @@ app.get("*", (c) => {
 const server = Bun.serve({
   hostname: process.env.HOST || "127.0.0.1",
   port: Number(process.env.PORT || 3000),
+  idleTimeout: 30, // Coming back from a provider may take 25 seconds.
   fetch: (req, server) => app.fetch(req, { address: server.requestIP(req)?.address }),
 })
+for (const signal of ["SIGTERM", "SIGINT"] as const)
+  process.once(signal, async () => {
+    // The requests that are here, then their mails. A second signal ends it at once.
+    await Promise.race([server.stop(), Bun.sleep(10_000)])
+    await finish()
+    process.exit()
+  })
 console.log(`Listening on ${server.url}`)

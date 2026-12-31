@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { type Answer, OTHER_PASSWORD, PASSWORD, newEmail, newId, onlyRunning, startApp } from "../lib/harness"
+import { type Answer, OTHER_PASSWORD, PASSWORD, newEmail, linkIn, newId, onlyRunning, startApp } from "../lib/harness"
 import { PROVIDERS, moved } from "../lib/providers"
 
 const app = await startApp()
@@ -30,7 +30,8 @@ describe("an email that has an account already", () => {
     const visits = await Promise.all(Array.from({ length: 4 }, () => app.browser()).map(async (one) => [errorOf(await app.through(one, "github", person)), (await one.user())?.id]))
     for (const [error, who] of visits) expect([error, who]).toEqual([null, id])
     expect(await identities(id)).toHaveLength(1)
-    expect((await app.mail.wait(email, since)).text).toContain("GitHub was linked")
+    // Whoever had the address before may have chosen the password.
+    expect((await app.mail.wait(email, since)).text).toMatch(/GitHub was linked[^]*A password can still open this account/)
     expect(await browser.user()).toMatchObject({ id, email, name: null, has_password: true, providers: ["github"] })
     const moved = app.browser()
     await app.through(moved, "github", { id: person.id, email: newEmail("moved") })
@@ -82,23 +83,63 @@ describe("an email that has an account already", () => {
     expect(errorOf(await app.through(owner, "github", { id: newId(), email }))).toBeNull()
     expect((await app.mail.wait(email, since)).text).toContain("Discord can still open this account")
 
-    // Nor can they kill the way back, or hide behind a new address.
-    const { token } = await app.link(owner, "/auth/reset-password", email)
+    // No password for them: it would stay when Discord goes.
     since = app.mail.mails.length
-    expect((await squatter.post("/auth/password", { password: PASSWORD })).status).toBe(200)
-    await app.mail.wait(email, since)
+    const refused = await squatter.post("/auth/password", { password: PASSWORD })
+    expect([refused.status, refused.body.error.code]).toEqual([403, "confirm_email"])
+    expect((await app.browser().signIn(email)).status).toBe(401)
+    const { token } = linkIn(await app.mail.wait(email, since))!
     since = app.mail.mails.length
     expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
-    expect((await app.mail.wait(email, since)).text).toContain("Discord and GitHub unlinked")
+    expect((await app.mail.wait(email, since)).text).toContain("and Discord unlinked")
     expect(await squatter.user()).toBeNull()
     expect(errorOf(await app.through(squatter, "discord", squatting))).toBe("account_exists")
-    expect((await owner.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual([])
+    // What this browser came in with is its own.
+    expect((await owner.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual(["github"])
 
     // From now on a reset leaves what the owner linked.
     expect(errorOf(await app.through(owner, "google", { id: newId(), email }, { link: true }))).toBeNull()
     const second = await app.link(owner, "/auth/reset-password", email)
     await owner.post("/auth/reset-password/finish", { token: second.token, password: PASSWORD })
-    expect((await owner.signIn(email)).body.user.providers).toEqual(["google"])
+    expect((await owner.signIn(email)).body.user.providers).toEqual(["github", "google"])
+  })
+
+  test("unlinking the earlier holder is enough too", async () => {
+    const email = newEmail("moved-on")
+    const squatting = { id: newId(), email }
+    const squatter = app.browser()
+    await app.through(squatter, "discord", squatting)
+    const owner = app.browser()
+    await app.through(owner, "github", { id: newId(), email })
+    await squatter.post("/auth/password", { password: PASSWORD })
+    expect((await owner.delete("/auth/identities/discord")).status).toBe(200)
+    expect(await squatter.user()).toBeNull()
+    expect((await app.browser().signIn(email)).status).toBe(401)
+    expect(errorOf(await app.through(squatter, "discord", squatting))).toBe("account_exists")
+  })
+
+  test("deleting the account and coming back does not end the owner's link", async () => {
+    const email = newEmail("moved-on")
+    const squatting = { id: newId(), email }
+    const squatter = app.browser()
+    await app.through(squatter, "discord", squatting)
+    const owner = app.browser()
+    const { token } = await app.link(owner, "/auth/reset-password", email)
+    expect((await squatter.delete("/auth/user")).status).toBe(200)
+    await app.through(squatter, "discord", squatting)
+    expect((await squatter.user()).email).toBe(email)
+    expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
+    expect(await squatter.user()).toBeNull()
+    expect((await owner.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual([])
+  })
+
+  test("a link from before opens no account that someone else has proven since", async () => {
+    const { email, browser } = await app.member()
+    const { token } = await app.link(browser, "/auth/reset-password", email)
+    expect((await browser.delete("/auth/user")).status).toBe(200)
+    const next = await app.member({ email })
+    expect((await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).body.error.code).toBe("invalid_token")
+    expect((await next.browser.user()).id).toBe(next.id)
   })
 
   test("changing the email in between doesn't let them stay", async () => {
@@ -165,10 +206,53 @@ describe("an email that has an account already", () => {
     })
   })
 
+  test.skipIf(onlyRunning).each([
+    ["gitlab", "gitlab.com", { GITLAB_DOMAIN: "git.example.com" }],
+    ["oidc", "id.example.com", { OIDC_ISSUER: "https://git.example.com" }],
+  ] as const)("the same id at another %s server is someone else", async (name, usual, changes) => {
+    const own = await startApp()
+    const person = { id: "7", email: null }
+    const [before, after] = [own.browser(), own.browser()]
+    await own.through(before, name, person)
+    await own.restart(changes)
+    await moved(name, usual, "git.example.com", async () => {
+      expect(errorOf(await own.through(after, name, person))).toBeNull()
+    })
+    const [first, second] = [await before.user(), await after.user()]
+    expect(second.id).not.toBe(first.id)
+  })
+
   test.skipIf(onlyRunning)("one setting turns it off", async () => {
     const strict = await startApp({ AUTH_LINK_BY_EMAIL: "off" })
     const { email } = await strict.member()
     expect(errorOf(await strict.through(strict.browser(), "github", { id: newId(), email }))).toBe("account_exists")
+  })
+})
+
+describe("a password for someone who came with a provider", () => {
+  test("needs the inbox once, and keeps the provider this browser came in with", async () => {
+    const [email, person] = [newEmail(), { id: newId() }]
+    const browser = app.browser()
+    await app.through(browser, "github", { ...person, email })
+    const since = app.mail.mails.length
+    expect((await browser.post("/auth/password", { password: PASSWORD })).body.error.code).toBe("confirm_email")
+    const { token } = linkIn(await app.mail.wait(email, since))!
+    expect((await browser.post("/auth/reset-password/finish", { token, password: PASSWORD })).status).toBe(200)
+    expect((await browser.signIn(email)).body.user).toMatchObject({ has_password: true, providers: ["github"] })
+    expect((await browser.post("/auth/password", { password: OTHER_PASSWORD })).status).toBe(200)
+    const again = app.browser()
+    expect(errorOf(await app.through(again, "github", { ...person, email }))).toBeNull()
+  })
+
+  test("a browser that is not signed in keeps nothing", async () => {
+    const [email, person] = [newEmail(), { id: newId() }]
+    await app.through(app.browser(), "github", { ...person, email })
+    const { token } = await app.link(app.browser(), "/auth/reset-password", email)
+    // Nor one that is signed in as somebody else.
+    const other = app.browser()
+    await app.through(other, "github", { id: newId(), email: newEmail() })
+    expect((await other.post("/auth/reset-password/finish", { token, password: PASSWORD })).status).toBe(200)
+    expect((await app.browser().signIn(email)).body.user.providers).toEqual([])
   })
 })
 

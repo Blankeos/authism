@@ -12,6 +12,7 @@
 | `client_params` | What it calls the client id and secret. Default `client_id` and `client_secret`. |
 | `pkce` | Whether to send `code_challenge` and `code_verifier`. `false` only when its docs don't offer it for a web server. |
 | `form_post` | It comes back with a form instead of an address. Adds `response_mode=form_post`. |
+| `cancelled` | Its own values of `error` for a person who says no, besides `access_denied`. |
 | `callback` | What it adds to the callback besides `code`, and is needed later. `name` is read from Apple's `user` field. |
 
 ## Trading the code
@@ -30,9 +31,9 @@
 |---|---|
 | `issuer` | The answer holds an ID token, and its `iss` must be this, or one of these. `{claims.tid}` is taken from the token itself. |
 | `nonce` | Whether to send one and demand it back. |
-| `discover` | The addresses come from the issuer's discovery document, whose `issuer` must be the same. |
-| `requests` | Asked in order with the access token as `Bearer`: `url`, `method`, `headers`, a `json` or `form` body. `bearer: false`: the token is in the address or form instead. `pick`: of a list, the entry with these values. |
-| `user_id` | The permanent id. Several, joined with `:`, when one alone is unique only inside a team. |
+| `discover` | The addresses come from the issuer's [discovery document](#discovery). |
+| `requests` | Asked **in the order of the file** with the access token as `Bearer`: `url`, `method`, `headers`, a `json` or `form` body. `bearer: false`: the token is in the address or form instead. `pick`: of a list, the entry with these values. |
+| `user_id` | The permanent id. Several, [joined](../references/providers.md) with `:`, when one alone is unique only inside a team, or on one server: a provider whose server the developer chooses has that setting as its first part. *Why: after a change of server, user 7 there would open the account of user 7 here.* |
 | `display_name`, `picture`, `email` | Where they are. Several names are joined with a space. A picture may be an address with `{user.id}` in it. |
 | `verified` | When its word proves the email, well enough to **open an account that has it**: every check must hold. Left out: never. |
 
@@ -41,6 +42,16 @@ A path starts with where it was said: `claims.` (the ID token), `token.`, `callb
 A check is `{"path", "is": [...]}` (one of these, of the same type: `"true"` is not `true`), `{"path", "ends"}` (a text that ends so, in lower case), `{"path"}` alone (a text that isn't empty), or `{"any": [...]}` (one of these checks).
 
 `about` is for people and for the [list](../references/provider-list.md): why its word is enough or not, the page that says so, the docs, the day they were read, and whether it was tried for real.
+
+## Discovery
+
+`GET <issuer>/.well-known/openid-configuration`, without the issuer's last `/`. Ask when somebody first needs it, not at start.
+
+- `issuer` must be exactly the setting, and `authorization_endpoint` and `token_endpoint` must be there. `userinfo_endpoint` may be missing: then `user` is the ID token's claims.
+- Each address must be `https:`, without a user or a `#`. It may have a query. Keep it, and add yours.
+- `token_auth` is `body` when `token_endpoint_auth_methods_supported` lists `client_secret_post`, else `basic`.
+- Keep the document for a day. Then ask again on the side, and go on with the old one until there is a new one.
+- **When the issuer is down** and there is nothing kept, start answers `500 internal`, within 10 seconds and logged. Everyone waiting shares that one request, and nobody else waits. Don't keep a failure: the next visit asks again.
 
 ## Add one
 

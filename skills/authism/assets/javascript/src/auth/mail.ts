@@ -11,7 +11,10 @@ import { makeLink } from "./links"
 import { mailIsOn, settings } from "./settings"
 
 const { smtp, url } = settings
+// A few connections, used again and again: mail servers turn away someone who opens many at once.
 const transport = smtp && nodemailer.createTransport({
+  pool: true,
+  maxConnections: 5,
   host: smtp.host,
   port: smtp.port,
   secure: smtp.tls === "tls",
@@ -29,7 +32,10 @@ type Template<P> = { default: (props: P) => string; subject: (props: P) => strin
 
 async function send<P>(to: string, template: Template<P>, props: P) {
   const mail = { to, subject: template.subject(props), text: template.text(props), html: template.default(props) }
-  if (transport) await transport.sendMail({ from: smtp.from, ...mail })
+  // Its own words often repeat the address, so only the codes go into the log.
+  if (transport) await transport.sendMail({ from: smtp.from, ...mail }).catch(({ code, responseCode }) => {
+    throw new Error(`the mail server: ${[code, responseCode].filter(Boolean).join(" ")}`)
+  })
   else console.log(`\n--- mail to ${to}: ${mail.subject}\n${mail.text}\n---\n`)
 }
 

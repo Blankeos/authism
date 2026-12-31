@@ -114,16 +114,30 @@ export class App {
     return [...this.secrets, ...this.providers.secrets].filter((s) => this.output.includes(s))
   }
 
+  /** Every change of this kind to this table fails while `work` runs, as when the database is in trouble. */
+  async failing(change: "INSERT" | "UPDATE" | "DELETE", table: string, work: () => Promise<void>) {
+    const sqlite = this.db.options.adapter === "sqlite"
+    if (!sqlite) await this.db.unsafe("CREATE OR REPLACE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'pretend trouble'; END $$")
+    await this.db.unsafe(`CREATE TRIGGER trouble BEFORE ${change} ON ${table} ${sqlite ? "BEGIN SELECT RAISE(ABORT, 'pretend trouble'); END" : "FOR EACH ROW EXECUTE FUNCTION refuse()"}`)
+    await work().finally(() => this.db.unsafe(`DROP TRIGGER trouble${sqlite ? "" : ` ON ${table}`}`))
+  }
+
+  /** Asks it to stop, as a new version taking its place does, and waits until it has. */
+  async leave() {
+    this.process?.kill("SIGTERM")
+    return this.process?.exited
+  }
+
   /** The same database, started again with other settings. */
   async restart(changes: Env) {
-    this.process?.kill()
+    this.process?.kill("SIGKILL")
     await this.process?.exited
     this.run({ ...this.env, ...changes })
     return this.ready()
   }
 
   async stop() {
-    this.process?.kill()
+    this.process?.kill("SIGKILL")
     await this.process?.exited
     await this.db.close()
     await this.dropDatabase()
@@ -299,22 +313,34 @@ async function newDatabase() {
     url = address.toString()
     db = new SQL(url, { max: 4, bigint: false })
   }
-  await db.unsafe(schema)
+  try {
+    await db.unsafe(schema)
+  } catch (error) {
+    await db.close()
+    await drop()
+    throw error
+  }
   return { url, db, drop }
 }
 
 /** A server for this test file, stopped at the end. Its output is searched for secrets then. */
 export async function startApp(changes: Env = {}): Promise<App> {
   if (RUNNING) return attach()
-  const app = await prepare()
-  app.app.run({ ...app.env, ...changes })
-  await app.app.ready()
+  const { app, env } = await prepare()
+  app.run({ ...env, ...changes })
+  try {
+    await app.ready()
+  } catch (error) {
+    // Nothing below is reached then, and its database would stay behind.
+    await app.stop()
+    throw error
+  }
   afterAll(async () => {
-    const leaked = app.app.leaked()
-    await app.app.stop()
+    const leaked = app.leaked()
+    await app.stop()
     if (leaked.length) throw new Error(`The server printed ${leaked.length} secret(s) it should keep to itself`)
   })
-  return app.app
+  return app
 }
 
 /** True when a test needs to start its own server, and there is only a running one. */

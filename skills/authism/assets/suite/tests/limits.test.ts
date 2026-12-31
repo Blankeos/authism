@@ -100,6 +100,36 @@ test("one address has its own limits", async () => {
   expect((await member.post("/auth/email", { email: newEmail() })).status).toBe(429)
 })
 
+test("a sign-in counts for the address it came from, whoever it is for", async () => {
+  const browser = app.browser()
+  await count(`sign_in_address:${browser.address}`, 98)
+  const statuses = []
+  for (let i = 0; i < 3; i++) statuses.push((await browser.signIn(newEmail())).status)
+  expect(statuses).toEqual([401, 401, 429])
+})
+
+test("an IPv6 network is written the same way everywhere", async () => {
+  await count("sign_in_address:2001:db8:0:0::/64", 100)
+  expect((await app.browser("2001:0DB8::1:0:0:9").signIn(newEmail())).status).toBe(429)
+})
+
+test("choosing passwords is slow work for the server, so it is counted", async () => {
+  const { browser, email } = await app.member()
+  const statuses = []
+  for (let i = 0; i < 11; i++) statuses.push((await browser.post("/auth/password", { password: `${OTHER_PASSWORD} ${i}` })).status)
+  expect(statuses).toEqual([...Array(10).fill(200), 429])
+  // The way back in counts by itself.
+  const reset = await app.link(browser, "/auth/reset-password", email)
+  const signUp = await app.link(browser, "/auth/sign-up", newEmail())
+  for (const [path, { token }] of [["/auth/reset-password/finish", reset], ["/auth/sign-up/finish", signUp]] as const) {
+    const key = `set_password:${new Bun.CryptoHasher("sha256").update(token).digest("hex")}`
+    await count(key, 10)
+    expect([path, (await app.browser().post(path, { token, password: PASSWORD })).status]).toEqual([path, 429])
+    await app.db`DELETE FROM auth_limit WHERE key = ${key}`
+    expect([path, (await app.browser().post(path, { token, password: PASSWORD })).status]).toEqual([path, 200])
+  }
+})
+
 test("an inbox gets at most five mails an hour of each kind, whoever asks", async () => {
   const { email: known, browser } = await app.member() // one sign-up mail so far
   const unknown = newEmail()

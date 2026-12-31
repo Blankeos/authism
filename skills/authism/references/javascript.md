@@ -32,7 +32,7 @@ bun src/setup.ts schema
 
 ```ts title="src/server.ts"
 import { Hono } from "hono"
-import { type Env, answerError, auth, needUser, sameSiteOnly } from "./auth"
+import { type Env, answerError, auth, finish, needUser, sameSiteOnly } from "./auth"
 
 const app = new Hono<Env>()
 app.onError(answerError)
@@ -45,14 +45,20 @@ app.get("/api/hello", async (c) => {
   return c.json({ hello: user.email })
 })
 
-Bun.serve({
+const server = Bun.serve({
   hostname: process.env.HOST || "127.0.0.1",
   port: Number(process.env.PORT || 3000),
+  idleTimeout: 30, // Coming back from a provider may take 25 seconds.
   fetch: (req, server) => app.fetch(req, { address: server.requestIP(req)?.address }),
+})
+process.once("SIGTERM", async () => {
+  await server.stop()
+  await finish()
+  process.exit()
 })
 ```
 
-`Bun.serve` replaces an `export default { fetch }` you may have. Keep the `address` line: it is how the limits tell people apart.
+`Bun.serve` replaces an `export default { fetch }` you may have. Keep the `address` line: it is how the limits tell people apart. Mails go out after the answer: `finish` waits for the last ones when a new version replaces the old.
 
 **An app that isn't Hono** keeps its own server and puts the code above in a small Hono app beside it. Hand it every request whose path starts with `/auth/`, and the endpoints that need a signed-in user: `needUser` and `sameSiteOnly` only work inside Hono. `app.fetch(request, { address })` takes a standard `Request` and returns a `Response`.
 
@@ -90,6 +96,7 @@ Take the user's id from `needUser`, never from the request. An app with its own 
 | `currentUser(c)` | The same, or `null` |
 | `sameSiteOnly` | Refuses changes that another site asks for |
 | `db`, from `./auth/db` | The connection, as a Kysely instance |
+| `finish()` | Waits for the mails on their way, 10 seconds at most |
 | `answerError` | Turns those refusals into answers. Without it on your app, they become 500s |
 
 ## Where things are

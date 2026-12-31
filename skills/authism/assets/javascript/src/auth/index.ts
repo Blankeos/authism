@@ -8,7 +8,7 @@ import { formCallback, providerRoutes } from "./routes-providers"
 import { tokenRoutes } from "./routes-token"
 import { clients, mailIsOn, mustConfirm } from "./settings"
 
-export { type Env, answerError, sameSiteOnly } from "./http"
+export { type Env, answerError, finish, sameSiteOnly } from "./http"
 export { currentUser, needUser, needFreshUser } from "./sessions"
 
 export const auth = new Hono<Env>()
