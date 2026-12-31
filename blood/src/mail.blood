@@ -15,7 +15,7 @@ pub fn reset_mail(s: Settings, token: str) -> Letter {
     Letter { subject: "Choose a new password", text: "Choose a new password for ${s.host}:\n\n${s.url}/reset-password/finish#token=$token\n\nThe link works for 1 hour. $IGNORE\n" }
 }
 pub fn confirm_mail(s: Settings, token: str) -> Letter {
-    Letter { subject: "Confirm your email", text: "Confirm this address for ${s.host} by choosing a password:\n\n${s.url}/reset-password/finish#token=$token\n\nThe link works for 1 hour. $IGNORE\n" }
+    Letter { subject: "Confirm your email", text: "There is an account with this address at ${s.host}, but nobody has confirmed it by mail yet. Choose a password to make it yours:\n\n${s.url}/reset-password/finish#token=$token\n\nThe link works for 1 hour. Whoever used the account before is signed out. $IGNORE\n" }
 }
 pub fn change_mail(s: Settings, token: str) -> Letter {
     Letter { subject: "Confirm your new email", text: "Use this address for your account at ${s.host}:\n\n${s.url}/change-email/finish#token=$token\n\nThe link works for 1 hour. $IGNORE\n" }
@@ -29,11 +29,11 @@ pub fn notice(s: Settings, news: News) -> Letter {
         .PasswordSet => told(s, "Your password was changed", "The password of your account was changed.", reset),
         .PasswordReset { linked, unlinked } => {
             let gone = if unlinked.is_empty() { "" } else { ", and ${named(s, unlinked)} unlinked" }
-            told(s, "Your password was changed", "Your password was changed with a link from this inbox$gone.${still(s, linked)}", reset)
+            told(s, "Your password was changed", "Your password was changed with a link from this inbox$gone.${still(s, linked, false)}", reset)
         },
         .EmailChanged => told(s, "Your email was changed", "The email of your account was changed to another address.", contact),
         .Linked { provider } => linked_mail(s, s.label(provider), "."),
-        .Joined { provider, others } => linked_mail(s, s.label(provider), ", because it has the same email.${still(s, others)}"),
+        .Joined { provider, others, password } => linked_mail(s, s.label(provider), ", because it has the same email.${still(s, others, password)}"),
         .Unlinked { provider } => told(s, "${s.label(provider)} was unlinked", "${s.label(provider)} was unlinked from your account.", reset),
         .Deleted => told(s, "Your account was deleted", "Your account and its sessions were deleted.", contact),
     }
@@ -46,8 +46,14 @@ priv fn linked_mail(s: Settings, name: str, how: str) -> Letter {
 
 priv fn named(s: Settings, providers: Vec<str>) -> str { std.text.join([s.label(one) for one in providers], " and ") }
 
-priv fn still(s: Settings, providers: Vec<str>) -> str {
-    if providers.is_empty() { "" } else { "\n\n${named(s, providers)} can still open this account. Unlink what you don't know." }
+/// What else opens the account. Whoever had it before may know the password.
+priv fn still(s: Settings, providers: Vec<str>, password: bool) -> str {
+    let ways: Vec<str> = []
+    if password { ways.push("A password") }
+    for one in providers { ways.push(s.label(one)) }
+    if ways.is_empty() { return "" }
+    let help = if password { "If one of these isn't yours, reset the password, sign in and unlink the rest." } else { "If one of these isn't yours, sign in and unlink it." }
+    "\n\n${std.text.join(ways, " and ")} can still open this account. $help"
 }
 
 priv fn told(s: Settings, subject: str, what: str, help: str) -> Letter {
@@ -67,8 +73,11 @@ pub fn send(s: Settings, to: str, letter: Letter) needs { Native, std.sys.Clock,
     // The last part is how curl greets the server. Without it, it says this machine's name.
     let host = if smtp.host.contains(":") && !smtp.host.starts_with("[") { "[${smtp.host}]" } else { smtp.host.clone() }
     let url = "$scheme://$host:${smtp.port}/${domain_of(smtp.from_address)}"
-    let code = Native.mail(c_text(url)?, if smtp.tls == .Starttls { 1 } else { 0 }, c_text(smtp.user)?, c_text(smtp.password)?, c_text("<${smtp.from_address}>")?, c_text("<$to>")?, message)
+    let said: i32 = 0
+    let code = Native.mail(c_text(url)?, if smtp.tls == .Starttls { 1 } else { 0 }, c_text(smtp.user)?, c_text(smtp.password)?, c_text("<${smtp.from_address}>")?, c_text("<$to>")?, message, mut said)
     if code != 0 {
+        // Only its number: its words often repeat the address.
+        if said != 0 { fail Broken { what: "the mail server said $said" } }
         let words = std.Vec.zeroed_u8(200)
         let len = Native.mail_error(code, mut words).to_u64()
         std.sys.Stdio.eprintln("Mail not sent: ${std.text.from_utf8_lossy(words.view_of()[0..std.num.min(len, 200)])}")
