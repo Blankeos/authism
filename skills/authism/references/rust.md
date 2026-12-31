@@ -47,7 +47,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 async fn hello(person: SignedIn) -> String {
-    format!("Hello, {}", person.user.email)
+    format!("Hello, {}", person.user.email.as_deref().unwrap_or("you"))
 }
 ```
 
@@ -78,7 +78,7 @@ async fn notes(person: SignedIn, State(auth): State<Auth>) -> Result<Json<Vec<St
 
 Take the user's id from `SignedIn`, never from the request. An app with its own pool can keep it, to the same database. On SQLite, set `foreign_keys` and `busy_timeout` on that one too: without the first, deleting an account leaves its rows behind.
 
-`person.user` is the row of `auth_user`. Never send it to the browser whole, because it holds `password_hash`. Its email is proven when `email_confirmed_at` is `Some`.
+`person.user` is the row of `auth_user`. Never send it to the browser whole, because it holds `password_hash`. Its email is proven when `email_confirmed_at` is `Some`, and is `None` for someone who came with a provider that proves none.
 
 `guard` doesn't look at the body. Check what your own endpoints get.
 
@@ -100,7 +100,7 @@ Take the user's id from `SignedIn`, never from the request. An app with its own 
 |---|---|
 | `routes_*.rs` | The endpoints |
 | `sessions.rs` `links.rs` `limits.rs` | Sessions and cookies, mailed links, counting |
-| `provider_list.rs` `providers.rs` | Google and GitHub as data, and the code that talks to them |
+| `provider_data.rs` `providers.rs` | The types of `providers.json`, and following it |
 | `words.rs` `password.rs` | What a good email and password are, and hashing |
 | `visit.rs` `settings.rs` `db.rs` | Checks on every request, the environment, the tables |
 | `mail.rs` | The mails. Change the words here |
