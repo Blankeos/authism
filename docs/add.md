@@ -30,7 +30,7 @@ Accounts made before then confirm their address the next time they sign in. To t
 All three are off until you switch them on:
 
 - **Signing in with a mailed code:** set `AUTH_CODE_KEY` to what `openssl rand -base64 32` prints. It needs mail. [How it works](/spec/codes).
-- **Phone apps:** set `AUTH_APP_URLS` to the address of your app, such as `https://app.example.com/phone`. [How it works](/spec/apps).
+- **Phone apps:** set `AUTH_APP_URLS` to the address of your app, such as `https://phone.example.com/signed-in`. [How it works](/spec/apps).
 - **Organizations:** run `2-organizations.sql`, then set `AUTH_ORGANIZATIONS=on`. It only adds tables. [Who may do what](/spec/organizations).
 
 ## Providers
