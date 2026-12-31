@@ -131,7 +131,7 @@ function form(button, fields, work, ...extra) {
       } catch (error) {
         if (error.code === "signed_out") return go("/sign-in")
         say(line, explain(error), true)
-        const wrong = { weak_password: "password", invalid_email: "email" }[error.code]
+        const wrong = { weak_password: "password", invalid_email: "email", invalid_code: "code" }[error.code]
         const input = inputs.find((one) => one.name === wrong)
         input?.setAttribute("aria-invalid", "true")
         input?.focus()
@@ -155,6 +155,7 @@ function providerButtons(methods, returnTo = ACCOUNT) {
 async function askToSignIn({ title, why, then, returnTo = ACCOUNT, links = null, email = "" }) {
   const error = takeError()
   const methods = await call("GET", "/methods")
+  const byCode = () => askForCode({ title, then, email, back: () => askToSignIn({ title, why, then, returnTo, links, email }) })
   show(title,
     why && el("p.lead", {}, why),
     error,
@@ -162,8 +163,24 @@ async function askToSignIn({ title, why, then, returnTo = ACCOUNT, links = null,
       await call("POST", "/sign-in", typed)
       await then()
     }),
+    methods.code && el("button", { type: "button", onclick: byCode }, "Email me a code"),
     providerButtons(methods, returnTo),
     el("p.links", {}, links, methods.mail && el("a", { href: "/reset-password" }, "Forgot password")))
+}
+
+/** Eight digits by mail. A new address gets an account this way too. */
+function askForCode({ title, then, email, back }) {
+  const other = (label, onclick) => el("p.links", {}, el("button.bare", { type: "button", onclick }, label))
+  show(title, form("Send me a code", [emailField("Email", email)], async (typed) => {
+    await call("POST", "/sign-in/code", { email: typed.email })
+    show("Type the code",
+      el("p.lead", {}, `We sent 8 digits to ${typed.email}. They work for 10 minutes, in this browser.`),
+      form("Sign in", [field("Code", { name: "code", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 12 })], async ({ code }) => {
+        await call("POST", "/sign-in/code/finish", { code })
+        await then()
+      }),
+      other("Send another", () => askForCode({ title, then, email: typed.email, back })))
+  }), other("Sign in another way", back))
 }
 
 function askForEmail(title, lead, path, sent) {
@@ -253,6 +270,7 @@ async function account(message = "") {
   const { user } = await call("GET", "")
   if (!user) return go("/sign-in")
   const [methods, { sessions }] = await Promise.all([call("GET", "/methods"), call("GET", "/sessions")])
+  const organizations = methods.organizations ? (await call("GET", "/organizations")).organizations : null
   const showEmail = !user.email ? "None yet" : user.email_confirmed ? user.email : `${user.email} · Not confirmed`
   const line = saidLine()
   // Going to a provider and back forgets what they were doing, so say what is left to do.
@@ -360,12 +378,128 @@ async function account(message = "") {
       sessions.length === 1
         ? el("p.quiet", {}, "Nowhere else.")
         : el("div", {}, el("button.small", { type: "button", onclick: act(async () => { await call("DELETE", "/sessions"); go("/sign-in") }) }, "Sign out everywhere"))),
+    organizations && el("section", {},
+      el("h2", {}, "Organizations"),
+      el("ul", {}, ...organizations.map((one) => el("li.row", {},
+        el("span", {}, el("b", {}, one.name), el("span.quiet", {}, ROLES[one.role])),
+        el("a.button.small", { href: `/organization?id=${one.id}`, ariaLabel: `Open ${one.name}` }, "Open")))),
+      editable("New organization", "", "Make", (cancel) => form("Make it", [field("Name", { name: "name", maxLength: 100 })], async ({ name }) => {
+        const { organization } = await call("POST", "/organizations", { name })
+        go(`/organization?id=${organization.id}`)
+      }, cancel))),
     el("section", {},
       editable("Account", "Deleting it can't be undone", "Delete", (cancel) => form("Delete it for good", [], () => fresh(async () => {
         await call("DELETE", "/user")
         show("Account deleted", el("p.lead", {}, "Everything about it is gone."), el("p.links", {}, el("a", { href: "/sign-up" }, "Sign up")))
         history.replaceState(null, "", "/sign-in")
       }), cancel))))
+}
+
+// ---- Organizations -------------------------------------------------------------------------
+
+const ROLES = { owner: "Owner", admin: "Admin", member: "Member" }
+/** From the most to the least. Someone may hand out their own role, and those after it. */
+const mayGive = (mine) => Object.keys(ROLES).slice(Object.keys(ROLES).indexOf(mine))
+const roleField = (roles, value = "member") =>
+  el("label", {}, "Role", el("select", { name: "role" }, ...roles.map((role) => el("option", { value: role, selected: role === value }, ROLES[role]))))
+
+/** Which one is always in the address, so two tabs can show two of them. */
+async function organization(message = "") {
+  const id = new URLSearchParams(location.search).get("id") ?? ""
+  const place = `/organizations/${encodeURIComponent(id)}`
+  const [{ organization: it }, { members }, { user }, methods] = await Promise.all([call("GET", place), call("GET", `${place}/members`), call("GET", ""), call("GET", "/methods")])
+  const manages = it.role !== "member"
+  const invitations = manages ? (await call("GET", `${place}/invitations`)).invitations : []
+  const line = saidLine()
+  say(line, message)
+
+  /** Does it, after a fresh sign-in when it takes one. */
+  const change = async (work) => {
+    try {
+      await work()
+    } catch (error) {
+      if (error.code !== "sign_in_again") throw error
+      const here = location.pathname + location.search
+      await askToSignIn({ title: "Sign in again", why: "It's been a while, and this is a big change.", returnTo: here, links: el("a", { href: here }, "Cancel"), email: user.email ?? "", then: () => organization("Signed in again. Now make your change.") })
+    }
+  }
+  const act = (work) => async () => {
+    try {
+      await change(work)
+    } catch (error) {
+      say(line, explain(error), true)
+      line.scrollIntoView({ block: "nearest" })
+    }
+  }
+
+  const member = (one) => {
+    const mine = one.id === user.id
+    const name = one.name ?? one.email ?? "No name"
+    const may = manages && mayGive(it.role).includes(one.role)
+    return el("li.row", {},
+      el("span", {}, el("b", {}, mine ? `${name} (you)` : name), el("span.quiet", {}, [one.name && one.email, !may && ROLES[one.role]].filter(Boolean).join(" · "))),
+      may && el("select", {
+        ariaLabel: `Role of ${name}`,
+        async onchange(event) {
+          await act(async () => {
+            await call("POST", `${place}/members/${one.id}`, { role: event.target.value })
+            await organization("Role changed.")
+          })()
+          event.target.value = one.role
+        },
+      }, ...mayGive(it.role).map((role) => el("option", { value: role, selected: role === one.role }, ROLES[role]))),
+      (mine || may) && el("button.small", {
+        type: "button", ariaLabel: mine ? "Leave" : `Take out ${name}`,
+        onclick: act(async () => {
+          await call("DELETE", `${place}/members/${one.id}`)
+          await (mine ? go(ACCOUNT) : organization(`${name} is out.`))
+        }),
+      }, mine ? "Leave" : "Take out"))
+  }
+
+  show(it.name,
+    line,
+    el("section", {}, el("h2", {}, "Members"), el("ul", {}, ...members.map(member))),
+    manages && methods.mail && el("section", {},
+      el("h2", {}, "Invite someone"),
+      el("ul", {}, ...invitations.map((one) => el("li.row", {},
+        el("span", {}, el("b", {}, one.email), el("span.quiet", {}, `${ROLES[one.role]} · Waiting`)),
+        el("button.small", { type: "button", ariaLabel: `Take back the invitation for ${one.email}`, onclick: act(async () => {
+          await call("DELETE", `${place}/invitations/${one.id}`)
+          await organization("Taken back.")
+        }) }, "Take back")))),
+      form("Send an invitation", [emailField(), roleField(mayGive(it.role))], (typed) => change(async () => {
+        await call("POST", `${place}/invitations`, typed)
+        await organization(`Invitation sent to ${typed.email}.`)
+      }))),
+    it.role === "owner" && el("section", {}, el("div.row", {},
+      el("span", {}, el("b", {}, "Delete it"), el("span.quiet", {}, "For everyone in it. It can't be undone")),
+      el("button.small", { type: "button", onclick: act(async () => { await call("DELETE", place); go(ACCOUNT) }) }, "Delete"))),
+    el("p.links", {}, el("a", { href: ACCOUNT }, "Your account")))
+}
+
+/** The link in an invitation. It stays good while the person signs up or in. */
+async function invitation() {
+  const token = new URLSearchParams(location.hash.slice(1)).get("token") ?? ""
+  history.replaceState(null, "", location.pathname)
+  if (!token) return show("Open the link again", el("p.lead", {}, "It's in the mail we sent you."))
+  const ask = async () => {
+    const { email, role, organization: { name } } = await call("POST", "/invitation", { token })
+    const { user } = await call("GET", "")
+    const lead = el("p.lead", {}, `As ${ROLES[role].toLowerCase()}, with ${email}.`)
+    const signInFirst = () => askToSignIn({ title: "Sign in to join", why: `Use ${email}.`, email, links: el("a", { href: "/sign-up" }, "Sign up"), then: ask })
+    if (user?.email !== email) return show(`Join ${name}?`, lead, el("button.main", { type: "button", onclick: signInFirst }, user ? "Sign in with that email" : "Sign in to join"))
+    show(`Join ${name}?`, lead, form("Join", [], async () => {
+      const { organization } = await call("POST", "/invitation/finish", { token })
+      go(`/organization?id=${organization.id}`)
+    }))
+  }
+  try {
+    await ask()
+  } catch (error) {
+    if (error.code !== "invalid_token") throw error
+    show("This invitation doesn't work any more", el("p.lead", {}, "It's old, was used, or was taken back. Ask for a new one."))
+  }
 }
 
 async function signIn() {
@@ -384,6 +518,8 @@ const PAGES = {
   "/reset-password": async () => askForEmail("Forgot your password?", "We send you a link to choose a new one.", "/reset-password", (email) => `If ${email} has an account, a mail is on its way.`),
   "/reset-password/finish": finishReset,
   "/change-email/finish": finishChangeEmail,
+  "/organization": () => organization(),
+  "/invitation": invitation,
 }
 
 async function open() {

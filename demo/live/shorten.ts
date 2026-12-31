@@ -17,6 +17,8 @@ export function shortenJson(value: unknown, name = ""): unknown {
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, shortenJson(one, key)]))
   if (typeof value !== "string") return value
   if (/password/i.test(name)) return "••••••••"
+  // A mailed code. Error codes have the same name, but are words.
+  if (name === "code" && /\d/.test(value)) return cut(value)
   return /token|secret/i.test(name) ? cut(value) : shortenText(value)
 }
 
