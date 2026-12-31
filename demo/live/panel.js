@@ -213,7 +213,7 @@ const mark = () => list.querySelectorAll("button").forEach((one) => one.setAttri
 
 function add(visit, move) {
   visits.push(visit)
-  earlier.hidden = false
+  if (!onlyAsks(visit)) earlier.hidden = false
   const button = el("button", { type: "button", onclick: () => { draw(visit, true); cakeBox.scrollIntoView({ block: "nearest", behavior: still.matches ? "auto" : "smooth" }) } },
     el("code", {}, `${visit.method} ${visit.path}`), visit.elsewhere && el("small", {}, "Another browser"), el("span.status", {}, String(visit.status)))
   button.dataset.id = visit.id
