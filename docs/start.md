@@ -15,7 +15,10 @@ Add auth to this app using https://github.com/Blankeos/authism
 
 It finds your language and database, copies one folder of code, makes six tables, adds `/auth` and the pages, and runs the tests.
 
-It asks only when it has to: when your app already has a sign-in, or is in a language Authism doesn't have. It has JavaScript and TypeScript, Rust, Go and Blood. For any other, the agent has to write it from [the spec](/spec), which is a much bigger job. In our one try, with Python, that passed the tests on SQLite too.
+It asks only when it has to:
+
+- **Your app already has a sign-in.** Then its users need a plan.
+- **Your app is in another language** than JavaScript, TypeScript, Rust, Go or Blood. Then the agent has to write it from [the spec](/spec), which is a much bigger job. In our one try, with Python, that passed the tests on SQLite too.
 
 ## See it working
 

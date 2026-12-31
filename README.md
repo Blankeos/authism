@@ -2,7 +2,7 @@
 
 **An auth recipe for any language, with a test that checks you followed it.**
 
-Not a package you install, and not a service: the code ends up in your app, and it's yours.
+You may know [Better Auth](https://www.better-auth.com), a package you install in a TypeScript app, or [Clerk](https://clerk.com), a service that runs auth and holds your users for you. Authism is neither. It's a recipe your agent follows, so the code and the users are yours, in any language.
 
 To add it, open your app in a coding agent and say:
 
@@ -16,9 +16,11 @@ The agent adds the code, the tables and the pages to your project, then runs the
 
 ## What's in it
 
-- 📖 **The recipe.** [The rules](docs/spec/index.md) for doing auth well, the same in every language.
-- 🍰 **Ready-made versions.** JavaScript, Rust, Go and Blood. Copy one and own it.
-- 🧪 **The test.** [One command](docs/testing.md) that checks your app against the recipe.
+| | | |
+|---|---|---|
+| 📖 **Spec** | the recipe | [The rules](docs/spec/index.md) for doing auth well, the same in every language |
+| 🍰 **Examples** | the cakes | [JavaScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) and [Blood](docs/blood.md), ready-made. Copy one and own it |
+| 😋 **Test** | the taster | [Checks your app](docs/testing.md) against the recipe, whatever it's written in |
 
 Your app gets sign-up, sign-in, password reset, an account page, and [34 providers](docs/provider-list.md) such as Google, GitHub and Apple once you add their keys.
 
@@ -29,7 +31,12 @@ Your app gets sign-up, sign-in, password reset, an account page, and [34 provide
 
 Sponge is your stack. Jam is auth.
 
-## Ready-made versions
+## When another fits better
+
+- **Better Auth**, if your app is in TypeScript and you'd rather update a package than own the code. It keeps users in your database too, and has passkeys and two-factor sign-in, which Authism doesn't.
+- **Clerk**, if you don't want to run auth at all. It comes with ready-made pages and a dashboard for your users.
+
+## The examples
 
 | Language | Built with | Code | Guide |
 |---|---|---|---|

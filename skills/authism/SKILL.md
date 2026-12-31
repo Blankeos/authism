@@ -5,7 +5,7 @@ description: Adds self-owned authentication to an app by copying Authism's code 
 
 # Authism
 
-An auth recipe for any language, with ready-made versions to copy into an app and a test that checks the result. It comes with its rules (`references/`), and its code, tables and tests (`assets/`). Links here lead to files in this folder. Nothing needs downloading except the packages the code uses.
+An auth recipe for any language, with ready-made examples to copy into an app and a test that checks the result. It comes with its rules (`references/`), and its code, tables and tests (`assets/`). Links here lead to files in this folder. Nothing needs downloading except the packages the code uses.
 
 - **The app is in JavaScript, TypeScript, Rust, Go or Blood:** add it.
 - **Any other language:** port it.
