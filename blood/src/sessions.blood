@@ -64,6 +64,8 @@ pub fn current(s: Settings, v: Visit, mut cookies: Cookies) -> Option<Current> n
     let time = now()
     let found = sql"SELECT * FROM auth_session WHERE token_hash = $hash AND expires_at > $time".query_opt<Session>()?
     let .Some(session) = found else { return .None }
+    // Never older than it may be, nor from the future, whatever an import wrote there.
+    if session.created_at <= time - LONGEST || session.created_at > time + DAY { return .None }
     let owner = sql"SELECT * FROM auth_user WHERE id = ${session.user_id}".query_opt<User>()?
     let .Some(user) = owner else { return .None }
     if session.last_used_at <= time - HOUR {
