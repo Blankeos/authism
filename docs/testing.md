@@ -25,7 +25,7 @@ Add part of a file name to run less: `bun run.ts reset`.
 
 ## What your app must do
 
-- **Read the [settings](/spec/settings) from the environment.** The tests set them all, `PORT` and `DATABASE_URL` too. A `.env` file must not win over them.
+- **Read the [settings](/spec/settings) from the environment.** The tests set them all, `PORT` and `DATABASE_URL` too. When the app has a `.env`, they send the unused ones empty, so that it can't fill them in.
 - **Not make the auth tables.** The tests do that, from [`schema`](https://github.com/Blankeos/authism/tree/main/schema). Your own tables are yours to make: use `IF NOT EXISTS`, and don't fail when only the auth tables are there.
 - **Answer on `127.0.0.1`.**
 
