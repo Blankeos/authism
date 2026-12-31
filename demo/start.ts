@@ -19,6 +19,7 @@ import { type SeenCookie, shortenBody, shortenCookie, shortenText } from "./live
 /** One line for each backend. `prepare` runs first when `needs` isn't there yet. */
 const LANGUAGES: Record<string, { name: string; run: string; prepare?: string; needs?: string }> = {
   javascript: { name: "JavaScript", run: "bun src/server.ts", prepare: "bun install", needs: "node_modules" },
+  rust: { name: "Rust", run: "cargo run --release --quiet", prepare: "cargo build --release", needs: "target/release/authism" },
 }
 
 const root = resolve(import.meta.dir, "..")
