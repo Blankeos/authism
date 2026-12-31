@@ -1,0 +1,102 @@
+---
+title: Go
+description: The standard library with pgx or a pure Go SQLite, for PostgreSQL and SQLite.
+---
+
+Go 1.27 or later, with `net/http` and `database/sql`. Works with PostgreSQL and SQLite, without cgo. No web framework, and no auth library.
+
+## Install
+
+Copy [`go/auth`](https://github.com/Blankeos/authism/tree/main/go/auth) into your module as `auth`, and change `authism/auth/emails` in its imports to your module's path. Then:
+
+```sh
+go get golang.org/x/crypto
+go get github.com/jackc/pgx/v5      # for PostgreSQL
+go get modernc.org/sqlite           # for SQLite
+```
+
+`auth` never imports a driver: your own `main.go` does.
+
+## Make the tables
+
+Add the [`schema`](https://github.com/Blankeos/authism/tree/main/schema) file for your database to the app's migrations. These two settings are enough to start, and [what you lose with `off`](/spec/unconfirmed) is worth knowing:
+
+```sh
+export DATABASE_URL=file:app.db AUTH_CONFIRM_EMAIL=off
+```
+
+## Mount it
+
+Copy `open` from [`main.go`](https://github.com/Blankeos/authism/blob/main/go/main.go), and open the database with it. On SQLite the auth relies on every option in there.
+
+```go title="main.go"
+settings, err := auth.ReadSettings(os.Getenv)
+if err != nil {
+	log.Fatal(err)
+}
+db, err := open(settings.DatabaseURL)
+if err != nil {
+	log.Fatal(err)
+}
+a, err := auth.New(settings, db)
+if err != nil {
+	log.Fatal(err)
+}
+defer a.Close() // after the server has stopped: it sends the mails that are waiting
+
+mux := http.NewServeMux()
+mux.Handle("/auth/", a.Handler())
+// Your own endpoints use the same two checks.
+mux.Handle("POST /api/notes", a.SameSiteOnly(a.RequireUser(http.HandlerFunc(addNote))))
+```
+
+Take the timeouts of `http.Server` from `main.go` too: Go has none by default. Keep the write timeout above 25 seconds, which is how long coming back from a provider may take.
+
+The limits read the connection's address from `r.RemoteAddr`. Middleware that changes it must not run before the auth: set [`AUTH_TRUSTED_PROXIES`](/spec/settings) instead.
+
+## Your own tables
+
+Point them at `auth_user.id`, a text column, and use the same `*sql.DB`:
+
+```go title="notes.go"
+// CREATE TABLE note (
+//   id      TEXT PRIMARY KEY,
+//   user_id TEXT NOT NULL REFERENCES auth_user (id) ON DELETE CASCADE,
+//   text    TEXT NOT NULL
+// )
+func addNote(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFrom(r.Context()) // never nil behind RequireUser
+	// ... INSERT INTO note, with user.ID
+}
+```
+
+Take the user's id from `UserFrom`, never from the request. `user.Email` is `nil` for someone whose provider told no proven address, and it is proven when `user.EmailConfirmed` is true.
+
+`SameSiteOnly` doesn't look at the body. Check what your own endpoints get.
+
+## What it gives you
+
+| From `auth` | |
+|---|---|
+| `ReadSettings(os.Getenv)` | The [settings](/spec/settings), or an error that names the wrong one |
+| `New(settings, db)` | The auth. `Close` it last |
+| `a.Handler()` | Every route under `/auth` |
+| `a.RequireUser(next)` | Lets signed-in people through, or answers `401 signed_out` |
+| `a.RequireFreshUser(next)` | The same, only if they signed in within the last 10 minutes |
+| `a.SameSiteOnly(next)` | Refuses changes that another site asks for |
+| `UserFrom(ctx)` | Who that is |
+
+## Where things are
+
+| File | |
+|---|---|
+| `routes_*.go` | The endpoints |
+| `sessions.go` `links.go` `limits.go` | Sessions and cookies, mailed links, counting |
+| `providers.go` `oauth.go` `told.go` | Reading `providers.json`, following it, and finding things in the answers |
+| `words.go` `password.go` | What a good email and password are, and hashing |
+| `http.go` `settings.go` `db.go` | Checks on every request, the environment, the tables |
+| `emails/` | One file per mail. Change the words here |
+
+## Memory
+
+Each password being hashed takes 19 MiB, one per processor at a time, and Go gives it back late. On a small server set `GOMEMLIMIT`. With 12 processors and 95 sign-ins at once, `GOMEMLIMIT=300MiB` brought the peak from about 700 down to 390 MiB, and was about as fast.
