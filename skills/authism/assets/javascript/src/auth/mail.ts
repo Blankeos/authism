@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises"
 import nodemailer from "nodemailer"
 import { type UserRow, db } from "./db"
 import * as accountExists from "./emails/account-exists"
@@ -42,7 +43,7 @@ async function send<P>(to: string, template: Template<P>, props: P) {
   const mail = { to, subject: template.subject(props), text: template.text(props), html: template.default(props) }
   if (!transport || !newConnection) return console.log(`\n--- mail to ${to}: ${mail.subject}\n${mail.text}\n---\n`)
   for (const [connection, pause, last] of [[transport, 0], [newConnection, 0], [newConnection, 1000], [newConnection, 3000, true]] as const) {
-    await Bun.sleep(pause)
+    await sleep(pause)
     try {
       return void (await connection.sendMail({ from: smtp.from, ...mail }))
     } catch (error) {

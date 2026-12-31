@@ -1,4 +1,5 @@
 // What every request passes before anything else, and what every answer looks like.
+import { setTimeout as sleep } from "node:timers/promises"
 import type { Context, MiddlewareHandler } from "hono"
 import { isIP } from "node:net"
 import { settings } from "./settings"
@@ -26,6 +27,9 @@ export function answerError(error: Error, c: Ctx) {
   return c.json({ error: { code: "internal", message: "Something went wrong. Try again." } }, 500)
 }
 
+// On Node, a log that nobody reads any more would otherwise end the server with the next line.
+for (const log of [process.stdout, process.stderr]) log.on("error", () => {})
+
 /** Only the kind and message: never a body, a query's values or a header. */
 export function report(what: string, error: unknown) {
   console.error(`auth: ${what}: ${error instanceof Error ? `${error.name}: ${error.message}` : "unknown"}`)
@@ -35,13 +39,13 @@ const going = new Set<Promise<unknown>>()
 
 /** Work that happens after the answer, so nobody can time it. */
 export function afterAnswering(what: string, work: () => Promise<unknown>) {
-  const done = Bun.sleep(0).then(work).catch((error) => report(what, error)).finally(() => going.delete(done))
+  const done = sleep(0).then(work).catch((error) => report(what, error)).finally(() => going.delete(done))
   going.add(done)
 }
 
 /** Waits for the mails that are on their way, 10 seconds at most. Call it before the process ends. */
 export async function finish() {
-  const late = Bun.sleep(10_000)
+  const late = sleep(10_000)
   while (going.size && (await Promise.race([Promise.all(going).then(() => true), late.then(() => false)])));
 }
 

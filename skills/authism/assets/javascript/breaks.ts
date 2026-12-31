@@ -37,7 +37,7 @@ const BREAKS: Break[] = [
   b("sign-up", "capitals make another address", "words.ts", ".replace(/[A-Z]/g, (letter) => letter.toLowerCase())", ""),
 
   b("sign-up", "sign-up says when an address is known", "routes-email.ts", "  mailSignUp(email)\n", `  if (await db.selectFrom("auth_user").select("id").where("email", "=", email).executeTakeFirst()) throw emailTaken()\n  mailSignUp(email)\n`),
-  b("sign-up", "the answer waits for the mail", "http.ts", "const done = Bun.sleep(0).then(work)", "return work()\n  const done = Bun.sleep(0).then(work)", undefined,
+  b("sign-up", "the answer waits for the mail", "http.ts", "const done = sleep(0).then(work)", "return work()\n  const done = sleep(0).then(work)", undefined,
     ["routes-email.ts", "  mailReset(email)", "  await mailReset(email)"]),
   b("sign-up", "a known address gets a sign-up link", "mail.ts", "    if (user) return sendTaken(user, email)\n    const token", "    if (user && !user.email_confirmed_at) return sendTaken(user, email)\n    const token"),
   b("reset", "links come from the Host header", "mail.ts", "`${url}${page}#token", "`${(globalThis as any).base ?? url}${page}#token", undefined,
@@ -231,7 +231,7 @@ const BREAKS: Break[] = [
   b("trouble", "a connection for every mail", "mail.ts", "  pool: true,\n  maxConnections,\n  maxMessages,\n", ""),
   b("trouble", "a mail that has to wait for a new connection is lost", "mail.ts", "      if (!last && responseCode >= 400 && responseCode < 500) continue\n", ""),
   b("trouble", "no mail to an IPv6 address", "settings.ts", `host: host.replace(/^\\[(.*)\\]$/, "$1")`, "host"),
-  b("trouble", "the last mails are lost", "http.ts", "  const late = Bun.sleep(10_000)\n", "  if (going) return\n  const late = Bun.sleep(10_000)\n"),
+  b("trouble", "the last mails are lost", "http.ts", "  const late = sleep(10_000)\n", "  if (going) return\n  const late = sleep(10_000)\n"),
   b("limits", "sign-ins are never counted per address", "limits.ts", "  await count({ key: `sign_in_address:${network}`, most: 100, seconds: 15 * MINUTE })\n", ""),
   b("limits", "no limit on hashing with a session", "routes-account.ts", "  await countPassword(current.user.id)\n", ""),
   b("limits", "no limit on hashing with a reset link", "routes-email.ts", "  await countPassword(link.token_hash)\n", ""),
