@@ -19,9 +19,9 @@ go run .            # http://localhost:3000
 ```sh
 go build -o server .
 cd ../suite && bun install
-AUTHISM_CMD=../go/server AUTHISM_DIR=../go bun run.ts
+AUTHISM_ORGANIZATIONS=on AUTHISM_CMD=../go/server AUTHISM_DIR=../go bun run.ts
 ```
 
-Set `AUTHISM_DATABASE` to run it on PostgreSQL. `go run ./breaks` makes about 200 mistakes on purpose, one at a time, and checks that the suite notices each: do that after you change the code.
+Set `AUTHISM_DATABASE` to run it on PostgreSQL. `go run ./breaks` makes about 320 mistakes on purpose, one at a time, and checks that the suite notices each: do that after you change the code. `go run ./chosen` tests an app that keeps only some of the providers, or none.
 
 To look for data races, build with `-race` and start it as `AUTHISM_CMD="env GORACE='log_path=/tmp/race' ../go/server"`: the reports land in `/tmp/race.*`. Hashing is about ten times slower in that build, so on a busy machine some tests may time out.

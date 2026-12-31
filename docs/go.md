@@ -21,7 +21,9 @@ go get modernc.org/sqlite           # for SQLite
 
 ## Make the tables
 
-Add the [`schema`](https://github.com/Blankeos/authism/tree/main/schema) file for your database to the app's migrations. These two settings are enough to start, and [what you lose with `off`](/spec/unconfirmed) is worth knowing:
+Add `1-sign-in.sql` from [`schema`](https://github.com/Blankeos/authism/tree/main/schema), for your database, to the app's migrations, and `2-organizations.sql` when you want [organizations](/spec/organizations). If the app has no migrations, copy `setup` from [`main.go`](https://github.com/Blankeos/authism/blob/main/go/main.go): it makes what isn't there yet, and the second file only with `AUTH_ORGANIZATIONS=on`.
+
+These two settings are enough to start, and [what you lose with `off`](/spec/unconfirmed) is worth knowing:
 
 ```sh
 export DATABASE_URL=file:app.db AUTH_CONFIRM_EMAIL=off
@@ -49,6 +51,7 @@ if err != nil {
 defer a.Close() // after the server has stopped: it sends the mails that are waiting
 
 mux := http.NewServeMux()
+mux.Handle("/auth", a.Handler()) // who is signed in: Go's router wants it apart from the rest
 mux.Handle("/auth/", a.Handler())
 // Your own endpoints use the same two checks.
 mux.Handle("POST /api/notes", a.SameSiteOnly(a.RequireUser(http.HandlerFunc(addNote))))
@@ -76,7 +79,16 @@ func addNote(w http.ResponseWriter, r *http.Request) {
 
 Take the user's id from `UserFrom`, never from the request. `user.Email` is `nil` for someone whose provider told no proven address, and it is proven when `user.EmailConfirmed` is true.
 
-`SameSiteOnly` doesn't look at the body. Check what your own endpoints get.
+Put `SameSiteOnly` on your own endpoints that only read, too: it also turns away a page that passes for a [phone app](/spec/apps). It doesn't look at the body. Check what your own endpoints get.
+
+What belongs to an [organization](/spec/organizations) goes behind `RequireMember`, with the organization's id in the path, always under the name `organization`:
+
+```go title="main.go"
+mux.Handle("POST /api/organizations/{organization}/notes",
+	a.SameSiteOnly(a.RequireMember(auth.Admin, http.HandlerFunc(addTeamNote))))
+```
+
+`OrganizationFrom` then gives its id and name, and the role this person has in it: `auth.Member`, `auth.Admin` or `auth.Owner`, each of which may do what the ones before it may.
 
 ## What it gives you
 
@@ -87,15 +99,20 @@ Take the user's id from `UserFrom`, never from the request. `user.Email` is `nil
 | `a.Handler()` | Every route under `/auth` |
 | `a.RequireUser(next)` | Lets signed-in people through, or answers `401 signed_out` |
 | `a.RequireFreshUser(next)` | The same, only if they signed in within the last 10 minutes |
+| `a.RequireMember(auth.Admin, next)` | The same as `RequireUser`, only with that role or a higher one in the organization in the path. Answers `404 not_found` to whoever isn't in it, and `403 not_allowed` below that role |
 | `a.SameSiteOnly(next)` | Refuses changes that another site asks for |
 | `UserFrom(ctx)` | Who that is |
+| `OrganizationFrom(ctx)` | The organization, behind `RequireMember` |
 
 ## Where things are
 
 | File | |
 |---|---|
 | `routes_*.go` | The endpoints |
-| `sessions.go` `links.go` `limits.go` | Sessions and cookies, mailed links, counting |
+| `sessions.go` `links.go` `codes.go` `limits.go` | Sessions and cookies, mailed links and codes, counting |
+| `accounts.go` | What signs a user in: their password and providers |
+| `apps.go` | The codes that bring someone back into a phone app |
+| `organizations.go` | Members, roles, invitations |
 | `providers.go` `oauth.go` `told.go` `discovery.go` | Reading `providers.json`, following it, finding things in the answers, and asking an issuer for its addresses |
 | `words.go` `password.go` | What a good email and password are, and hashing |
 | `http.go` `settings.go` `db.go` | Checks on every request, the environment, the tables |
