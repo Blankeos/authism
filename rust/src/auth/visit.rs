@@ -5,6 +5,7 @@ use std::{
     fmt::{self, Formatter},
     net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
 use axum::{
@@ -22,9 +23,12 @@ use serde::{
     de::{self, DeserializeOwned, IgnoredAny},
 };
 
+use tokio::time::timeout;
+
 use super::{Auth, refusal::Refusal};
 
 const MOST_BYTES: usize = 16 * 1024;
+const LONGEST_WAIT: Duration = Duration::from_secs(10);
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 
@@ -144,7 +148,12 @@ pub async fn guard(State(auth): State<Auth>, mut request: Request, next: Next) -
         auth,
     }));
     request.extensions_mut().insert(visit.clone());
-    let mut response = next.run(request).await;
+    // As a task of its own, so that a browser that hangs up can't stop a change halfway: after the
+    // commit, but before the owner is told.
+    let mut response = match tokio::spawn(next.run(request)).await {
+        Ok(response) => response,
+        Err(error) => Refusal::Internal(format!("a request broke: {error}")).into_response(),
+    };
     visit.send_cookies(response.headers_mut());
     response
 }
@@ -164,7 +173,8 @@ pub async fn read_body(request: Request, next: Next) -> Response {
 
 async fn fields_in(headers: &HeaderMap, body: Body) -> Result<String, Refusal> {
     // An error here is a body that is too long, or a browser that went away and won't see the answer.
-    let body: Result<Bytes, _> = to_bytes(body, MOST_BYTES).await;
+    let body: Result<Bytes, _> =
+        timeout(LONGEST_WAIT, to_bytes(body, MOST_BYTES)).await.map_err(|_| Refusal::InvalidRequest)?;
     if body.as_ref().is_ok_and(Bytes::is_empty) {
         return Ok("{}".into());
     }
