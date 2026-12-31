@@ -1,0 +1,78 @@
+/// Everything under `/auth`. Hand it a request and send back its answer.
+namespace authism
+
+pub fn answer(s: Settings, req: http.Request, peer: Option<std.sys.IpAddr>) -> http.Response needs { sql.Db, Native, Passwords, Web, Later, std.sys.Clock, std.sys.Stdio } {
+    let cookies = Cookies { session: .None, flow: .None }
+    let out = try {
+        let v = read_visit(s, req, peer)?
+        route(s, v, mut cookies)?
+    } catch {
+        No { why } => No { why }.answer(),
+        Broken { what } => internal(what),
+        e => internal("$e"),
+    }
+    if cookies.session is .Some(line) { out = out.with_added_header("Set-Cookie", line) }
+    if cookies.flow is .Some(line) { out = out.with_added_header("Set-Cookie", line) }
+    if out.header("Cache-Control") is .None { out = out.with_header("Cache-Control", "no-store") }
+    out
+}
+
+/// Says what broke in the log, and nothing about it to the visitor.
+priv fn internal(what: str) -> http.Response needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("A request failed: $what")
+    No { why: .Internal }.answer()
+}
+
+priv fn route(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Passwords, Web, Later, std.sys.Clock } fails { No, sql.Error, Broken } {
+    let method: str = match v.method { .Get => "GET", .Post => "POST", .Delete => "DELETE", _ => "" }
+    match "$method ${v.path}" {
+        "GET /auth/methods" => methods(s),
+        "GET /auth/session" => match current(s, v, mut cookies)? {
+            .Some(who) => signed_in_answer(who.user, who.session)?,
+            .None => signed_out_answer(),
+        },
+        "POST /auth/sign-up" => sign_up(s, v, mut cookies)?,
+        "POST /auth/sign-up/finish" => finish_sign_up(s, v, mut cookies)?,
+        "POST /auth/sign-in" => sign_in(s, v, mut cookies)?,
+        "POST /auth/sign-out" => sign_out(s, v, mut cookies)?,
+        "POST /auth/reset-password" => reset_password(s, v)?,
+        "POST /auth/reset-password/finish" => finish_reset(s, v, mut cookies)?,
+        "POST /auth/link" => look_at_link(v)?,
+        "GET /auth/sessions" => list_sessions(s, v, mut cookies)?,
+        "DELETE /auth/sessions" => end_sessions(s, v, mut cookies)?,
+        "POST /auth/password" => change_password(s, v, mut cookies)?,
+        "POST /auth/email" => change_email(s, v, mut cookies)?,
+        "POST /auth/email/finish" => finish_email(s, v, mut cookies)?,
+        "DELETE /auth/user" => delete_user(s, v, mut cookies)?,
+        "POST /auth/token" => trade_session(s, v, mut cookies)?,
+        "GET /auth/keys" => list_keys(s)?,
+        _ => route_with_name(s, v, method, mut cookies)?,
+    }
+}
+
+/// The paths with something of yours or a provider's in them.
+priv fn route_with_name(s: Settings, v: Visit, method: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Web, Later, std.sys.Clock } fails { No, sql.Error } {
+    let parts = std.text.split(v.path, "/")
+    if parts.len() != 4 || parts[1] != "auth" { fail No { why: .NotFound } }
+    if method == "DELETE" && parts[2] == "sessions" { return end_session(s, v, parts[3], mut cookies)? }
+    if method == "DELETE" && parts[2] == "identities" && is_known(parts[3]) { return unlink(s, v, parts[3], mut cookies)? }
+    if !is_known(parts[2]) { fail No { why: .NotFound } }
+    if method == "POST" && parts[3] == "start" { return start_provider(s, v, parts[2], mut cookies)? }
+    if method == "GET" && parts[3] == "callback" { return finish_provider(s, v, s.provider(parts[2])?, mut cookies)? }
+    fail No { why: .NotFound }
+}
+
+priv fn methods(s: Settings) -> http.Response {
+    let all = "\"confirm_email\":${s.must_confirm()},\"mail\":${s.mails()}"
+    for p in catalog() { all.push(",\"${p.id}\":${s.is_on(p.id)}") }
+    http.Response.text(200, "{$all}").with_content_type("application/json")
+}
+
+/// Rows past their time. Reading checks the time itself; this only keeps the tables small.
+pub fn delete_expired() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let time = now()
+    let _ = sql"DELETE FROM auth_session WHERE expires_at <= $time".exec()?
+    let _ = sql"DELETE FROM auth_token WHERE expires_at <= $time".exec()?
+    let _ = sql"DELETE FROM auth_flow WHERE expires_at <= $time".exec()?
+    let _ = sql"DELETE FROM auth_limit WHERE resets_at <= $time".exec()?
+}
