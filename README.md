@@ -1,6 +1,6 @@
 # 🍰 Authism
 
-*noun.* The belief that you should own your auth.
+*noun.* The belief that you should own your auth. **[Read the docs](https://authism.pages.dev)**
 
 A small auth backend you copy into your app and keep, instead of a library you depend on. Your tables, your code, no auth package. The rules are the same in every language, and one set of tests checks them all.
 
