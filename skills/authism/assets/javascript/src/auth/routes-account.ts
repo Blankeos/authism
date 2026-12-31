@@ -2,7 +2,7 @@
 import { Hono } from "hono"
 import { db, isTaken, now } from "./db"
 import { type Env, Refusal, addressOf, networkOf, readFields } from "./http"
-import { countAsker, countMail, countPassword } from "./limits"
+import { countAsker, countChange, countPassword } from "./limits"
 import { invalidToken, readLink, useLink } from "./links"
 import { mailChangeEmail, mailNotice } from "./mail"
 import { hashPassword } from "./password"
@@ -96,7 +96,7 @@ accountRoutes.post("/email", async (c) => {
   }
   const email = needEmail(fields.email)
   await countAsker(networkOf(addressOf(c)))
-  await countMail("change_email", `${user.id}:${email}`)
+  await countChange(user.id, email)
   mailChangeEmail(email, user.id)
   return c.json({ ok: true })
 })
@@ -118,6 +118,8 @@ accountRoutes.post("/email/finish", async (c) => {
         .set({ email: link.email, email_confirmed_at: now(), from_mail: 1 })
         .where("id", "=", old.id).returningAll()
         .executeTakeFirstOrThrow()
+      // Links to the old inbox stay with that address while nobody had shown it: they are its owner's way in.
+      if (!old.from_mail) await tx.updateTable("auth_token").set({ user_id: null }).where("user_id", "=", user.id).where("purpose", "=", "reset_password").execute()
       await endEverything(tx, user.id)
       return { old, user, made: await makeSession(tx, c, user.id, current.session.provider) }
     })

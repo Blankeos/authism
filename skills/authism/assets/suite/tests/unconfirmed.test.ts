@@ -85,6 +85,20 @@ describe.skipIf(onlyRunning)("with email confirmation off", () => {
     expect(await squatter.user()).toBeNull()
   })
 
+  test("nor by moving to another address and taking this one again", async () => {
+    const app = await startApp({ AUTH_CONFIRM_EMAIL: "off" })
+    const { email, browser: squatter } = await signUp(app)
+    const change = await app.link(squatter, "/auth/email", newEmail("theirs"))
+    const owner = app.browser()
+    const { token } = await app.link(owner, "/auth/reset-password", email)
+    expect((await squatter.post("/auth/email/finish", { token: change.token })).status).toBe(200)
+    const again = await signUp(app, email)
+    expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
+    expect(await again.browser.user()).toBeNull()
+    // What they took along stays theirs, and out of the owner's reach.
+    expect((await squatter.user()).email).not.toBe(email)
+  })
+
   test("opening a link in a new inbox confirms that one", async () => {
     const app = await startApp({ AUTH_CONFIRM_EMAIL: "off" })
     const { email, browser } = await signUp(app)
