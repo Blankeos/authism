@@ -1,0 +1,81 @@
+/// Who a visitor is, for counting, and the counting.
+namespace authism
+
+/// The visitor's own address. Behind `n` proxies it is the n-th from the right of
+/// `X-Forwarded-For`: everything further left was written by whoever sent the request.
+pub fn address_of(s: Settings, forwarded: Option<str>, peer: Option<std.sys.IpAddr>) -> Option<std.sys.IpAddr> {
+    if s.trusted_proxies > 0 {
+        let hops = std.text.split(forwarded ?? "", ",")
+        if hops.len() >= s.trusted_proxies {
+            if (try std.sys.IpAddr.parse(hops[hops.len() - s.trusted_proxies].trim())) is .Ok(ip) { return .Some(plain(ip)) }
+        }
+    }
+    if peer is .Some(ip) { .Some(plain(ip)) } else { .None }
+}
+
+/// IPv4 written as IPv6 is IPv4.
+priv fn plain(ip: std.sys.IpAddr) -> std.sys.IpAddr {
+    if ip is .V6(v6) { if v6.hi == 0 && v6.lo >> 32 == 0xffff { return .V4(std.sys.Ipv4Addr.from_bits((v6.lo & 0xffff_ffff).to_u32())) } }
+    ip
+}
+
+/// What counts as one visitor: an IPv4 address, or the first 64 bits of an IPv6 one.
+pub fn Visit.network(v: Visit) -> str {
+    match v.ip {
+        .Some(.V6(ip)) => std.sys.Ipv6Addr { hi: ip.hi, lo: 0 }.text(),
+        .Some(ip) => ip.text(),
+        .None => "unknown",
+    }
+}
+
+@derive(sql.Row) priv struct Count { count: i64, resets_at: i64 }
+
+priv const MINUTE: i64 = 60
+priv const HOUR: i64 = 3600
+priv const DAY: i64 = 86_400
+
+/// Adds one and reads in the same statement, so many at once cannot all slip under. A full one is
+/// only looked at: whoever keeps trying must not keep the database busy writing.
+priv fn count(key: str, most: i64, seconds: i64) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    let time = now()
+    let full = sql"SELECT count, resets_at FROM auth_limit WHERE key = $key AND count >= $most AND resets_at > $time".query_opt<Count>()?
+    if full is .Some(row) { fail No { why: .TooMany { wait: row.resets_at - time } } }
+    let row = sql"INSERT INTO auth_limit (key, count, resets_at) VALUES ($key, 1, ${time + seconds})
+        ON CONFLICT (key) DO UPDATE SET
+          count = CASE WHEN auth_limit.resets_at <= $time THEN 1 ELSE auth_limit.count + 1 END,
+          resets_at = CASE WHEN auth_limit.resets_at <= $time THEN excluded.resets_at ELSE auth_limit.resets_at END
+        RETURNING count, resets_at".returning_one<Count>()?
+    if row.count > most { fail No { why: .TooMany { wait: std.num.max(row.resets_at - time, 1) } } }
+}
+
+pub fn count_sign_in(network: str, email: Option<str>) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    let address = "sign_in_address:$network"
+    // Only a look: a blocked address must not leave a row for every email it tries.
+    let time = now()
+    let full = sql"SELECT count, resets_at FROM auth_limit WHERE key = $address AND count >= 100 AND resets_at > $time".query_opt<Count>()?
+    if full is .Some(row) { fail No { why: .TooMany { wait: row.resets_at - time } } }
+    if email is .Some(who) { count("sign_in:$who:$network", 5, 15 * MINUTE)? }
+    count(address, 100, 15 * MINUTE)?
+    if email is .Some(who) { count("sign_in_email:$who", 100, DAY)? }
+}
+
+/// After a correct password.
+pub fn forgive_sign_in(network: str, email: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM auth_limit WHERE key = ${"sign_in:$email:$network"}".exec()?
+}
+
+/// Only a reset gives back the wider count: the owner signing in would hand a guesser a new hundred.
+pub fn forgive_reset(network: str, email: str) needs { sql.Db } fails { sql.Error } {
+    forgive_sign_in(network, email)?
+    let _ = sql"DELETE FROM auth_limit WHERE key = ${"sign_in_email:$email"}".exec()?
+}
+
+pub fn count_sign_up(network: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } { count("sign_up_address:$network", 20, HOUR)? }
+
+/// Each purpose by itself, so nobody can use up someone's resets by asking for sign-ups.
+pub fn count_mail(network: str, purpose: Purpose, email: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    count("mail_address:$network", 20, HOUR)?
+    count("mail:${purpose.name()}:$email", 5, HOUR)?
+}
+
+pub fn count_start(network: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } { count("start_address:$network", 60, 15 * MINUTE)? }

@@ -1,0 +1,98 @@
+/// Finding things in JSON whose shape only data/providers.json knows.
+namespace authism
+
+/// The value at a path such as `user.data.0.id`. A key may hold dots itself, so the whole rest is
+/// tried as one key first. Only what is really there.
+pub fn look(told: std.json.Value, path: str) -> Option<std.json.Value> {
+    if told.get_view(path) is .Some(found) { return .Some(found.to_owned()) }
+    if told.is_array() {
+        if index_of(path) is .Some(i) { if told.at_view(i) is .Some(found) { return .Some(found.to_owned()) } }
+    }
+    let .Ok(dot) = (try path.find(".")) else { return .None }
+    let first = path[0..dot].clone()
+    let rest = path[dot + 1..path.len()].clone()
+    if told.is_array() {
+        let .Some(i) = index_of(first) else { return .None }
+        let .Some(inner) = told.at_view(i) else { return .None }
+        return look(inner, rest)
+    }
+    let .Some(inner) = told.get_view(first) else { return .None }
+    look(inner, rest)
+}
+
+priv fn index_of(text: str) -> Option<u64> { try std.num.parse_u64(text) }
+
+/// A text that is there and not empty.
+pub fn look_text(told: std.json.Value, path: str) -> Option<str> {
+    let .Some(found) = look(told, path) else { return .None }
+    let .Some(text) = found.as_str() else { return .None }
+    if text.is_empty() || text.contains("\0") { .None } else { .Some(text) }
+}
+
+pub fn look_number(told: std.json.Value, path: str) -> Option<i64> {
+    let .Some(found) = look(told, path) else { return .None }
+    found.as_i64()
+}
+
+/// A moment in seconds. An ID token may write it with a fraction.
+pub fn look_time(told: std.json.Value, path: str) -> Option<i64> {
+    let .Some(found) = look(told, path) else { return .None }
+    if found.as_i64() is .Some(whole) { return .Some(whole) }
+    let .Some(exact) = found.as_f64() else { return .None }
+    // Far from what an i64 holds, where turning it into one would stop the program.
+    if exact > 0.0 && exact < 1.0e15 { .Some(exact.to_i64()) } else { .None }
+}
+
+/// Blood has no way to add to a JSON value, so a new one is written out and read back.
+pub fn object_of(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let lines = ["${std.json.encode(key)}:${value.encode()}" for (key, value) in pairs]
+    let inside = std.text.join(lines, ",")
+    (try std.json.Value.parse("{$inside}")).ok() ?? std.json.Value.Null
+}
+
+pub fn texts_object(pairs: Vec<(str, str)>) -> std.json.Value {
+    object_of([(key.clone(), std.json.Value.Str { value: value.clone() }) for (key, value) in pairs])
+}
+
+/// An object's members, in the order written.
+pub fn members(of: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    if of is .Object { keys, values } {
+        for i in 0..keys.len() { out.push((keys[i].clone(), values[i].clone())) }
+    }
+    out
+}
+
+pub fn items(of: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let i: u64 = 0
+    while of.at_view(i) is .Some(one) { out.push(one.to_owned()); i += 1 }
+    out
+}
+
+/// Puts values where a text says `{claims.tid}`. A missing one is trouble, not an empty text.
+pub fn fill(text: str, told: std.json.Value, in_address: bool) -> str fails { Broken } {
+    let out = ""
+    let rest = text.clone()
+    loop {
+        let .Ok(open) = (try rest.find("{")) else { break }
+        let after = rest[open + 1..rest.len()].clone()
+        let .Ok(close) = (try after.find("}")) else { break }
+        let .Some(value) = look_text(told, after[0..close].clone()) else { fail Broken { what: "a value that belongs in an address or a header is missing" } }
+        out.push(rest[0..open])
+        if in_address { std.url.encode_component(mut out, value) } else { out.push(value) }
+        rest = after[close + 1..after.len()].clone()
+    }
+    out.push(rest)
+    out
+}
+
+/// The same value with each `{part}` of the developer's settings in every text of it.
+pub fn with_settings(value: std.json.Value, settings: Vec<(str, str)>) -> std.json.Value {
+    let text = value.encode()
+    for (part, given) in settings {
+        let quoted = std.json.encode(given)
+        text = std.text.replace(text, "{$part}", quoted[1..quoted.len() - 1])
+    }
+    (try std.json.Value.parse(text)).ok() ?? std.json.Value.Null
+}

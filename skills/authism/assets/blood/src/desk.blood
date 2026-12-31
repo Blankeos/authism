@@ -1,0 +1,54 @@
+/// Hands requests from the web server's workers to tasks that hold the database. `sql.Db` is not a
+/// `shareable service`, so a worker can't use it itself, but a scoped `fork` can.
+namespace authism
+
+pub linear struct Ask {
+    req: http.Request,
+    ip: Option<std.sys.IpAddr>,
+    reply: std.sync.Sink<http.Response>,
+}
+
+pub shareable service Desk {
+    /// Puts a request in line and waits for its answer.
+    fn ask(move req: http.Request, ip: Option<std.sys.IpAddr>) -> http.Response
+    /// The next in line. `None` once it is closed and empty.
+    fn next() -> Option<Ask>
+    fn close()
+}
+
+pub layer Desk.Live: Desk {
+    let line: std.sync.Channel<Ask> = new_desk()
+    defer drop_desk(move line)
+
+    fn ask(move req: http.Request, ip: Option<std.sys.IpAddr>) -> http.Response {
+        let back: std.sync.Channel<http.Response> = std.sync.Channel.new(1)
+        defer std.sync.Channel.release(move back)
+        match move line.send(move Ask { req: move req, ip, reply: back.sink() }) {
+            .Ok(_) => (),
+            .Err(.Full { item }) | .Err(.Closed { item }) => item.drop(),
+        }
+        (try back.recv()).ok() ?? http.Response.status(503)
+    }
+    fn next() -> Option<Ask> { (try line.recv()).ok() }
+    fn close() { std.sync.Channel.close(line) }
+}
+
+priv fn new_desk() -> std.sync.Channel<Ask> { std.sync.Channel.new<Ask>(0) }
+priv fn drop_desk(move line: std.sync.Channel<Ask>) {
+    std.sync.Channel.close_drain(move line) { move one => one.drop() }
+}
+
+/// Unanswered: whoever waits is told there is nothing to come.
+priv fn Ask.drop(move a: Ask) {
+    let Ask { req: _, ip: _, reply } = move a
+    std.sync.Sink.release(move reply)
+}
+
+/// Answers whatever is in line, until there is no more to come.
+pub fn answer_all(s: Settings) needs { Desk, sql.Db, Native, Passwords, Web, Later, std.sys.Clock, std.sys.Stdio } {
+    while Desk.next() is .Some(one) {
+        let Ask { req, ip, reply } = move one
+        let _ = reply.try_send(answer(s, req, ip))
+        std.sync.Sink.release(move reply)
+    }
+}

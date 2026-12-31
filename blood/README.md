@@ -1,0 +1,25 @@
+# Authism in Blood
+
+[Blood](https://github.com/anomalyco/blood) 0.0.26, on SQLite or PostgreSQL. No auth library: Argon2id, SHA-256 and signing come from libsodium and OpenSSL, HTTPS and mail go through libcurl.
+
+To put it in your app, follow [docs/blood.md](../docs/blood.md). This folder is a small app around it.
+
+## Try it
+
+```sh
+brew install libsodium openssl      # macOS has libcurl
+sqlite3 app.db < ../schema/sqlite.sql
+blood build authism.main -o authism
+DATABASE_URL=file:app.db AUTH_CONFIRM_EMAIL=off ./authism
+```
+
+Open http://localhost:3000/sign-up. The pages come from [`demo/site`](../demo/site). For PostgreSQL, load `../schema/postgres.sql` and set `DATABASE_URL=postgres://…`. The rest is in [the settings](../docs/spec/settings.md). `bun demo/start.ts blood`, from the folder above, adds pretend providers and mail.
+
+## Check it
+
+```sh
+cd ../suite && bun install
+AUTHISM_CMD=../blood/authism AUTHISM_DIR=../blood bun run.ts
+```
+
+Set `AUTHISM_DATABASE` to run it on PostgreSQL. `bun breaks.ts` makes mistakes on purpose, one at a time, and checks that the suite notices each: do that after you change the code.

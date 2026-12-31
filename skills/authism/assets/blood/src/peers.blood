@@ -1,0 +1,40 @@
+/// Who is at the other end of a connection. The `http` package doesn't say, so this listens in where
+/// its server registers each new connection, and keeps the address under the same name that
+/// `RequestMeta.conn_id` gives it later.
+namespace authism
+
+priv struct Peer { gen: u32, ip: Option<std.sys.IpAddr> }
+
+pub shareable service Peers {
+    fn of(conn: http.ConnId) -> Option<std.sys.IpAddr>
+    fn keep(slot: u64, gen: u32, ip: Option<std.sys.IpAddr>)
+}
+
+pub layer Peers.Live: Peers {
+    let slots: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new<Vec<Peer>>([])
+
+    fn of(conn: http.ConnId) -> Option<std.sys.IpAddr> {
+        slots.with { mut all =>
+            let at = conn.slot.to_u64()
+            if at < all.len() && all[at].gen == conn.gen { all[at].ip } else { .None }
+        }
+    }
+    fn keep(slot: u64, gen: u32, ip: Option<std.sys.IpAddr>) {
+        slots.with { mut all =>
+            while all.len() <= slot { all.push(Peer { gen: 0, ip: .None }) }
+            all[slot] = Peer { gen, ip }
+        }
+    }
+}
+
+/// The server's own `Poll`, and a note of every connection it takes on.
+pub layer Peers.Watched: std.sys.Poll needs { std.sys.Poll, Peers, Native } {
+    fn register(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
+        let text: [u8; 64] = [0; 64]
+        let len = Native.peer(fd, mut text).to_u64()
+        // The listener and the signals come through here too, and have nobody at the other end.
+        if len > 0 && len <= 64 { Peers.keep(token.raw & 0xffff_ffff, (token.raw >> 32).to_u32(), (try std.sys.IpAddr.parse_bytes(text[0..len])).ok()) }
+        std.sys.Poll.register(mut p, fd, token, interest)?
+    }
+    ..
+}

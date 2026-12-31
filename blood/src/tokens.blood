@@ -1,0 +1,42 @@
+/// The token add-on: a session traded for a five-minute JWT that other services check themselves.
+namespace authism
+
+@derive(std.Json) priv struct Head { alg: str = "EdDSA", typ: str = "JWT", kid: str }
+@derive(std.Json) priv struct Claims { iss: str, aud: str, sub: str, sid: str, iat: i64, exp: i64 }
+@derive(std.Json) priv struct Traded { token: str, expires_at: i64 }
+@derive(std.Json) priv struct Key { kty: str = "OKP", crv: str = "Ed25519", x: str, kid: str, alg: str = "EdDSA", @std.Json(rename: "use") used_for: str = "sig" }
+@derive(std.Json) priv struct Keys { keys: Vec<Key> }
+
+priv fn base64url(bytes: [u8]) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
+
+/// The public half as a JWK, and the secret half.
+priv fn key_of(key: TokenKey) -> (Key, [u8; 64]) needs { Native } {
+    let open: [u8; 32] = [0; 32]
+    let secret: [u8; 64] = [0; 64]
+    let _ = Native.key_pair(mut open, mut secret, key.seed)
+    let x = base64url(open)
+    // RFC 7638: the hash of exactly these fields in exactly this order.
+    let kid = base64url(sha256("{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"$x\"}"))
+    (Key { x, kid }, secret)
+}
+
+/// `POST /auth/token`
+pub fn trade_session(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let .Some(settings) = s.token else { fail No { why: .NotFound } }
+    let who = need_user(s, v, mut cookies)?
+    let (key, secret) = key_of(settings)
+    let time = now()
+    let claims = Claims { iss: s.url.clone(), aud: settings.audience.clone(), sub: who.user.id.clone(), sid: who.session.id.clone(), iat: time, exp: time + 5 * MINUTE }
+    let text = "${base64url(std.json.encode(Head { kid: key.kid.clone() }))}.${base64url(std.json.encode(claims))}"
+    let signature: [u8; 64] = [0; 64]
+    let len: u64 = 0
+    let _ = Native.sign(mut signature, mut len, text, secret)
+    http.Response.json(200, Traded { token: "$text.${base64url(signature)}", expires_at: claims.exp })
+}
+
+/// `GET /auth/keys`
+pub fn list_keys(s: Settings) -> http.Response needs { Native } fails { No } {
+    let .Some(settings) = s.token else { fail No { why: .NotFound } }
+    let (key, _) = key_of(settings)
+    http.Response.json(200, Keys { keys: [key] }).with_header("Cache-Control", "public, max-age=300")
+}
