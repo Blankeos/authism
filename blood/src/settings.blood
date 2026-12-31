@@ -36,6 +36,12 @@ pub struct Settings {
     confirm: Confirm,
     /// Those that are on.
     providers: Vec<Provider>,
+    /// Every one there is, by id, with its name.
+    known: Vec<(str, str)>,
+    /// Whether a provider that is sure of an email may open the account that has it.
+    link_by_email: bool,
+    /// For tests: one server that plays every provider.
+    pretend: Option<str>,
     smtp: Option<Smtp>,
     trusted_proxies: u64,
     token: Option<TokenKey>,
@@ -55,17 +61,33 @@ pub fn Settings.provider(s: Settings, id: str) -> view Provider from { s } fails
     fail No { why: .MethodOff }
 }
 
+/// What people call it, on or off.
+pub fn Settings.label(s: Settings, provider: str) -> str {
+    for (id, name) in s.known { if id == provider { return name.clone() } }
+    provider.clone()
+}
+pub fn Settings.knows(s: Settings, provider: str) -> bool {
+    for (id, _) in s.known { if id == provider { return true } }
+    false
+}
+
+/// A provider's address, or the same one at the pretend server: `https://a.example/b` is its `/a.example/b`.
+pub fn Settings.at(s: Settings, address: str) -> str {
+    let .Some(there) = s.pretend else { return address.clone() }
+    if address.starts_with("https://") { "$there/${address[8..address.len()]}" } else { address.clone() }
+}
+
 /// Names the setting and what is wrong with it, never its value.
 pub struct BadSetting { name: str, why: str }
 
-priv fn setting(name: str) -> Option<str> needs { std.sys.Env } { std.sys.Env.var_non_empty(name) }
+pub fn setting(name: str) -> Option<str> needs { std.sys.Env } { std.sys.Env.var_non_empty(name) }
 
 priv fn needed(name: str, why: str) -> str needs { std.sys.Env } fails { BadSetting } {
     let .Some(value) = setting(name) else { fail BadSetting { name: name.clone(), why: why.clone() } }
     value
 }
 
-priv fn bad(name: str, why: str) -> BadSetting { BadSetting { name: name.clone(), why: why.clone() } }
+pub fn bad(name: str, why: str) -> BadSetting { BadSetting { name: name.clone(), why: why.clone() } }
 
 /// Both, or neither.
 pub fn pair(one: str, other: str) -> Option<(str, str)> needs { std.sys.Env } fails { BadSetting } {
@@ -77,7 +99,7 @@ pub fn pair(one: str, other: str) -> Option<(str, str)> needs { std.sys.Env } fa
     }
 }
 
-priv fn is_this_machine(host: str) -> bool {
+pub fn is_this_machine(host: str) -> bool {
     host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
 }
 
@@ -92,12 +114,14 @@ priv fn host_of(url: std.url.Url) -> str {
     match url.port { .Some(port) => "${url.host}:$port", .None => url.host.clone() }
 }
 
-/// A pretend provider, only ever on this machine: whoever answers there decides who signs in.
-pub fn pretend(name: str) -> Option<str> needs { std.sys.Env } fails { BadSetting } {
+/// The pretend providers, only ever on this machine: whoever answers there decides who signs in.
+priv fn read_pretend(https: bool) -> Option<str> needs { std.sys.Env } fails { BadSetting } {
+    let name = "AUTH_TEST_PROVIDERS"
     let .Some(value) = setting(name) else { return .None }
     // Programs disagree on which part of such an address is the host.
     for odd in ["\\", "@", "?", "#"] { if value.contains(odd) { fail bad(name, "may only be a scheme, a host and a path") } }
     if !is_this_machine(read_url(name, value)?.host) { fail bad(name, "is for tests, and may only point at this machine") }
+    if https { fail bad(name, "is for tests, and may not be set when AUTH_URL is https") }
     .Some(if value.ends_with("/") { value[0..value.len() - 1].clone() } else { value })
 }
 
@@ -186,7 +210,7 @@ priv fn read_token() -> Option<TokenKey> needs { std.sys.Env } fails { BadSettin
     .Some(TokenKey { seed, audience })
 }
 
-pub fn read_settings() -> Settings needs { std.sys.Env } fails { BadSetting } {
+pub fn read_settings() -> Settings needs { std.sys.Env, Native } fails { BadSetting, Broken } {
     let database = read_database()?
     let port = read_port("PORT", setting("PORT") ?? "3000")?
     let confirm: Confirm = match setting("AUTH_CONFIRM_EMAIL") ?? "on" {
@@ -197,7 +221,22 @@ pub fn read_settings() -> Settings needs { std.sys.Env } fails { BadSetting } {
     }
     let smtp = read_smtp(confirm)?
 
-    let providers = read_providers()?
+    let providers: Vec<Provider> = []
+    let known: Vec<(str, str)> = []
+    for (id, entry) in catalog()? {
+        let name = look_text(entry, "name") ?? id.clone()
+        if name.contains("{") { name = id.clone() }
+        if read_provider(id, entry)? is .Some(on) {
+            name = on.name.clone()
+            providers.push(on)
+        }
+        known.push((id.clone(), name))
+    }
+    let link_by_email = match setting("AUTH_LINK_BY_EMAIL") ?? "on" {
+        "on" => true,
+        "off" => false,
+        _ => fail bad("AUTH_LINK_BY_EMAIL", "must be on or off"),
+    }
     let url: str = ""
     match setting("AUTH_URL") {
         .Some(typed) => url = typed,
@@ -217,7 +256,7 @@ pub fn read_settings() -> Settings needs { std.sys.Env } fails { BadSetting } {
     let .Some(trusted_proxies) = whole_number(setting("AUTH_TRUSTED_PROXIES") ?? "0") else {
         fail bad("AUTH_TRUSTED_PROXIES", "must be a whole number, 0 or more")
     }
-    Settings { database, url, host, https, confirm, providers, smtp, trusted_proxies, token: read_token()?, listen: read_listen(port)? }
+    Settings { database, url, host, https, confirm, providers, known, link_by_email, pretend: read_pretend(https)?, smtp, trusted_proxies, token: read_token()?, listen: read_listen(port)? }
 }
 
 priv fn is_host(text: str) -> bool {

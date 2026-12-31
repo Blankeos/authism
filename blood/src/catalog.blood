@@ -1,91 +1,119 @@
-/// The providers, as data. One engine (`providers.blood`) speaks to all of them, so another one is
-/// another entry here and nothing else.
+/// The providers, as `native/providers.json` has them: docs/spec/provider-data.md says what each
+/// field means. No provider has code of its own, so another one is another entry there.
 namespace authism
 
-/// How a provider says who someone is.
-pub enum Tells {
-    /// OpenID Connect: an ID token beside the access token, from one of these issuers.
-    IdToken { issuers: Vec<str> },
-    /// Plain OAuth: ask `url`, and read the permanent id and the name from these fields.
-    /// `emails` is the address of a list of `{email, primary, verified}`. An email found anywhere
-    /// else is only what someone typed.
-    Profile { url: str, id: str, name: str, emails: str },
-}
-
-/// For tests: when `setting` is there, `address` becomes its value followed by `path`.
-pub struct Move { setting: str, address: str, path: str = "" }
-
+/// A provider that is set up.
 pub struct Provider {
-    /// In paths and in the database. Its settings are this in capitals, and `_CLIENT_ID` or `_CLIENT_SECRET`.
+    /// In paths and in the database.
     id: str,
-    label: str,
-    authorize: str,
-    token: str,
-    scope: str,
-    tells: Tells,
-    moves: Vec<Move> = [],
-    client_id: str = "",
-    client_secret: str = "",
+    name: str,
+    client_id: str,
+    client_secret: str,
+    /// What the developer filled in besides the client.
+    values: Vec<(str, str)>,
+    /// Its entry in the file, with those values in it.
+    entry: std.json.Value,
 }
 
-pub fn catalog() -> Vec<Provider> {
-    [
-        Provider {
-            id: "google", label: "Google", scope: "openid email profile",
-            authorize: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token",
-            tells: .IdToken { issuers: ["https://accounts.google.com", "accounts.google.com"] },
-            moves: [
-                Move { setting: "GOOGLE_ISSUER", address: "https://accounts.google.com/o/oauth2/v2/auth", path: "/authorize" },
-                Move { setting: "GOOGLE_ISSUER", address: "https://oauth2.googleapis.com/token", path: "/token" },
-                Move { setting: "GOOGLE_ISSUER", address: "https://accounts.google.com" },
-            ],
-        },
-        Provider {
-            id: "github", label: "GitHub", scope: "user:email",
-            authorize: "https://github.com/login/oauth/authorize", token: "https://github.com/login/oauth/access_token",
-            tells: .Profile { url: "https://api.github.com/user", id: "id", name: "name", emails: "https://api.github.com/user/emails" },
-            moves: [Move { setting: "GITHUB_URL", address: "https://github.com" }, Move { setting: "GITHUB_API_URL", address: "https://api.github.com" }],
-        },
-    ]
+/// A field with one text, or an empty one.
+pub fn Provider.text(p: Provider, field: str) -> str {
+    let .Some(found) = p.entry.get_view(field) else { return "" }
+    found.as_str() ?? ""
+}
+pub fn Provider.flag(p: Provider, field: str) -> bool {
+    let .Some(found) = p.entry.get_view(field) else { return false }
+    found.as_bool() ?? false
+}
+/// A field with a text or a list of them.
+pub fn Provider.texts(p: Provider, field: str) -> Vec<str> {
+    let .Some(found) = p.entry.get_view(field) else { return [] }
+    if found.as_str() is .Some(one) { return [one] }
+    [one.as_str() ?? "" for one in items(found)]
+}
+pub fn Provider.members(p: Provider, field: str) -> Vec<(str, std.json.Value)> {
+    let .Some(found) = p.entry.get_view(field) else { return [] }
+    members(found)
+}
+/// Members that are texts.
+pub fn Provider.pairs(p: Provider, field: str) -> Vec<(str, str)> { text_members(p.entry, field) }
+
+pub fn text_members(of: std.json.Value, field: str) -> Vec<(str, str)> {
+    let .Some(found) = of.get_view(field) else { return [] }
+    [(key.clone(), value.as_str() ?? "") for (key, value) in members(found)]
 }
 
-pub fn is_known(id: str) -> bool {
-    for p in catalog() { if p.id == id { return true } }
-    false
+/// Every provider there is, by id, whether it is on or not.
+pub fn catalog() -> Vec<(str, std.json.Value)> needs { Native } fails { Broken } {
+    let .Ok(all) = (try std.json.Value.parse_bytes(whole_file({ mut out => Native.providers(mut out).to_u64() }))) else { fail Broken { what: "native/providers.json" } }
+    members(all)
 }
 
-/// How people know it.
-pub fn label(id: str) -> str {
-    for p in catalog() { if p.id == id { return p.label.clone() } }
-    id.clone()
-}
-
-/// The providers whose settings are there.
-pub fn read_providers() -> Vec<Provider> needs { std.sys.Env } fails { BadSetting } {
-    let on: Vec<Provider> = []
-    for p in move catalog() {
-        for m in p.moves.clone() { if pretend(m.setting)? is .Some(at) { p.go_to(m, at) } }
-        let name = std.text.ascii_upper_str(p.id)
-        if pair("${name}_CLIENT_ID", "${name}_CLIENT_SECRET")? is .Some((id, secret)) {
-            p.client_id = id
-            p.client_secret = secret
-            on.push(move p)
-        }
+/// The one whose settings are there, or nothing when none is.
+pub fn read_provider(id: str, entry: std.json.Value) -> Option<Provider> needs { std.sys.Env, Native } fails { BadSetting } {
+    let upper = std.text.ascii_upper_str(id)
+    let needed: Vec<str> = ["${upper}_CLIENT_ID"]
+    let signs = entry.get_view("signed_secret") is .Some(_)
+    if !signs { needed.push("${upper}_CLIENT_SECRET") }
+    let all: Vec<str> = []
+    let parts = if entry.get_view("settings") is .Some(settings) { members(settings) } else { [] }
+    for (part, about) in parts {
+        let name = "${upper}_${std.text.ascii_upper_str(part)}"
+        if about.get_view("default") is .None { needed.push(name.clone()) }
+        all.push(name)
     }
-    on
-}
+    let given: Option<str> = .None
+    for name in all { if setting(name) is .Some(_) { given = .Some(name.clone()) } }
+    for name in needed { if setting(name) is .Some(_) { given = .Some(name.clone()) } }
+    let .Some(one) = given else { return .None }
+    for name in needed { if setting(name) is .None { fail bad(name, "is missing, and $one is set") } }
 
-/// An address that is `m.address`, or a path under it, goes to `at` instead.
-priv fn moved(address: str, m: Move, at: str) -> str {
-    if address == m.address || address.starts_with("${m.address}/") { "$at${m.path}${address[m.address.len()..address.len()]}" } else { address.clone() }
-}
-
-priv fn Provider.go_to(mut p: Provider, m: Move, at: str) {
-    p.authorize = moved(p.authorize, m, at)
-    p.token = moved(p.token, m, at)
-    p.tells = match p.tells {
-        // The pretend one speaks for itself alone.
-        .IdToken { issuers } => .IdToken { issuers: if issuers.contains(m.address) { [moved(m.address, m, at)] } else { issuers.clone() } },
-        .Profile { url, id, name, emails } => .Profile { url: moved(url, m, at), id: id.clone(), name: name.clone(), emails: moved(emails, m, at) },
+    let values: Vec<(str, str)> = []
+    for (part, about) in parts {
+        let name = "${upper}_${std.text.ascii_upper_str(part)}"
+        values.push((part.clone(), read_part(name, part, about, setting(name) ?? look_text(about, "default") ?? "")?))
     }
+    let filled = with_settings(entry, values)
+    .Some(Provider {
+        id: id.clone(), name: look_text(filled, "name") ?? id.clone(), entry: filled, values,
+        client_id: setting(needed[0]) ?? "", client_secret: if signs { "" } else { setting(needed[1]) ?? "" },
+    })
+}
+
+/// It ends up inside an address, so it may only be one piece of it, unless it is one itself.
+priv fn read_part(name: str, part: str, about: std.json.Value, value: str) -> str needs { Native } fails { BadSetting } {
+    if part == "issuer" {
+        if !is_safe_address(value, false) { fail bad(name, "must be an https address, with nothing after its path") }
+        return value.clone()
+    }
+    if part == "name" { return value.clone() }
+    if part == "private_key" {
+        let key = std.text.replace(value, "\\n", "\n")
+        let out: [u8; 64] = [0; 64]
+        if Native.sign_es256(key, "?", mut out) != 0 { fail bad(name, "must be the .p8 key: PEM text, with line breaks or \\n") }
+        return key
+    }
+    for b in bytes_of(value) { if !is_plain(b) { fail bad(name, "must be only the name itself: no https:// and no /") } }
+    if about.get_view("claim") is .None { return value.clone() }
+    // It is compared with what the ID token says, so a name for the same thing would shut everyone out.
+    let words = if about.get_view("any") is .Some(any) { [one.as_str() ?? "" for one in items(any)] } else { [] }
+    if !words.contains(value) && !is_uuid(value) { fail bad(name, "must be ${std.text.join(words, ", ")}, or the id: 32 small letters and digits with dashes") }
+    value.clone()
+}
+
+priv fn is_plain(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-'
+}
+
+priv fn is_uuid(text: str) -> bool {
+    let parts = std.text.split(text, "-")
+    if [part.len() for part in parts] != [8, 4, 4, 4, 12] { return false }
+    for b in bytes_of(text) { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || b == '-') { return false } }
+    true
+}
+
+/// https, or http on this machine where that is allowed, and nothing that programs read differently.
+pub fn is_safe_address(text: str, here_too: bool) -> bool {
+    for odd in ["\\", "@", "?", "#", " "] { if text.contains(odd) { return false } }
+    let .Ok(url) = (try std.url.parse(text)) else { return false }
+    !url.host.is_empty() && (url.scheme == "https" || (here_too && url.scheme == "http" && is_this_machine(url.host)))
 }
