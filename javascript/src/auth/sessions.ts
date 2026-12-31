@@ -1,6 +1,6 @@
 import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { type SessionRow, type Tx, type UserRow, db, now } from "./db"
-import { type Ctx, Refusal, addressOf } from "./http"
+import { type Ctx, Refusal, addressOf, quietly } from "./http"
 import { hashSecret, newId, newSecret } from "./secrets"
 import { mustConfirm, settings } from "./settings"
 
@@ -90,6 +90,13 @@ const readUserAgent = (raw: string | undefined) => (raw ? [...Buffer.from(raw, "
 export const isUnproven = (user: UserRow): user is UserRow & { email: string } => user.email !== null && user.email_confirmed_at === null
 export const mustProve = (user: UserRow): user is UserRow & { email: string } => mustConfirm && isUnproven(user)
 
+/**
+ * A provider proved this address, but nobody has shown its inbox here. An earlier holder of the address may
+ * have come first, so a password waits for the inbox: it would stay behind when their provider is unlinked.
+ */
+export const mustShowInbox = (user: UserRow): user is UserRow & { email: string } =>
+  mustProve(user) || (user.email !== null && user.email_confirmed_at !== null && !user.from_mail)
+
 /** Undefined when the email has an account already: the unique column decides between two at once. */
 export function addUser(tx: Tx, user: Omit<UserRow, "id" | "created_at" | "updated_at">) {
   const time = now()
@@ -102,7 +109,7 @@ export function addUser(tx: Tx, user: Omit<UserRow, "id" | "created_at" | "updat
 }
 
 /** Always a new token: one that a browser brought along is never taken over. */
-export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSession> {
+export async function makeSession(tx: Tx, c: Ctx, userId: string, provider: string | null = null): Promise<NewSession> {
   const token = newSecret()
   const time = now()
   const session = {
@@ -114,6 +121,7 @@ export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSe
     expires_at: time + IDLE,
     ip: addressOf(c),
     user_agent: readUserAgent(c.req.header("user-agent")),
+    provider,
   }
   await tx.insertInto("auth_session").values(session).execute()
   return { token, session }
@@ -121,7 +129,7 @@ export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSe
 
 /** After the transaction: ends the session this browser had, and gives it the new one. */
 export async function signIn(c: Ctx, { token, session }: NewSession) {
-  await deleteSession(c)
+  await quietly("an old session was not ended", deleteSession(c))
   sendSession(c, token, session)
 }
 
@@ -133,6 +141,16 @@ export async function signOut(c: Ctx) {
 async function deleteSession(c: Ctx) {
   const token = readSecret(c, SESSION)
   if (token) await db.deleteFrom("auth_session").where("token_hash", "=", hashSecret(token)).execute()
+}
+
+/** The provider that this browser came into this very account with, if it is still signed in. */
+export async function cameWith(tx: Tx, c: Ctx, userId: string) {
+  const token = readSecret(c, SESSION)
+  const session = token && (await tx
+    .selectFrom("auth_session").select("provider")
+    .where("token_hash", "=", hashSecret(token)).where("user_id", "=", userId).where("expires_at", ">", now())
+    .executeTakeFirst())
+  return session ? session.provider : null
 }
 
 /**

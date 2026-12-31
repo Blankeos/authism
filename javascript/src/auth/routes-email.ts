@@ -2,12 +2,12 @@
 import { Hono } from "hono"
 import { type UserRow, db, now } from "./db"
 import { type Ctx, type Env, Refusal, addressOf, networkOf, readFields } from "./http"
-import { countMail, countSignIn, countSignUp, forgiveReset, forgiveSignIn } from "./limits"
+import { countMail, countPassword, countSignIn, countSignUp, forgiveReset, forgiveSignIn } from "./limits"
 import { invalidToken, readLink, useLink } from "./links"
 import { mailConfirm, mailNotice, mailReset, mailSignUp } from "./mail"
 import { checkPassword, hashPassword, isOutdated } from "./password"
 import { nameOf } from "./providers"
-import { addUser, clearSession, endEverything, makeSession, mustProve, showSession, showUser, signIn } from "./sessions"
+import { addUser, cameWith, clearSession, endEverything, makeSession, mustProve, showSession, showUser, signIn } from "./sessions"
 import { mailIsOn, mustConfirm } from "./settings"
 import { needEmail, needGoodPassword, needName, readEmail } from "./words"
 
@@ -46,9 +46,10 @@ async function signUpAtOnce(c: Ctx) {
 
 emailRoutes.post("/sign-up/finish", async (c) => {
   const fields = readFields(c, "token", "password", "name?")
-  const { email } = await readLink(fields.token, "sign_up")
+  const { email, token_hash } = await readLink(fields.token, "sign_up")
   needGoodPassword(fields.password, email)
   const name = needName(fields.name)
+  await countPassword(token_hash)
   const password_hash = await hashPassword(fields.password)
 
   const { user, made } = await db.transaction().execute(async (tx) => {
@@ -127,20 +128,24 @@ emailRoutes.post("/reset-password/finish", async (c) => {
   const { token, password } = readFields(c, "token", "password")
   const link = await readLink(token, "reset_password")
   needGoodPassword(password, link.email)
+  await countPassword(link.token_hash)
   const password_hash = await hashPassword(password)
 
   const { linked, unlinked } = await db.transaction().execute(async (tx) => {
-    // The address must still be the account's: a link to an old inbox opens nothing.
+    // The address must still be the account's: a link to an old inbox opens nothing. While nobody has shown
+    // that inbox, any account that has it will do: whoever took the address may have made a new one meanwhile.
     const user = await tx
       .updateTable("auth_user").set({ password_hash, updated_at: now() })
-      .where("id", "=", link.user_id).where("email", "=", link.email).returning(["id", "from_mail"])
+      .where("email", "=", link.email).where((is) => is.or([is("id", "=", link.user_id), is("from_mail", "=", 0)])).returning(["id", "from_mail"])
       .executeTakeFirst()
     if (!user) throw invalidToken()
     await useLink(tx, token, "reset_password")
     // Nobody has shown this account an inbox yet. Whoever used it before may have been someone else, such as
-    // an earlier holder of the address, so their providers go and none links itself again.
+    // an earlier holder of the address, so their providers go and none links itself again. The one that
+    // this browser came in with is this person's own.
     const first = !user.from_mail
-    const unlinked = first ? await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).returning("provider").execute() : []
+    const own = first ? ((await cameWith(tx, c, user.id)) ?? "") : ""
+    const unlinked = first ? await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).where("provider", "!=", own).returning("provider").execute() : []
     if (first) await tx.updateTable("auth_user").set({ email_confirmed_at: now(), from_mail: 1, ...(unlinked.length && { auto_link: 0 }) }).where("id", "=", user.id).execute()
     await endEverything(tx, user.id)
     return { unlinked, linked: await tx.selectFrom("auth_identity").select("provider").where("user_id", "=", user.id).orderBy("provider").execute() }

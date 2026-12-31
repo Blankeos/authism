@@ -2,13 +2,13 @@
 import { Hono } from "hono"
 import { db, isTaken, now } from "./db"
 import { type Env, Refusal, addressOf, networkOf, readFields } from "./http"
-import { countMail } from "./limits"
+import { countMail, countPassword } from "./limits"
 import { invalidToken, readLink, useLink } from "./links"
 import { mailChangeEmail, mailNotice } from "./mail"
 import { hashPassword } from "./password"
 import { askToConfirm, confirmFirst, emailTaken, needMail } from "./routes-email"
 import {
-  clearSession, currentUser, endEverything, holdUser, makeSession, mustProve, needFreshUser, needUser, showSession, showUser, signIn, signOut,
+  clearSession, currentUser, endEverything, holdUser, makeSession, mustShowInbox, needFreshUser, needUser, showSession, showUser, signIn, signOut,
 } from "./sessions"
 import { isOn, nameOf } from "./providers"
 import { needEmail, needGoodPassword } from "./words"
@@ -65,19 +65,21 @@ accountRoutes.post("/password", async (c) => {
   const current = await needFreshUser(c)
   const { email } = current.user
   if (!email) throw new Refusal(409, "no_email", "Add an email first. A password needs one to go with it.")
-  if (mustProve(current.user)) {
-    // A new session here would keep an unproven account open for good.
+  if (mustShowInbox(current.user)) {
+    needMail()
+    // The link in that mail chooses the password.
     await askToConfirm(c, current.user)
     throw confirmFirst()
   }
   needGoodPassword(password, email)
+  await countPassword(current.user.id)
   const password_hash = await hashPassword(password)
 
   const { user, made } = await db.transaction().execute(async (tx) => {
     const { id } = await holdUser(tx, current)
     const user = await tx.updateTable("auth_user").set({ password_hash }).where("id", "=", id).returningAll().executeTakeFirstOrThrow()
     await endEverything(tx, id)
-    return { user, made: await makeSession(tx, c, id) }
+    return { user, made: await makeSession(tx, c, id, current.session.provider) }
   })
   await signIn(c, made)
   mailNotice(user, "Your password was changed.", "reset")
@@ -113,7 +115,7 @@ accountRoutes.post("/email/finish", async (c) => {
         .where("id", "=", old.id).returningAll()
         .executeTakeFirstOrThrow()
       await endEverything(tx, user.id)
-      return { old, user, made: await makeSession(tx, c, user.id) }
+      return { old, user, made: await makeSession(tx, c, user.id, current.session.provider) }
     })
     .catch((error) => {
       throw isTaken(error) ? emailTaken() : error

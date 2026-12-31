@@ -1,10 +1,11 @@
 // Going to a provider, coming back, and deciding whose account that is.
 import { Hono } from "hono"
 import { type Tables, type Tx, type UserRow, db, now } from "./db"
-import { type Ctx, type Env, Refusal, addressOf, badRequest, bodyOf, networkOf, readAtMost, report } from "./http"
+import { type Ctx, type Env, Refusal, addressOf, badRequest, bodyOf, networkOf, readSoon, report, tooLarge } from "./http"
 import { countStart } from "./limits"
+import { PASSWORD } from "./emails/notice"
 import { mailNotice } from "./mail"
-import { type Person, authorizeUrl, extras, isOn, nameOf, postsBack, whoIs } from "./providers"
+import { type Person, authorizeUrl, extras, isCancel, isOn, nameOf, postsBack, whoIs } from "./providers"
 import { hashSecret, newSecret } from "./secrets"
 import { type NewSession, addUser, clearFlow, currentUser, holdUser, makeSession, mustProve, needFreshUser, readFlow, sendFlow, signIn } from "./sessions"
 import { askToConfirm } from "./routes-email"
@@ -24,12 +25,12 @@ class Failed extends Error {
 providerRoutes.post("/:provider/start", async (c, next) => {
   const name = c.req.param("provider")
   if (!isKnown(name)) return next()
-  if (!isOn(name)) throw new Refusal(404, "method_off", "That way of signing in is not set up here.")
+  if (!isOn(name)) throw notSetUp()
   const body = bodyOf(c)
   const [return_to, link] = [body.return_to ?? "/", body.link ?? false]
   if (typeof return_to !== "string" || typeof link !== "boolean" || !isPathHere(return_to)) throw badRequest()
-  await countStart(networkOf(addressOf(c)))
   const linking = link ? await needFreshUser(c) : null
+  await countStart(networkOf(addressOf(c)))
 
   const going = { state: newSecret(), verifier: newSecret(), nonce: newSecret() }
   const browser = newSecret()
@@ -51,16 +52,20 @@ providerRoutes.post("/:provider/start", async (c, next) => {
   return c.json({ url })
 })
 
+const notSetUp = () => new Refusal(404, "method_off", "That way of signing in is not set up here.")
+
 /** A path in this app: one slash, then nothing a browser could read as another site. */
 const isPathHere = (path: string) => path.length <= 512 && /^\/(?!\/)[!-~]*$/.test(path) && !path.includes("\\")
 
 providerRoutes.get("/:provider/callback", async (c, next) => {
   const name = c.req.param("provider")
-  if (!isOn(name)) return next()
-  const flow = await useFlow(c, name)
+  // A look with HEAD, as some previews and scanners do, must not use the visit up.
+  if (!isKnown(name) || c.req.method === "HEAD") return next()
+  if (!isOn(name)) throw notSetUp()
+  let flow: Tables["auth_flow"] | undefined
   clearFlow(c)
-  const back = new URL(flow?.return_to ?? "/", settings.url)
   try {
+    flow = await useFlow(c, name)
     if (!flow) throw new Failed("sign_in_expired")
     const person = await askWho(c, name, flow)
     if (flow.user_id) await linkTo(c, name, person, flow.user_id)
@@ -72,14 +77,20 @@ providerRoutes.get("/:provider/callback", async (c, next) => {
       }
       await signIn(c, made)
     }
-    return c.redirect(back.toString())
+    return c.redirect(settings.url + flow.return_to)
   } catch (error) {
     if (!(error instanceof Failed)) report(`${name} sign-in failed`, error)
-    const page = flow?.user_id ? back : new URL("/sign-in", settings.url)
-    page.searchParams.set("error", error instanceof Failed ? error.code : "sign_in_failed")
-    return c.redirect(page.toString())
+    return c.redirect(settings.url + withError(flow?.user_id ? flow.return_to : "/sign-in", error instanceof Failed ? error.code : "sign_in_failed"))
   }
 })
+
+/** The path with this error in its query, in place of one it had. Everything else stays as it was written. */
+function withError(path: string, code: string) {
+  const [rest = "", ...hash] = path.split("#")
+  const [page = "", ...query] = rest.split("?")
+  const kept = query.join("?").split("&").filter((part) => part && !new URLSearchParams(part).has("error"))
+  return `${page}?${[...kept, `error=${code}`].join("&")}${hash.length ? `#${hash.join("#")}` : ""}`
+}
 
 /** Only the browser that started has the cookie, and only its first visit gets the row. */
 async function useFlow(c: Ctx, name: string) {
@@ -96,7 +107,7 @@ async function useFlow(c: Ctx, name: string) {
 
 async function askWho(c: Ctx, name: string, flow: Tables["auth_flow"]): Promise<Person> {
   const error = c.req.query("error")
-  if (error !== undefined) throw new Failed(error === "access_denied" ? "sign_in_cancelled" : "sign_in_failed")
+  if (error !== undefined) throw new Failed(isCancel(name, error) ? "sign_in_cancelled" : "sign_in_failed")
   const code = c.req.query("code")
   if (!code) throw new Failed("sign_in_failed")
   const query = Object.fromEntries(extras(name).map((extra) => [extra, c.req.query(extra) ?? ""]))
@@ -127,7 +138,7 @@ async function comeInOnce(c: Ctx, name: string, person: Person) {
       const user = await tx.updateTable("auth_user").set({ updated_at: now() }).where("id", "=", known.user_id).returningAll().executeTakeFirst()
       // Unlinked while we waited for the row?
       if (!user || (await findIdentity(tx, name, person))?.user_id !== known.user_id) throw new Failed("sign_in_failed")
-      return { user, joined: false, others: [], made: mustProve(user) ? null : await makeSession(tx, c, user.id) }
+      return { user, joined: false, others: [], made: mustProve(user) ? null : await makeSession(tx, c, user.id, name) }
     }
     const joined = person.email && settings.linkByEmail ? await openAccount(tx, person.email) : undefined
     // An address that nobody proved is not kept: it would take the place of whoever it belongs to.
@@ -139,9 +150,9 @@ async function comeInOnce(c: Ctx, name: string, person: Person) {
     // Taken, by an account that this may not open, or that has another one of this provider.
     if (!user || !(await addIdentity(tx, name, person, user.id))) throw new Failed("account_exists")
     const others = joined ? (await identitiesOf(tx, user.id)).filter((one) => one !== name) : []
-    return { user, joined: Boolean(joined), others, made: await makeSession(tx, c, user.id) }
+    return { user, joined: Boolean(joined), others, made: await makeSession(tx, c, user.id, name) }
   })
-  if (joined) mailNotice(user, `${nameOf(name)} was linked to your account, because it has the same email.`, "unlink", others.map(nameOf))
+  if (joined) mailNotice(user, `${nameOf(name)} was linked to your account, because it has the same email.`, "unlink", [...(user.password_hash ? [PASSWORD] : []), ...others.map(nameOf)])
   return { user, made }
 }
 
@@ -189,8 +200,9 @@ export const formCallback = new Hono<Env>()
 formCallback.post("/:provider/callback", async (c, next) => {
   const name = c.req.param("provider")
   if (!postsBack(name)) return next()
-  const bytes = c.req.raw.body && (await readAtMost(c.req.raw.body, 16 * 1024))
-  const form = new URLSearchParams(bytes ? new TextDecoder().decode(bytes) : "")
+  const bytes = c.req.raw.body ? await readSoon(c.req.raw.body) : new Uint8Array()
+  if (!bytes) throw tooLarge()
+  const form = new URLSearchParams(new TextDecoder().decode(bytes))
   const page = new URL(`/auth/${name}/callback`, settings.url)
   for (const field of ["state", "code", "error", ...extras(name)]) {
     const value = form.get(field) ?? (field === "name" ? nameIn(form.get("user")) : null)
@@ -203,7 +215,8 @@ formCallback.post("/:provider/callback", async (c, next) => {
 function nameIn(user: string | null) {
   try {
     const { firstName, lastName } = JSON.parse(user ?? "").name
-    return [firstName, lastName].filter((part) => typeof part === "string").join(" ").slice(0, 200)
+    const name = [firstName, lastName].filter((part) => typeof part === "string").join(" ")
+    return [...name.toWellFormed()].slice(0, 100).join("")
   } catch {
     return null
   }

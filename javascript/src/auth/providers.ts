@@ -2,7 +2,7 @@
 // no code of its own for any of them. What to do with who comes back is in routes-providers.ts.
 import { createPrivateKey, sign } from "node:crypto"
 import { now } from "./db"
-import { readAtMost } from "./http"
+import { readAtMost, report } from "./http"
 import { challengeOf } from "./secrets"
 import { type Check, type Client, type Request, atProvider, clients, settings } from "./settings"
 import { cleanName, cleanPicture, readEmail } from "./words"
@@ -21,6 +21,8 @@ type Told = Record<string, any>
 export const isOn = (name: string) => clients.has(name)
 export const nameOf = (name: string) => clients.get(name)?.name ?? name
 export const postsBack = (name: string) => clients.get(name)?.form_post === true
+/** Whether this `error` in the callback is the person saying no. */
+export const isCancel = (name: string, error: string) => error === "access_denied" || clients.get(name)?.cancelled?.includes(error) === true
 /** What it adds to the callback besides the code, and we need. */
 export const extras = (name: string) => clients.get(name)?.callback ?? []
 
@@ -31,6 +33,7 @@ export async function authorizeUrl(name: string, { state, verifier, nonce }: Goi
   const client = await ready(name)
   const url = new URL(atProvider(client.authorize))
   const query: Record<string, string> = {
+    ...Object.fromEntries(url.searchParams),
     response_type: "code",
     [client.client_params?.[0] ?? "client_id"]: client.id,
     redirect_uri: callbackUrl(name),
@@ -50,9 +53,12 @@ export async function authorizeUrl(name: string, { state, verifier, nonce }: Goi
 /** Who came back. Throws on any trouble. */
 export async function whoIs(name: string, { code, verifier, nonce, query }: Back): Promise<Person> {
   const client = await ready(name)
-  const told: Told = { settings: client.values, callback: query, token: await tradeCode(name, client, code, verifier, query) }
+  // Each request may take 10 seconds, and all of them together 25: a person is waiting.
+  const late = AbortSignal.timeout(25_000)
+  const told: Told = { settings: client.values, callback: query, token: await tradeCode(name, client, code, verifier, query, late) }
   if (client.issuer) told.claims = readIdToken(client, told.token.id_token, nonce)
-  for (const [part, request] of Object.entries(client.requests ?? {})) told[part] = await ask(client, request, told)
+  for (const [part, request] of Object.entries(client.requests ?? {})) told[part] = await ask(client, request, told, late)
+  if (client.discover) told.user ??= told.claims // It has no address to ask at, so the ID token says it all.
   // Two answers about two people would let one borrow the other's email.
   if (told.claims && told.user?.sub !== undefined && told.user.sub !== told.claims.sub) throw new Error("the answers are about two people")
 
@@ -78,16 +84,14 @@ function look(told: unknown, path: string | null | undefined): unknown {
   return dot < 0 ? undefined : look((told as Told)[path.slice(0, dot)], path.slice(dot + 1))
 }
 
-/** Several parts when one alone is unique only inside a team or tenant. */
+/** Several parts when one alone is unique only inside a team, or at one server. Written so that no two lists look the same. */
 function readId(told: Told, paths: string | string[]): string {
   const parts = [paths].flat().map((path) => {
     const value = look(told, path)
-    if (typeof value === "string" ? !value || value.length > 255 || value.includes("\0") : !Number.isSafeInteger(value)) throw new Error("no permanent id")
+    if (typeof value === "string" ? !value || value.length > 255 || value.includes("\0") || !value.isWellFormed() : !Number.isSafeInteger(value)) throw new Error("no permanent id")
     return String(value)
   })
-  const id = parts.join(":")
-  if (id.length > 255 || (parts.length > 1 && parts.some((part) => part.includes(":")))) throw new Error("no usable id")
-  return id
+  return parts.length === 1 ? parts[0]! : parts.map((part) => part.replaceAll("%", "%25").replaceAll(":", "%3A")).join(":")
 }
 
 /** One check of the data file. */
@@ -138,7 +142,7 @@ function address(text: string, told: Told) {
   }
 }
 
-async function tradeCode(name: string, client: Client, code: string, verifier: string, query: Told): Promise<Told> {
+async function tradeCode(name: string, client: Client, code: string, verifier: string, query: Told, late: AbortSignal): Promise<Told> {
   const [idParam, secretParam] = client.client_params ?? ["client_id", "client_secret"]
   const secret = client.signed_secret ? signSecret(client) : client.secret
   const fields: Record<string, string> = {
@@ -154,8 +158,8 @@ async function tradeCode(name: string, client: Client, code: string, verifier: s
   if (client.token_auth === "basic") headers.authorization = `Basic ${Buffer.from(`${encodeURIComponent(client.id)}:${encodeURIComponent(secret)}`).toString("base64")}`
   if (client.token_style === "json") headers["content-type"] = "application/json"
   const answer = client.token_style === "query"
-    ? await fetchJson(`${atProvider(client.token)}?${new URLSearchParams(fields)}`, { headers })
-    : await fetchJson(atProvider(client.token), { method: "POST", headers, body: client.token_style === "json" ? JSON.stringify(fields) : new URLSearchParams(fields) })
+    ? await fetchJson(`${atProvider(client.token)}?${new URLSearchParams(fields)}`, { headers }, late)
+    : await fetchJson(atProvider(client.token), { method: "POST", headers, body: client.token_style === "json" ? JSON.stringify(fields) : new URLSearchParams(fields) }, late)
   if (typeof answer !== "object" || answer === null) throw new Error("unexpected answer")
   return answer
 }
@@ -170,7 +174,7 @@ function signSecret({ id, values, signed_secret }: Client) {
   return `${head}.${body}.${signature.toString("base64url")}`
 }
 
-async function ask(client: Client, request: Request, told: Told) {
+async function ask(client: Client, request: Request, told: Told, late: AbortSignal) {
   const token = told.token.access_token
   if (typeof token !== "string" || !token) throw new Error("no access token")
   const values = { ...told, access_token: token, client_id: client.id }
@@ -182,16 +186,16 @@ async function ask(client: Client, request: Request, told: Told) {
     method: request.method ?? "GET",
     headers,
     body: request.json ? JSON.stringify(request.json) : request.form && new URLSearchParams(Object.entries(request.form).map(([key, value]) => [key, fill(value, values)])),
-  })
+  }, late)
   if (!request.pick) return answer
   if (!Array.isArray(answer)) throw new Error("unexpected answer")
   return answer.find((one) => Object.entries(request.pick!).every(([key, value]) => one?.[key] === value))
 }
 
-async function fetchJson(url: string, init: RequestInit): Promise<any> {
+async function fetchJson(url: string, init: RequestInit, late?: AbortSignal): Promise<any> {
   // Some refuse a request that doesn't say what sends it.
   const headers = { accept: "application/json", "user-agent": "authism", ...(init.headers as Record<string, string>) }
-  const res = await fetch(url, { ...init, headers, redirect: "manual", signal: AbortSignal.timeout(10_000) })
+  const res = await fetch(url, { ...init, headers, redirect: "manual", signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(late ? [late] : [])]) })
   if (res.status !== 200 || !res.body) throw new Error(`answered ${res.status}`)
   const bytes = await readAtMost(res.body, 1024 * 1024)
   if (!bytes) throw new Error("answered too much")
@@ -207,25 +211,44 @@ function readJson(text: string) {
   }
 }
 
-/** For the one you name by its issuer, the addresses come from its own discovery document, once. */
+/** For the one you name by its issuer, the addresses come from its own discovery document. */
 async function ready(name: string): Promise<Client> {
   const client = clients.get(name)!
   if (!client.discover) return client
+  const known = found.get(name)
+  if (!known) return discover(name, client)
+  // Kept for a day. Then it is asked again on the side: nobody waits for it, and trouble there changes nothing.
+  if (known.at <= now() - 86400) void discover(name, client).catch((error) => report(`the ${name} discovery document is an old one`, error))
+  return known.client
+}
+
+const found = new Map<string, { client: Client; at: number }>()
+const asking = new Map<string, Promise<Client>>()
+
+/** Whoever comes while it is being asked waits for the same answer. A failure is not kept. */
+function discover(name: string, client: Client) {
+  const asked = asking.get(name) ?? readDiscovery(client).then((ready) => {
+    found.set(name, { client: ready, at: now() })
+    return ready
+  }).finally(() => asking.delete(name))
+  asking.set(name, asked)
+  return asked
+}
+
+async function readDiscovery(client: Client): Promise<Client> {
   const issuer = client.issuer as string
-  const found = await fetchJson(atProvider(`${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`), {})
+  const told = await fetchJson(atProvider(`${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`), {})
+  if (told?.issuer !== issuer) throw new Error("the discovery document is another issuer's")
   const usable = (field: string) => {
-    if (typeof found[field] !== "string" || !settings.isSafeAddress(found[field])) throw new Error(`no usable ${field}`)
-    return found[field] as string
+    if (typeof told[field] !== "string" || !settings.isSafeAddress(told[field], true)) throw new Error(`no usable ${field}`)
+    return told[field] as string
   }
-  if (found.issuer !== issuer) throw new Error("the discovery document is another issuer's")
-  const known: Client = {
+  const methods = told.token_endpoint_auth_methods_supported
+  return {
     ...client,
-    discover: false,
     authorize: usable("authorization_endpoint"),
     token: usable("token_endpoint"),
-    token_auth: found.token_endpoint_auth_methods_supported?.includes("client_secret_post") ? "body" : "basic",
-    requests: { user: { url: usable("userinfo_endpoint") } },
+    token_auth: Array.isArray(methods) && methods.includes("client_secret_post") ? "body" : "basic",
+    requests: told.userinfo_endpoint === undefined ? {} : { user: { url: usable("userinfo_endpoint") } },
   }
-  clients.set(name, known)
-  return known
 }

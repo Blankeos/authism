@@ -70,6 +70,7 @@ export type Provider = {
   pkce: boolean
   form_post?: boolean
   callback?: string[]
+  cancelled?: string[]
   token: string
   token_auth?: "body" | "basic"
   token_style?: "form" | "json" | "query"
@@ -134,10 +135,10 @@ function readPart(name: string, value: string) {
 }
 
 /** https, or on this machine while the app itself is. */
-function isSafeAddress(value: string) {
+function isSafeAddress(value: string, query = false) {
   if (!URL.canParse(value)) return false
   const { protocol, hostname, username, search, hash } = new URL(value)
-  return !username && !search && !hash && (protocol === "https:" || (protocol === "http:" && isThisMachine(hostname) && !url.startsWith("https:")))
+  return !username && (query || !search) && !hash && (protocol === "https:" || (protocol === "http:" && isThisMachine(hostname) && !url.startsWith("https:")))
 }
 
 function smtp() {

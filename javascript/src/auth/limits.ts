@@ -1,7 +1,7 @@
 // Attempts are counted before the work, in one statement, so asking many times at once doesn't help.
 import { sql } from "kysely"
 import { db, now } from "./db"
-import { Refusal } from "./http"
+import { Refusal, quietly } from "./http"
 import type { Purpose } from "./links"
 
 const MINUTE = 60
@@ -23,7 +23,7 @@ export async function countSignIn(network: string, email: string | null) {
   if (email) await count({ key: `sign_in_email:${email}`, most: 100, seconds: 24 * HOUR })
 }
 
-const forgive = (...keys: string[]) => db.deleteFrom("auth_limit").where("key", "in", keys).execute()
+const forgive = (...keys: string[]) => quietly("a limit was not cleared", db.deleteFrom("auth_limit").where("key", "in", keys).execute())
 
 /** A correct password clears this address only: otherwise the owner's sign-ins would hand a guesser a new hundred each time. */
 export const forgiveSignIn = (network: string, email: string) => forgive(`sign_in:${email}:${network}`)
@@ -37,6 +37,9 @@ export async function countMail(network: string, purpose: Purpose, email: string
 
 /** Making accounts without a mail in between. */
 export const countSignUp = (network: string) => count({ key: `sign_up_address:${network}`, most: 20, seconds: HOUR })
+
+/** Hashing is slow on purpose. `who` is a user's id, or the hash of the link: nobody else can fill it up. */
+export const countPassword = (who: string) => count({ key: `set_password:${who}`, most: 10, seconds: HOUR })
 
 export const countStart = (network: string) => count({ key: `start_address:${network}`, most: 60, seconds: 15 * MINUTE })
 
