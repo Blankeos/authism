@@ -142,7 +142,7 @@ const BREAKS: Break[] = [
   b("reset", "a used-up reset leaves the other links", "sessions.ts", `if (isUnproven(user)) links =`, "if (true) links ="),
   b("unconfirmed", "an old session renews itself for ever", "routes-account.ts", "if (mustProve(current.user))", "if (false)"),
   b("linking", "an identity removed a moment ago still opens", "routes-providers.ts", "if (!user || (await findIdentity(tx, name, person))?.user_id !== known.user_id)", "if (!user)", "postgres"),
-  b("reset", "nobody hears what is still linked", "routes-email.ts", "linked.map((one) => nameOf(one.provider))", "[]"),
+  b("reset", "nobody hears what is still linked", "routes-email.ts", "    linked.map((one) => nameOf(one.provider))", "    []"),
   b("providers", "null is not the same as nothing", "routes-providers.ts", `body.return_to ?? "/"`, `body.return_to === undefined ? "/" : body.return_to`),
   b("sessions", "a browser's name is read byte by byte", "sessions.ts", `Buffer.from(raw, "latin1").toString("utf8")`, "raw"),
   b("limits", "guesses are not counted", "limits.ts", "if (row.count > most)", "if (false)"),
