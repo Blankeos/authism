@@ -137,8 +137,18 @@ func (a *Auth) send(ctx context.Context, to, subject, text, html string) error {
 		return err
 	}
 	err = s.deliver(ctx, to, message)
+	said, _ := errors.AsType[*textproto.Error](err)
+	// 421 is "too many connections": it may still count one that we just closed.
+	for _, pause := range []time.Duration{100 * time.Millisecond, 500 * time.Millisecond} {
+		if said == nil || said.Code != 421 {
+			break
+		}
+		time.Sleep(pause)
+		err = s.deliver(ctx, to, message)
+		said, _ = errors.AsType[*textproto.Error](err)
+	}
 	// The server's own words often repeat the address, so only its code goes into the log.
-	if said, ok := errors.AsType[*textproto.Error](err); ok {
+	if said != nil {
 		return fmt.Errorf("the mail server said %d", said.Code)
 	}
 	if _, ok := errors.AsType[textproto.ProtocolError](err); ok {

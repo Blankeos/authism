@@ -50,7 +50,7 @@ mux.Handle("/auth/", a.Handler())
 mux.Handle("POST /api/notes", a.SameSiteOnly(a.RequireUser(http.HandlerFunc(addNote))))
 ```
 
-Take the timeouts of `http.Server` from `main.go` too: Go has none by default. Keep the write timeout above 25 seconds, which is how long coming back from a provider may take.
+Take the timeouts of `http.Server` from `main.go` too: Go has none by default. Keep the write timeout above 25 seconds, which is how long coming back from a provider may take. And take what it does when it is told to stop: finish the requests, then `Close`. Without it, the mails that are waiting are lost.
 
 The limits read the connection's address from `r.RemoteAddr`. Middleware that changes it must not run before the auth: set [`AUTH_TRUSTED_PROXIES`](/spec/settings) instead.
 
@@ -92,7 +92,7 @@ Take the user's id from `UserFrom`, never from the request. `user.Email` is `nil
 |---|---|
 | `routes_*.go` | The endpoints |
 | `sessions.go` `links.go` `limits.go` | Sessions and cookies, mailed links, counting |
-| `providers.go` `oauth.go` `told.go` | Reading `providers.json`, following it, and finding things in the answers |
+| `providers.go` `oauth.go` `told.go` `discovery.go` | Reading `providers.json`, following it, finding things in the answers, and asking an issuer for its addresses |
 | `words.go` `password.go` | What a good email and password are, and hashing |
 | `http.go` `settings.go` `db.go` | Checks on every request, the environment, the tables |
 | `emails/` | One file per mail. Change the words here |
