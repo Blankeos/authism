@@ -233,12 +233,38 @@ func (a *Auth) RequireFreshUser(next http.Handler) http.Handler {
 }
 
 func (a *Auth) require(find func(http.ResponseWriter, *http.Request) (*signedIn, error), next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return a.let(next, func(w http.ResponseWriter, r *http.Request) (context.Context, error) {
 		who, err := find(w, r)
-		var user *User
-		if err == nil {
-			user, err = a.show(r.Context(), who.user)
+		if err != nil {
+			return nil, err
 		}
+		return a.withUser(r.Context(), who)
+	})
+}
+
+type organizationKey struct{}
+
+// RequireMember lets only people through who are in the organization that the path names, as in
+// "GET /api/organizations/{organization}/notes", with this role or a higher one. It asks every time, so
+// someone who is taken out is out at once. The next handler finds them with UserFrom, and what they are in
+// with OrganizationFrom.
+func (a *Auth) RequireMember(least Role, next http.Handler) http.Handler {
+	return a.let(next, func(w http.ResponseWriter, r *http.Request) (context.Context, error) {
+		if !a.settings.organizations {
+			return nil, methodOff()
+		}
+		who, err := a.needMember(w, r, least)
+		if err != nil {
+			return nil, err
+		}
+		return a.withUser(context.WithValue(r.Context(), organizationKey{}, who.organization), who.signedIn)
+	})
+}
+
+// let answers with the refusal, or goes on with what check found.
+func (a *Auth) let(next http.Handler, check func(http.ResponseWriter, *http.Request) (context.Context, error)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, err := check(w, r)
 		if err != nil {
 			report("a request failed", err)
 			answerError(w, err)
@@ -246,12 +272,24 @@ func (a *Auth) require(find func(http.ResponseWriter, *http.Request) (*signedIn,
 		}
 		// The answer may carry the session cookie again. Set your own if you must, never a public one.
 		w.Header().Set("Cache-Control", "private, no-store")
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, user)))
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-// UserFrom returns who RequireUser let through, or nil without it.
+func (a *Auth) withUser(ctx context.Context, who *signedIn) (context.Context, error) {
+	user, err := a.show(ctx, who.user)
+	return context.WithValue(ctx, userKey{}, user), err
+}
+
+// UserFrom returns who RequireUser or RequireMember let through, or nil without them.
 func UserFrom(ctx context.Context) *User {
 	user, _ := ctx.Value(userKey{}).(*User)
 	return user
+}
+
+// OrganizationFrom returns the organization that RequireMember looked at, with the role this person has in
+// it, or nil without it.
+func OrganizationFrom(ctx context.Context) *Organization {
+	o, _ := ctx.Value(organizationKey{}).(*Organization)
+	return o
 }
