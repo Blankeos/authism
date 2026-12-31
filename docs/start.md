@@ -69,5 +69,5 @@ You make the keys at the provider, and put them in two settings. [Providers](/pr
 
 ## When another fits better
 
-- **Better Auth**, if your app is in TypeScript and you'd rather update a package than own the code. It keeps users in your database too, and has passkeys and two-factor sign-in, which Authism doesn't.
+- **Better Auth**, if your app is in TypeScript and you'd rather update a package than own the code. It keeps users in your database too, and has passkeys and two-factor sign-in built in. Authism doesn't cover those yet: your agent can add them, but our test won't check them.
 - **Clerk**, if you don't want to run auth at all. It comes with ready-made pages and a dashboard for your users.
