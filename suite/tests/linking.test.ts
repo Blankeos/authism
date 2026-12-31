@@ -118,6 +118,40 @@ describe("an email that has an account already", () => {
     expect(errorOf(await app.through(squatter, "discord", squatting))).toBe("account_exists")
   })
 
+  test("unlinking puts out whoever copied the cookie, and makes nobody fresh again", async () => {
+    const { browser, id } = await app.member()
+    const theirs = { id: newId() }
+    const thief = app.browser()
+    for (const [name, value] of browser.jar) thief.jar.set(name, value)
+    await app.through(thief, "github", theirs, { link: true })
+    await app.db`UPDATE auth_session SET created_at = created_at - 300 WHERE user_id = ${id}`
+    const [before] = await app.sessions(id)
+    expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+    expect((await browser.user()).id).toBe(id)
+    expect(await thief.user()).toBeNull()
+    const [after] = await app.sessions(id)
+    expect([after.created_at, after.expires_at]).toEqual([before.created_at, before.expires_at])
+  })
+
+  test("a provider taken out while a password is being hashed stays out of the new session", async () => {
+    let met = 0
+    for (let round = 0; round < 5; round++) {
+      const { browser, id } = await app.member()
+      const person = { id: newId() }
+      await app.through(browser, "github", person, { link: true })
+      await app.through(browser, "github", person)
+      const thief = app.browser()
+      for (const [name, value] of browser.jar) thief.jar.set(name, value)
+      const changing = browser.post("/auth/password", { password: OTHER_PASSWORD })
+      await Bun.sleep(round)
+      const unlinked = await thief.delete("/auth/identities/github")
+      if ((await changing).status !== 200 || unlinked.status !== 200) continue
+      met++
+      expect((await app.sessions(id)).map((one) => one.provider)).toEqual([null])
+    }
+    expect(met).toBeGreaterThan(0)
+  })
+
   test("deleting the account and coming back does not end the owner's link", async () => {
     const email = newEmail("moved-on")
     const squatting = { id: newId(), email }
