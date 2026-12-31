@@ -95,3 +95,9 @@
   overflow-wrap: normal;
   word-break: normal;
 }
+
+/* A single line to copy wraps instead of scrolling away. */
+.code-block:has(.line:only-child) :is(pre, code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

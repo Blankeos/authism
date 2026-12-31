@@ -1,10 +1,26 @@
 ---
 title: Authism
-description: A small auth backend you copy into your app and keep. Your tables, your code, no auth package.
+description: An auth recipe for any language, with a test that checks you followed it.
 toc: false
 ---
 
-*noun.* The belief that you should own your auth.
+Not a package you install, and not a service: the code ends up in your app, and it's yours.
+
+**To add it, open your app in a coding agent and say:**
+
+```text
+Add auth to this app using https://github.com/Blankeos/authism
+```
+
+The agent adds the code, the tables and the pages, then runs the test. [What happens next](/start).
+
+## What's in it
+
+- **The recipe.** [The rules](/spec) for doing auth well, the same in every language.
+- **Ready-made versions.** [JavaScript](/javascript), [Rust](/rust), [Go](/go) and [Blood](/blood). Copy one and own it.
+- **The test.** [One command](/testing) that checks your app against the recipe.
+
+Your app gets sign-up, sign-in, password reset, an account page, and [34 providers](/provider-list) such as Google, GitHub and Apple once you add their keys.
 
 <div class="cake">
   <img class="cake-light" src="/static/cake-light.svg" width="720" height="724" alt="A layer cake cut in half. Layers from the top: Page, Routes, Ways in, Sessions, Database. Jam labelled Auth runs through all of them. A key goes down, a cookie comes back up." />
@@ -13,18 +29,10 @@ toc: false
 
 Sponge is your stack. Jam is auth.
 
-## What it does
+## For the curious
 
-- Sign-up with a confirmed email, passwords, and [34 providers](/provider-list) such as Google, GitHub and Apple
-- Password reset, changing email, linking accounts, deleting the account
-- Seeing and ending sessions
-- Limits on guessing
+- [The beliefs](/beliefs): *Authism, noun.* The belief that you should own your auth
+- [Add it by hand](/add): the steps, without an agent
+- [What it does not cover](/not-covered): what was checked, and what wasn't
 
-It is only a backend: bring any frontend. The rules are the same in every language, and one set of tests checks them all.
-
-## Where to go
-
-- [Start here](/start) to try it in a minute
-- [Add it to your app](/add), yourself or with a coding agent
-- [The beliefs](/beliefs), if you want to know why
-- [The spec](/spec), if you want every detail
+This is an early version: a round of fixes to account linking and recovery is still on its way, so don't put it in a live app yet.

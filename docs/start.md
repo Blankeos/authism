@@ -1,42 +1,51 @@
 ---
 title: Start here
-description: Run Authism on your machine in a minute, then add it to your app.
+description: One sentence to your coding agent, and what happens after it.
 ---
 
-## See it
+## Say this to your agent
 
-You need [Bun](https://bun.sh), and no keys or accounts:
+Open your app in any coding agent that can run commands, and say:
+
+```text
+Add auth to this app using https://github.com/Blankeos/authism
+```
+
+## What it does
+
+It finds your language and database, copies one folder of code, makes six tables, adds `/auth` and the pages, and runs the tests.
+
+It asks only when it has to: when your app already has a sign-in, or is in a language Authism doesn't have. It has JavaScript and TypeScript, Rust, Go and Blood. For any other, the agent has to write it from [the spec](/spec), which is a much bigger job.
+
+## See it working
+
+Start your app, open `/sign-up`, and make an account. Reload: you are still signed in.
+
+To see it before touching your app, with [Bun](https://bun.sh):
 
 ```sh
-git clone https://github.com/Blankeos/authism && cd authism
-bun demo/start.ts
+git clone https://github.com/Blankeos/authism && bun authism/demo/start.ts
 ```
 
-Open http://localhost:4420/sign-up. The providers and the mail are pretend. Beside each page you see the request, the answer, the cookie, and how deep into the cake it went. [What to try](https://github.com/Blankeos/authism/blob/main/demo/README.md).
+Then open http://localhost:4420/sign-up. The mail and the providers are pretend.
 
-## Put it in your app
+## Before you go live
 
-A coding agent can do it, or [do it yourself](/add): copy one folder, make six tables, mount one route. Two settings are enough for the first run:
+This is an early version: a round of fixes to account linking and recovery is still on its way, so don't put it in a live app yet.
 
-```sh title=".env"
-DATABASE_URL=file:app.db
-AUTH_CONFIRM_EMAIL=off
-```
+These two can wait until your app works. Your agent can do both.
 
-People sign up with an email and a password and are in. No mail server, no keys.
+### Turn on email confirmation
 
-## Then turn on email confirmation
+Your app starts with `AUTH_CONFIRM_EMAIL=off`: people type an email and a password, and they are in. While it is off, anyone can register an address that isn't theirs, and without a mail server nobody can reset a password. [More on that](/spec/unconfirmed).
 
-While it is off, an address is only what someone typed: anyone can register yours, and without a mail server there is no password reset. When you have a mail server, [turn it on](/add#turn-on-email-confirmation). [What it costs until then](/spec/unconfirmed).
+Turn it on before real people depend on their accounts:
 
-## With a coding agent
+1. Set `AUTH_URL` to where people open the app, and `SMTP_HOST` and `SMTP_FROM` to your mail server. [Settings](/spec/settings) has the rest.
+2. Remove `AUTH_CONFIRM_EMAIL`.
 
-```sh
-npx skills add Blankeos/authism
-```
+Accounts made before then confirm their address the next time they sign in. To try it without a mail server, set `AUTH_CONFIRM_EMAIL=terminal`: on your own machine only, each mail is printed where the server runs.
 
-Then ask: "Add Authism to this app". The skill holds the code, the tables, the spec and the tests, so the agent needs nothing else.
+### Turn on Google, GitHub and others
 
-## Point an agent at these docs
-
-[/llms.txt](/llms.txt) lists every page as plain Markdown.
+Two settings each, and no code. [Providers](/provider-list) has the steps and all 34.

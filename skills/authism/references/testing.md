@@ -1,10 +1,20 @@
 # Test your app
 
+Your agent runs these when it adds Authism. To run them again, say:
+
+```text
+Run the Authism tests against this app
+```
+
+A single command for it is on its way. Until then, this is what the agent does.
+
+## How it works
+
 One set of tests for every language. It starts your server with an empty database, plays the browser, every provider and the mail server, attacks it over HTTP, and looks into the database. It knows nothing about your code.
 
 ## Run it
 
-From the [`suite`](../assets/suite) folder. It needs [Bun](https://bun.sh) and nothing to install.
+From the [`suite`](../assets/suite) folder. It needs [Bun](https://bun.sh) and nothing to install. Without Bun, `npx -y bun run.ts` does the same.
 
 ```sh
 AUTHISM_CMD="bun src/server.ts" AUTHISM_DIR=/path/to/your/app bun run.ts

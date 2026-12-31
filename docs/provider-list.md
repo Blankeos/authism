@@ -3,23 +3,33 @@ title: Providers
 description: 34 providers that need only settings, which ones prove an email and link by themselves, and how each was checked.
 ---
 
-Set a provider's id and secret, and it is on. No code: every one is an entry in [one file](/spec/provider-data).
+Google, GitHub, Apple and 31 others. Each needs two settings and no code.
+
+## Turn one on
+
+1. Make an OAuth client at the provider, with the callback `AUTH_URL/auth/<id>/callback`, such as `https://app.example.com/auth/google/callback`.
+2. Set what it gives you. A few providers need more: [the list](/provider-list#the-list) says which.
+3. Restart, and sign in with it once. The entries were checked against the providers' docs, not with real keys.
 
 ```sh title=".env"
 AUTH_URL=https://app.example.com
-DISCORD_CLIENT_ID=…
-DISCORD_CLIENT_SECRET=…
+GOOGLE_CLIENT_ID=…
+GOOGLE_CLIENT_SECRET=…
 ```
 
-Register `AUTH_URL/auth/<id>/callback` as the callback, such as `https://app.example.com/auth/discord/callback`. Unless the table says otherwise, the variables are `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`.
+Your page shows a button for each one that `/auth/methods` names. Someone whose account has the same email comes into that account, when the provider [proves the address](/provider-list#the-list). Several don't: their people start without an email. `AUTH_LINK_BY_EMAIL=off` turns that off: then they sign in first and link it themselves.
 
 ## How far to trust this list
+
+Every provider is an entry in [one file](/spec/provider-data).
 
 - **Checked** is the day its entry was read against the provider's own docs. **Tried** is whether someone has signed in with real keys. Nobody has, for any of them. Until you do, expect to find something.
 - Try each one you switch on, and tell us with an [issue](https://github.com/Blankeos/authism/issues) what happened.
 - Providers change their addresses. When one stops working, compare its entry with its docs first.
 
 ## The list
+
+Unless the table says otherwise, the settings are `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`.
 
 **Proves the email** says when the provider's word is good enough. Then the account has that email, and one that has it already is [linked by itself](/spec/providers#who-comes-in). Everybody else can sign in too, but their account has no email until they [confirm one](/frontend#accounts-without-an-email).
 

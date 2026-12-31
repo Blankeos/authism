@@ -1,19 +1,35 @@
 # 🍰 Authism
 
-*noun.* The belief that you should own your auth. **[Read the docs](https://authism.pages.dev)**
+**An auth recipe for any language, with a test that checks you followed it.**
 
-A small auth backend you copy into your app and keep, instead of a library you depend on. Your tables, your code, no auth package. The rules are the same in every language, and one set of tests checks them all.
+Not a package you install, and not a service: the code ends up in your app, and it's yours.
 
-**What it does:** sign-up with a confirmed email, passwords, 34 providers such as Google, GitHub and Apple, password reset, changing email, linking accounts, seeing and ending sessions, limits on guessing, and deleting the account. It is only a backend: bring any frontend.
+To add it, open your app in a coding agent and say:
+
+```text
+Add auth to this app using https://github.com/Blankeos/authism
+```
+
+The agent adds the code, the tables and the pages, then runs the test. [What happens next](https://authism.pages.dev/start).
+
+> 🤖 **Are you that agent?** Follow [`AGENTS.md`](AGENTS.md). Start with `git clone --depth 1 https://github.com/Blankeos/authism /tmp/authism`.
+
+## What's in it
+
+- 📖 **The recipe.** [The rules](docs/spec/index.md) for doing auth well, the same in every language.
+- 🍰 **Ready-made versions.** JavaScript, Rust, Go and Blood. Copy one and own it.
+- 🧪 **The test.** [One command](docs/testing.md) that checks your app against the recipe.
+
+Your app gets sign-up, sign-in, password reset, an account page, and [34 providers](docs/provider-list.md) such as Google, GitHub and Apple once you add their keys.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/%5Bimages%5D/cake-dark.svg">
   <img src="docs/%5Bimages%5D/cake-light.svg" width="560" alt="A layer cake cut in half. Layers from the top: Page, Routes, Ways in, Sessions, Database. Jam labelled Auth runs through all of them. A key goes down, a cookie comes back up.">
 </picture>
 
-Sponge is your stack. Jam is auth. The picture has [its own folder](cake), and nothing in the auth depends on it.
+Sponge is your stack. Jam is auth.
 
-## Languages
+## Ready-made versions
 
 | Language | Built with | Code | Guide |
 |---|---|---|---|
@@ -22,37 +38,19 @@ Sponge is your stack. Jam is auth. The picture has [its own folder](cake), and n
 | 🐹 Go | The standard library, pgx | [`go`](go) | [Read](docs/go.md) |
 | 🩸 Blood | Its own web server, libsodium, libcurl | [`blood`](blood) | [Read](docs/blood.md) |
 
-All four work with PostgreSQL and SQLite.
+All four work with PostgreSQL and SQLite, follow the same rules, and pass the same tests.
 
-## Try it
+## For the curious
 
-You need [Bun](https://bun.sh), and no keys or accounts:
+*Authism, noun.* The belief that you should own your auth.
 
-```sh
-bun demo/start.ts       # or: bun demo/start.ts rust, go or blood
-```
-
-Open http://localhost:4420/sign-up. The providers and the mail are pretend. Beside each page you see the request, the answer, the cookie, and how deep into the cake it went.
-
-## Use it
-
-With a coding agent:
-
-```sh
-npx skills add Blankeos/authism
-```
-
-Then ask: "Add Authism to this app". Or [add it yourself](docs/add.md).
-
-## What's in here
-
-| Folder | What it's for |
+| | |
 |---|---|
-| 📚 [`docs`](docs) | [Start here](docs/start.md), [the beliefs](docs/beliefs.md), [the spec](docs/spec/index.md), and [what your frontend sends](docs/frontend.md) |
-| 🤖 [`skills/authism`](skills/authism/SKILL.md) | The same for a coding agent, so it can add Authism to your app |
-| 🗄️ [`schema`](schema) | The tables, for PostgreSQL and SQLite |
-| 🧪 [`suite`](suite) | The shared tests, which attack a running server over HTTP |
-| 🖥️ [`demo`](demo) | Every page an app needs, with a live view of what happens |
+| 📚 [The docs](https://authism.pages.dev) | [The beliefs](docs/beliefs.md), and [the spec](docs/spec/index.md) with every detail |
+| 🖥️ [The demo](demo) | `bun demo/start.ts` shows every page, and what happens behind it |
+| 🧪 [The tests](suite) | They attack a running server over HTTP, in any language |
+| ✋ [By hand](docs/add.md) | The same steps, without an agent |
+| 🧩 [The skill](skills/authism/SKILL.md) | Optional: `npx skills add Blankeos/authism` |
 
 ## What has been checked
 

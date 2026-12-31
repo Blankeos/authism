@@ -1,4 +1,4 @@
-// Builds skills/authism from the docs, the tables, the tests and the code, so nothing is written twice.
+// Builds skills/authism, and the steps in AGENTS.md, from the docs, the tables, the tests and the code, so nothing is written twice.
 // bun scripts/skill.ts            writes it
 // bun scripts/skill.ts --check    fails when it is out of date, or when a link in the docs leads nowhere
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
@@ -78,18 +78,27 @@ function links(text: string, from: string, up: string) {
   })
 }
 
+/** Site links and repo links, turned into paths from the root of the repo. */
+const pathLinks = (text: string) => text.replace(/\]\(([^)\s]+)\)/g, (whole, target: string) => {
+  const inRepo = /^(?:blob|tree)\/main\/(.+)$/.exec(target.startsWith(REPO) ? target.slice(REPO.length) : "")?.[1]
+  if (inRepo) return `](${inRepo})`
+  const [path = "", anchor] = target.split("#")
+  const page = pages.find((one) => one.route === path)
+  return page ? `](docs/${page.source}${anchor ? `#${anchor}` : ""})` : whole
+})
+
 /** The part of a page under one heading. */
 function section(route: string, heading: string) {
   const body = pages.find((page) => page.route === route)?.body ?? ""
-  const found = `\n${body}\n## `.split(`\n## ${heading}\n`)[1]?.split("\n## ")[0]?.trim()
+  const found = `\n${body}`.split(new RegExp(`\n###? ${heading}\n`))[1]?.split(/\n###? /)[0]?.trim()
   if (!found) throw new Error(`${route} has no "${heading}"`)
   return found
 }
 
 const BLOCKS: Record<string, () => string> = {
   add: () => section("/add", "Steps"),
-  confirm: () => section("/add", "Turn on email confirmation"),
-  providers: () => section("/add", "Providers"),
+  confirm: () => section("/start", "Turn on email confirmation"),
+  providers: () => section("/provider-list", "Turn one on"),
   proxy: () => section("/add", "Behind a proxy"),
   rows: () => section("/add", "Rows from before"),
   port: () => section("/porting", "Steps"),
@@ -109,11 +118,13 @@ for (const page of references) {
 for (const [from, copies] of Object.entries(DATA)) for (const to of copies) out[to] = out[`${skill}/assets/${to}`] = read(from)
 out[PROVIDER_PAGE] = withTable()
 for (const path of ASSETS.flatMap(filesIn)) if (!(path in DATA) && !Object.values(DATA).flat().includes(path)) out[`${skill}/assets/${path}`] = pointers(read(path))
-// SKILL.md is written by hand, apart from the blocks between its markers.
-out[`${skill}/SKILL.md`] = read(`${skill}/SKILL.md`).replace(
+// SKILL.md and AGENTS.md are written by hand, apart from the blocks between their markers.
+const withBlocks = (path: string, turn: (text: string) => string) => read(path).replace(
   /(<!-- from the docs: (\w+) -->\n)[\s\S]*?(<!-- end -->)/g,
-  (_, start: string, name: string, end: string) => start + `${links(BLOCKS[name]!(), "SKILL.md", "")}\n${end}`,
+  (_, start: string, name: string, end: string) => start + `${turn(BLOCKS[name]!())}\n${end}`,
 )
+out[`${skill}/SKILL.md`] = withBlocks(`${skill}/SKILL.md`, (text) => links(text, "SKILL.md", ""))
+out["AGENTS.md"] = withBlocks("AGENTS.md", pathLinks)
 
 if (new Set(references.map((page) => page.name)).size !== references.length) problems.push("two pages would become the same reference file")
 if (problems.length) {

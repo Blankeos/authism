@@ -5,7 +5,7 @@ description: Adds self-owned authentication to an app by copying Authism's code 
 
 # Authism
 
-A small auth backend you copy into an app. It comes with its rules (`references/`), and its code, tables and tests (`assets/`). Links here lead to files in this folder. Nothing needs downloading except the packages the code uses.
+An auth recipe for any language, with ready-made versions to copy into an app and a test that checks the result. It comes with its rules (`references/`), and its code, tables and tests (`assets/`). Links here lead to files in this folder. Nothing needs downloading except the packages the code uses.
 
 - **The app is in JavaScript, TypeScript, Rust, Go or Blood:** add it.
 - **Any other language:** port it.
@@ -16,20 +16,22 @@ It is only a backend. Pages are the app's own, in whatever it already uses.
 ## Add it
 
 <!-- from the docs: add -->
-1. **Pick the version** in the app's language: [JavaScript](references/javascript.md), [Rust](references/rust.md), [Go](references/go.md) or [Blood](references/blood.md). If there is none, [port it](references/porting.md).
+1. **Pick the version** in the app's language, and read its page: [JavaScript and TypeScript](references/javascript.md), [Rust](references/rust.md), [Go](references/go.md) or [Blood](references/blood.md). If there is none, [port it](references/porting.md).
 2. **Copy the auth folder**, whole: [`javascript/src/auth`](assets/javascript/src/auth) or [`rust/src/auth`](assets/rust/src/auth) to `src/auth`, [`go/auth`](assets/go/auth) to `auth`, or [`blood/src`](assets/blood/src) and [`blood/native`](assets/blood/native). Don't rewrite it. Install what it uses; the language page lists it.
-3. **Make the tables** from [`schema`](assets/schema), with the app's own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
+3. **Make the tables** from [`schema`](assets/schema), in the app's own database and with its own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
 4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
-5. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Say so to the app's owner, with [what that costs](references/unconfirmed.md). The next section turns confirmation on.
+5. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Tell the app's owner it is off, and [what that costs](references/unconfirmed.md). Keep `.env` and the database file out of git.
 6. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
-7. **Bring the pages** in [Your frontend](references/frontend.md), made with whatever the app uses. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
-8. **Run the tests** [against the app](references/testing.md). Say what passed, what failed, and what was not run.
+7. **Bring the pages** in [Your frontend](references/frontend.md), made with whatever the app uses and in its look. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
+8. **Run the tests** [against the app](references/testing.md). Then start it and sign up once, the way a person would.
 <!-- end -->
 
 ### Turn on email confirmation
 
 <!-- from the docs: confirm -->
-While it is off, anyone can register an address that isn't theirs, and without a mail server nobody can reset a password. Turn it on before real people depend on their accounts:
+Your app starts with `AUTH_CONFIRM_EMAIL=off`: people type an email and a password, and they are in. While it is off, anyone can register an address that isn't theirs, and without a mail server nobody can reset a password. [More on that](references/unconfirmed.md).
+
+Turn it on before real people depend on their accounts:
 
 1. Set `AUTH_URL` to where people open the app, and `SMTP_HOST` and `SMTP_FROM` to your mail server. [Settings](references/settings.md) has the rest.
 2. Remove `AUTH_CONFIRM_EMAIL`.
@@ -40,13 +42,17 @@ Accounts made before then confirm their address the next time they sign in. To t
 ### Providers
 
 <!-- from the docs: providers -->
-[34 of them](references/provider-list.md) need only settings, Google, GitHub and Apple among them.
+1. Make an OAuth client at the provider, with the callback `AUTH_URL/auth/<id>/callback`, such as `https://app.example.com/auth/google/callback`.
+2. Set what it gives you. A few providers need more: [the list](references/provider-list.md#the-list) says which.
+3. Restart, and sign in with it once. The entries were checked against the providers' docs, not with real keys.
 
-1. Make an OAuth client at the provider, with the callback `AUTH_URL/auth/<id>/callback`: `/auth/google/callback`, `/auth/github/callback`.
-2. Set `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`. A few need more: the list says which.
-3. Sign in with it once. The entries were checked against the providers' docs, not with real keys.
+```sh title=".env"
+AUTH_URL=https://app.example.com
+GOOGLE_CLIENT_ID=…
+GOOGLE_CLIENT_SECRET=…
+```
 
-Your page shows a button for each one that `/auth/methods` names. Someone whose account has the same email comes into that account, when the provider [proves the address](references/provider-list.md). Several don't: their people start without an email. `AUTH_LINK_BY_EMAIL=off` turns that off: then they sign in first and link it themselves.
+Your page shows a button for each one that `/auth/methods` names. Someone whose account has the same email comes into that account, when the provider [proves the address](references/provider-list.md#the-list). Several don't: their people start without an email. `AUTH_LINK_BY_EMAIL=off` turns that off: then they sign in first and link it themselves.
 <!-- end -->
 
 ### Behind a proxy
