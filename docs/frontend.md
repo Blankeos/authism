@@ -1,0 +1,57 @@
+---
+title: Your frontend
+description: The pages you bring, what they send, and what to do with each answer.
+---
+
+Authism is a backend. Any frontend works, in any framework or none: it calls the [endpoints](/spec/endpoints) and brings these pages. [`demo/site`](https://github.com/Blankeos/authism/tree/main/demo/site) does all of it in plain files, which any backend can serve: a file when its name matches, `index.html` for every other path outside `/auth`.
+
+## The pages
+
+| Path in your app | What it does |
+|---|---|
+| `/sign-in` | Asks for email and password, offers what `/auth/methods` says is on. Shows `?error=<code>` in your own words, and never prints the raw value. |
+| `/sign-up`, `/reset-password` | Ask for the email, then say "check your inbox", whatever happens. When `/auth/methods` says `"confirm_email": false`, sign-up asks for a password too and the person is in. |
+| `/sign-up/finish`, `/reset-password/finish` | Read `token` after the `#`, then remove it from the address bar. Ask `/auth/link` which address it is for and show it. Act only when the person presses the button. |
+| `/change-email/finish` | The same, signed in. When signed out, send them to sign in and come back with the token. |
+| `/account`, or any path you like | Password, email, linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `return_to` set to this page: without it the person lands on `/`. |
+
+## Calling
+
+From the same origin as `AUTH_URL`, with `fetch` as it comes: the browser sends the cookie and the headers by itself. Send `Content-Type: application/json`. The session cookie is `HttpOnly`: ask `/auth/session` who is signed in, never look for the cookie.
+
+## Reading the answer
+
+Decide on `error.code`, never on `message`.
+
+| When you get | Do |
+|---|---|
+| `signed_out` | Go to `/sign-in`. |
+| `sign_in_again` | Ask them to sign in again, with their password or their provider, check that it is still the same account, then repeat what they were doing. |
+| `confirm_email` | Say a mail is on its way: they confirm the address by choosing a password. |
+| `invalid_token` | Say the link is old or already used, and offer a new one. |
+| `too_many_requests` | Say how long to wait, from `Retry-After`. |
+| `account_exists` | Say that address already has an account: sign in the usual way, then link the provider in the account settings. |
+
+## Google and GitHub
+
+POST to `/auth/:provider/start`, then `location.assign(url)`. The person comes back to `return_to`, or to `/sign-in?error=…`.
+
+## Headers
+
+Send these with every page, so that no other site can frame it and no script from elsewhere runs:
+
+```
+Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
+```
+
+Loosen the first only for what the app really loads.
+
+## Passwords
+
+Offer to show what is typed, let people paste, use `autocomplete="username"`, `"current-password"` and `"new-password"`, and send `password.normalize("NFC")`.
+
+## Your own endpoints
+
+They find the user with the same session check, and those that change things need the same cross-site check as `/auth`.

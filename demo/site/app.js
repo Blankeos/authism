@@ -1,5 +1,5 @@
 // Every page an app needs for Authism, without a framework or a build.
-// It uses only what SPEC.md describes, so any backend can stand behind it.
+// It uses only what docs/spec describes, so any backend can stand behind it.
 // Text goes in as text, never as HTML: names are whatever people typed.
 
 const app = document.querySelector("#app")

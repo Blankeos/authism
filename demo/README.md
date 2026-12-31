@@ -32,4 +32,4 @@ Open http://localhost:4420/sign-up. Ctrl+C stops it and deletes everything.
 
 ## Another language
 
-Add one line to `LANGUAGES` in `start.ts`: its name and how to run it. It gets the settings in [SPEC.md](../SPEC.md#settings).
+Add one line to `LANGUAGES` in `start.ts`: its name and how to run it. It gets the settings in [the spec](../docs/spec/settings.md).

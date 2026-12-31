@@ -1,14 +1,13 @@
 // Signing up, signing in, resetting: everything that starts from an email address.
 import { Hono } from "hono"
-import { db, now } from "./db"
+import { type UserRow, db, now } from "./db"
 import { type Ctx, type Env, Refusal, addressOf, networkOf, readFields } from "./http"
-import { countMail, countSignIn, forgiveReset, forgiveSignIn } from "./limits"
+import { countMail, countSignIn, countSignUp, forgiveReset, forgiveSignIn } from "./limits"
 import { invalidToken, readLink, useLink } from "./links"
-import { mailNotice, mailReset, mailSignUp } from "./mail"
+import { mailConfirm, mailNotice, mailReset, mailSignUp } from "./mail"
 import { checkPassword, hashPassword, isOutdated } from "./password"
-import { newId } from "./secrets"
-import { clearSession, endEverything, makeSession, showSession, showUser, signIn } from "./sessions"
-import { mailIsOn } from "./settings"
+import { addUser, clearSession, endEverything, makeSession, showSession, showUser, signIn } from "./sessions"
+import { mailIsOn, mustConfirm } from "./settings"
 import { needEmail, needGoodPassword, needName, readEmail } from "./words"
 
 export const emailRoutes = new Hono<Env>()
@@ -19,13 +18,30 @@ export function needMail() {
 }
 
 emailRoutes.post("/sign-up", async (c) => {
-  needMail()
+  if (!mustConfirm) return signUpAtOnce(c)
   const fields = readFields(c, "email")
   const email = needEmail(fields.email)
   await countMail(networkOf(addressOf(c)), "sign_up", email)
   mailSignUp(email)
   return c.json({ ok: true })
 })
+
+/** With confirmation off: in straight away, and the address stays marked as unproven. */
+async function signUpAtOnce(c: Ctx) {
+  const fields = readFields(c, "email", "password", "name?")
+  const email = needEmail(fields.email)
+  needGoodPassword(fields.password, email)
+  const name = needName(fields.name)
+  await countSignUp(networkOf(addressOf(c)))
+  const password_hash = await hashPassword(fields.password)
+  const { user, made } = await db.transaction().execute(async (tx) => {
+    const user = await addUser(tx, { email, email_confirmed_at: null, name, password_hash })
+    if (!user) throw emailTaken()
+    return { user, made: await makeSession(tx, c, user.id) }
+  })
+  await signIn(c, made)
+  return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
+}
 
 emailRoutes.post("/sign-up/finish", async (c) => {
   const fields = readFields(c, "token", "password", "name?")
@@ -36,13 +52,7 @@ emailRoutes.post("/sign-up/finish", async (c) => {
 
   const { user, made } = await db.transaction().execute(async (tx) => {
     // The user first: its unique email makes two links for one address wait here, before either holds a link.
-    const time = now()
-    const user = await tx
-      .insertInto("auth_user")
-      .values({ id: newId(), email, name, password_hash, created_at: time, updated_at: time })
-      .onConflict((clash) => clash.column("email").doNothing())
-      .returningAll()
-      .executeTakeFirst()
+    const user = await addUser(tx, { email, email_confirmed_at: now(), name, password_hash })
     if (!user) throw emailTaken()
     await useLink(tx, fields.token, "sign_up")
     await tx.deleteFrom("auth_token").where("purpose", "=", "sign_up").where("email", "=", email).execute()
@@ -66,8 +76,20 @@ async function tryPassword(c: Ctx, email: string | null, password: string) {
       .updateTable("auth_user").set({ password_hash, updated_at: now() })
       .where("id", "=", found.id).where("password_hash", "=", verified).returningAll()
       .executeTakeFirst()
-    return user ? { user, made: await makeSession(tx, c, user.id) } : null
+    if (!user) return null
+    return { user, made: mustConfirm && !user.email_confirmed_at ? null : await makeSession(tx, c, user.id) }
   })
+}
+
+/** An account from when confirmation was off. Five mails an hour are enough: the answer stays the same after that. */
+export async function askToConfirm(c: Ctx, user: UserRow) {
+  try {
+    await countMail(networkOf(addressOf(c)), "reset_password", user.email)
+  } catch (error) {
+    if (error instanceof Refusal) return
+    throw error
+  }
+  mailConfirm(user)
 }
 
 emailRoutes.post("/sign-in", async (c) => {
@@ -81,6 +103,10 @@ emailRoutes.post("/sign-in", async (c) => {
   if (!done || !email) throw wrongPassword()
   const { user, made } = done
   await forgiveSignIn(network, email)
+  if (!made) {
+    await askToConfirm(c, user)
+    throw new Refusal(403, "confirm_email", "Confirm your email first. We sent you a link.")
+  }
   await signIn(c, made)
   return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
 })
@@ -104,14 +130,18 @@ emailRoutes.post("/reset-password/finish", async (c) => {
     // The address must still be the account's: a link to an old inbox opens nothing.
     const user = await tx
       .updateTable("auth_user").set({ password_hash, updated_at: now() })
-      .where("id", "=", link.user_id).where("email", "=", link.email).returning("id")
+      .where("id", "=", link.user_id).where("email", "=", link.email).returning(["id", "email_confirmed_at"])
       .executeTakeFirst()
     if (!user) throw invalidToken()
     await useLink(tx, token, "reset_password")
     await endEverything(tx, user.id)
+    if (user.email_confirmed_at) return
+    // The inbox is proven only now, so whoever used the account before may have been someone else.
+    await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).execute()
+    await tx.updateTable("auth_user").set({ email_confirmed_at: now() }).where("id", "=", user.id).execute()
   })
   await forgiveReset(networkOf(addressOf(c)), link.email)
-  mailNotice(link.email, "Your password was changed.", "reset")
+  mailNotice({ email: link.email, email_confirmed_at: now() }, "Your password was changed.", "reset")
   clearSession(c)
   return c.json({ ok: true })
 })

@@ -18,6 +18,9 @@ describe.skipIf(onlyRunning)("settings", () => {
       ["GITHUB_CLIENT_ID", { GITHUB_CLIENT_ID: undefined }],
       ["SMTP_FROM", { SMTP_FROM: undefined }],
       ["SMTP_HOST", { SMTP_HOST: undefined }],
+      ["AUTH_CONFIRM_EMAIL=off", { SMTP_HOST: undefined, SMTP_FROM: undefined }],
+      ["AUTH_CONFIRM_EMAIL", { AUTH_CONFIRM_EMAIL: "no" }],
+      ["AUTH_CONFIRM_EMAIL", { AUTH_CONFIRM_EMAIL: "terminal", ...HTTPS, SMTP_HOST: undefined, SMTP_FROM: undefined }],
       ["SMTP_PASSWORD", { SMTP_USER: "someone" }],
       ["SMTP_TLS", { SMTP_HOST: "smtp.example.com" }],
       ["SMTP_TLS", { SMTP_TLS: "maybe" }],
@@ -66,23 +69,22 @@ describe.skipIf(onlyRunning)("settings", () => {
   })
 
   test("what is not set up is off, and says so", async () => {
-    const off = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "SMTP_HOST", "SMTP_PORT", "SMTP_TLS", "SMTP_FROM", "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE"]
-    const app = await startApp({ ...HTTPS, ...Object.fromEntries(off.map((k) => [k, undefined])) })
+    const off = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE"]
+    const app = await startApp(Object.fromEntries(off.map((k) => [k, undefined])))
     const browser = app.browser()
-    expect((await browser.get("/auth/methods")).body).toEqual({ email: false, google: false, github: false })
-    for (const [path, json] of [["/auth/sign-up", { email: newEmail() }], ["/auth/reset-password", { email: newEmail() }], ["/auth/google/start", {}], ["/auth/github/start", {}]] as const) {
-      const answer = await browser.post(path, json)
-      expect([path, answer.status, answer.body.error.code]).toEqual([path, 404, "method_off"])
+    expect((await browser.get("/auth/methods")).body).toMatchObject({ google: false, github: false })
+    for (const provider of ["google", "github"]) {
+      const answer = await browser.post(`/auth/${provider}/start`)
+      expect([answer.status, answer.body.error.code]).toEqual([404, "method_off"])
     }
     expect((await browser.get("/auth/keys")).status).toBe(404)
     expect((await browser.post("/auth/token")).status).toBe(404)
-    expect((await browser.signIn(newEmail())).status).toBe(401)
   })
 
-  test("on your own machine without mail settings, mail goes to the terminal", async () => {
-    const app = await startApp({ SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_TLS: undefined, SMTP_FROM: undefined })
+  test("on your own machine, mail can go to the terminal", async () => {
+    const app = await startApp({ AUTH_CONFIRM_EMAIL: "terminal", SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_TLS: undefined, SMTP_FROM: undefined })
     const browser = app.browser()
-    expect((await browser.get("/auth/methods")).body.email).toBe(true)
+    expect((await browser.get("/auth/methods")).body).toMatchObject({ confirm_email: true, mail: true })
     await browser.post("/auth/sign-up", { email: newEmail() })
     let link = null
     for (let i = 0; i < 200 && !link; i++) {

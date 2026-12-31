@@ -1,7 +1,7 @@
 // Starts the server under test with an empty database and pretend mail, Google and GitHub.
 import { SQL } from "bun"
 import { afterAll } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -15,6 +15,13 @@ const COMMAND = process.env.AUTHISM_CMD
 const FOLDER = process.env.AUTHISM_DIR ?? process.cwd()
 /** `sqlite`, or the address of a PostgreSQL server where databases may be made. */
 const DATABASE = process.env.AUTHISM_DATABASE ?? "sqlite"
+const HAS_ENV_FILE = existsSync(join(FOLDER, ".env"))
+/** Every name in docs/spec/settings.md but PORT. */
+const SETTINGS = [
+  "DATABASE_URL", "AUTH_URL", "AUTH_CONFIRM_EMAIL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET",
+  "SMTP_HOST", "SMTP_FROM", "SMTP_PORT", "SMTP_TLS", "SMTP_USER", "SMTP_PASSWORD", "AUTH_TRUSTED_PROXIES",
+  "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE", "HOST", "GOOGLE_ISSUER", "GITHUB_URL", "GITHUB_API_URL",
+]
 /** A server that is running already, instead of a command. */
 const RUNNING = process.env.AUTHISM_URL
 
@@ -63,6 +70,7 @@ export class App {
   origin = ""
   output = ""
   private secrets = new Set<string>()
+  private env: Env = {}
   private process?: Bun.Subprocess<"ignore", "pipe", "pipe">
 
   constructor(
@@ -73,9 +81,12 @@ export class App {
   ) {}
 
   run(env: Env) {
-    this.origin = env.AUTH_URL ?? ""
+    this.env = env
+    this.origin = env.AUTH_URL ?? `http://localhost:${env.PORT}`
     this.base = `http://127.0.0.1:${env.PORT}`
-    const full = { ...keep(process.env, ["PATH", "HOME", "TMPDIR", "SystemRoot"]), ...env }
+    const full: Env = { ...keep(process.env, ["PATH", "HOME", "TMPDIR", "SystemRoot"]), ...env }
+    // Empty counts as not set, and keeps the app's own .env from filling it in.
+    if (HAS_ENV_FILE) for (const name of SETTINGS) full[name] ??= ""
     this.process = Bun.spawn(["sh", "-c", `exec ${COMMAND}`], {
       cwd: FOLDER, env: full, stdin: "ignore", stdout: "pipe", stderr: "pipe",
     })
@@ -105,6 +116,14 @@ export class App {
 
   leaked() {
     return [...this.secrets].filter((s) => this.output.includes(s))
+  }
+
+  /** The same database, started again with other settings. */
+  async restart(changes: Env) {
+    this.process?.kill()
+    await this.process?.exited
+    this.run({ ...this.env, ...changes })
+    return this.ready()
   }
 
   async stop() {
@@ -308,7 +327,7 @@ export async function startApp(changes: Env = {}): Promise<App> {
 export const onlyRunning = Boolean(RUNNING)
 
 async function prepare() {
-  if (!COMMAND) throw new Error("Say how to start the server: AUTHISM_CMD=… (see suite/README.md)")
+  if (!COMMAND) throw new Error("Say how to start the server: AUTHISM_CMD=… (see docs/testing.md)")
   const [mail, providers, port, { url, db, drop }] = await Promise.all([
     new MailServer().start(), new Providers().start(), freePort(), newDatabase(),
   ])

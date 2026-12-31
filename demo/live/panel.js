@@ -15,7 +15,7 @@ function el(kind, props = {}, ...children) {
 
 // ---- What a request means, in words ----------------------------------------------------------
 
-/** Where a refusal comes from, by its fixed code in SPEC.md. */
+/** Where a refusal comes from, by its fixed code in docs/spec/requests.md. */
 const REFUSED = {
   cross_site: [ROUTES, "Stopped: another site asked."],
   not_json: [ROUTES, "Stopped: that isn't JSON."],

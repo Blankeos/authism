@@ -1,0 +1,144 @@
+// What someone who is signed in can see and change.
+import { Hono } from "hono"
+import { db, isTaken, now } from "./db"
+import { type Env, Refusal, addressOf, networkOf, readFields } from "./http"
+import { countMail } from "./limits"
+import { invalidToken, readLink, useLink } from "./links"
+import { mailChangeEmail, mailNotice } from "./mail"
+import { hashPassword } from "./password"
+import { emailTaken, needMail } from "./routes-email"
+import {
+  clearSession, currentUser, endEverything, holdUser, makeSession, needFreshUser, needUser, showSession, showUser, signIn, signOut,
+} from "./sessions"
+import { isOn } from "./providers"
+import { needEmail, needGoodPassword } from "./words"
+
+export const accountRoutes = new Hono<Env>()
+
+const notFound = () => new Refusal(404, "not_found", "There is nothing here.")
+
+accountRoutes.get("/session", async (c) => {
+  const current = await currentUser(c)
+  if (!current) return c.json({ user: null, session: null })
+  return c.json({ user: await showUser(current.user), session: showSession(current.session, current.session.id) })
+})
+
+accountRoutes.post("/sign-out", async (c) => {
+  await signOut(c)
+  return c.json({ ok: true })
+})
+
+accountRoutes.get("/sessions", async (c) => {
+  const { user, session } = await needUser(c)
+  const sessions = await db
+    .selectFrom("auth_session").selectAll()
+    .where("user_id", "=", user.id).where("expires_at", ">", now())
+    .orderBy("created_at", "desc").orderBy("id")
+    .execute()
+  return c.json({ sessions: sessions.map((one) => showSession(one, session.id)) })
+})
+
+accountRoutes.delete("/sessions", async (c) => {
+  const { user } = await needUser(c)
+  await db.transaction().execute(async (tx) => {
+    await tx.updateTable("auth_user").set({ updated_at: now() }).where("id", "=", user.id).execute()
+    await tx.deleteFrom("auth_session").where("user_id", "=", user.id).execute()
+  })
+  clearSession(c)
+  return c.json({ ok: true })
+})
+
+accountRoutes.delete("/sessions/:id", async (c) => {
+  const { user, session } = await needUser(c)
+  const id = c.req.param("id")
+  if (!/^[a-z0-9]{1,64}$/.test(id)) throw notFound()
+  const ended = await db
+    .deleteFrom("auth_session").where("id", "=", id).where("user_id", "=", user.id).returning("id")
+    .executeTakeFirst()
+  if (!ended) throw notFound()
+  if (id === session.id) clearSession(c)
+  return c.json({ ok: true })
+})
+
+accountRoutes.post("/password", async (c) => {
+  const { password } = readFields(c, "password")
+  const current = await needFreshUser(c)
+  needGoodPassword(password, current.user.email)
+  const password_hash = await hashPassword(password)
+
+  const { user, made } = await db.transaction().execute(async (tx) => {
+    const { id } = await holdUser(tx, current)
+    const user = await tx.updateTable("auth_user").set({ password_hash }).where("id", "=", id).returningAll().executeTakeFirstOrThrow()
+    await endEverything(tx, id)
+    return { user, made: await makeSession(tx, c, id) }
+  })
+  await signIn(c, made)
+  mailNotice(user, "Your password was changed.", "reset")
+  return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
+})
+
+accountRoutes.post("/email", async (c) => {
+  needMail()
+  const fields = readFields(c, "email")
+  const { user } = await needFreshUser(c)
+  const email = needEmail(fields.email)
+  await countMail(networkOf(addressOf(c)), "change_email", email)
+  mailChangeEmail(email, user.id)
+  return c.json({ ok: true })
+})
+
+accountRoutes.post("/email/finish", async (c) => {
+  const { token } = readFields(c, "token")
+  const current = await needUser(c)
+  const link = await readLink(token, "change_email")
+  // Someone else's link stays good for its owner.
+  if (link.user_id !== current.user.id) throw invalidToken()
+
+  const { old, user, made } = await db
+    .transaction()
+    .execute(async (tx) => {
+      const old = await holdUser(tx, current)
+      await useLink(tx, token, "change_email")
+      const user = await tx
+        .updateTable("auth_user").set({ email: link.email, email_confirmed_at: now() }).where("id", "=", old.id).returningAll()
+        .executeTakeFirstOrThrow()
+      await endEverything(tx, user.id)
+      return { old, user, made: await makeSession(tx, c, user.id) }
+    })
+    .catch((error) => {
+      throw isTaken(error) ? emailTaken() : error
+    })
+  await signIn(c, made)
+  mailNotice(old, "The email address of your account was changed.", "contact")
+  return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id) })
+})
+
+accountRoutes.delete("/user", async (c) => {
+  const current = await needFreshUser(c)
+  const user = await db.transaction().execute(async (tx) => {
+    const user = await holdUser(tx, current)
+    await tx.deleteFrom("auth_user").where("id", "=", user.id).execute()
+    return user
+  })
+  clearSession(c)
+  mailNotice(user, "Your account was deleted.", "contact")
+  return c.json({ ok: true })
+})
+
+accountRoutes.delete("/identities/:provider", async (c) => {
+  const provider = c.req.param("provider")
+  const current = await needFreshUser(c)
+  const user = await db.transaction().execute(async (tx) => {
+    const user = await holdUser(tx, current)
+    const linked = await tx.selectFrom("auth_identity").select("provider").where("user_id", "=", user.id).execute()
+    if (!linked.some((one) => one.provider === provider)) throw notFound()
+    if (!user.password_hash && !linked.some((one) => one.provider !== provider && isOn(one.provider)))
+      throw new Refusal(409, "last_way_in", "This is your only way to sign in. Set a password first.")
+    await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).where("provider", "=", provider).execute()
+    // Whoever linked it may be signed in too, and would link it again.
+    await endEverything(tx, user.id, current.session.id)
+    return user
+  })
+  mailNotice(user, `${provider === "google" ? "Google" : "GitHub"} was unlinked from your account.`, "reset")
+  return c.json({ ok: true })
+})
