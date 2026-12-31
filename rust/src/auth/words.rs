@@ -4,10 +4,7 @@ use std::{collections::HashSet, sync::LazyLock};
 
 use super::refusal::Refusal;
 
-/// Fix this path when you copy the code into your app.
-static COMMON: LazyLock<HashSet<&str>> = LazyLock::new(|| {
-    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/common-passwords.txt")).lines().collect()
-});
+static COMMON: LazyLock<HashSet<&str>> = LazyLock::new(|| include_str!("common-passwords.txt").lines().collect());
 
 /// The address as it is stored, or `None` when it isn't one.
 ///
