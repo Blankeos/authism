@@ -19,6 +19,8 @@ import { type SeenCookie, shortenBody, shortenCookie, shortenText } from "./live
 /** One line for each backend. `prepare` runs first when `needs` isn't there yet. */
 const LANGUAGES: Record<string, { name: string; run: string; prepare?: string; needs?: string }> = {
   javascript: { name: "JavaScript", run: "bun src/server.ts", prepare: "bun install", needs: "node_modules" },
+  // Nothing has this name, so it is built at every start and never an old one.
+  blood: { name: "Blood", run: "./authism", prepare: "blood build authism.main -o authism", needs: "a build of this moment" },
 }
 
 const root = resolve(import.meta.dir, "..")
