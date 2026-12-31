@@ -54,7 +54,7 @@ pub struct Inside {
     mailer: Option<mail::Mailer>,
     http: reqwest::Client,
     signer: Option<jwt::Signer>,
-    /// Mails on their way.
+    /// Mails on their way, and requests that are being answered.
     jobs: Mutex<JoinSet<()>>,
 }
 
@@ -115,6 +115,10 @@ impl Auth {
     fn must_prove(&self, user: &db::User) -> bool {
         self.settings.confirm_email && user.is_unproven()
     }
+
+    fn need_mail(&self) -> Result<(), Refusal> {
+        if self.mailer.is_some() { Ok(()) } else { Err(Refusal::MethodOff) }
+    }
 }
 
 type Answer = Result<Json<Value>, Refusal>;
@@ -145,7 +149,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
         .route("/user", delete(account::delete_user))
         .route("/identities/{provider}", delete(account::unlink))
         .route("/{provider}/start", post(providers::start))
-        .route("/{provider}/callback", get(providers::callback))
+        .route("/{provider}/callback", get(providers::callback).head(not_found)) // a look must not use the visit up
         .route("/token", post(account::token))
         .route("/keys", get(account::keys))
         .fallback(not_found)

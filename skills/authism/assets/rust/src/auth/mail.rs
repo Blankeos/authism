@@ -1,14 +1,23 @@
 //! The mails, and sending them. Always after the answer, so nobody can tell from it who has an account.
 
-use std::{future::Future, sync::PoisonError, time::Duration};
+use std::{
+    future::Future,
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
 use lettre::{
-    Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    Address, Message,
     address::Envelope,
     message::{Mailbox, MultiPart},
-    transport::smtp::authentication::Credentials,
+    transport::smtp::{
+        self,
+        authentication::{Credentials, DEFAULT_MECHANISMS},
+        client::{AsyncSmtpConnection, TlsParameters},
+        extension::ClientId,
+    },
 };
-use tokio::time::timeout;
+use tokio::{sync::Semaphore, task::JoinSet, time::timeout};
 
 use super::{
     Auth,
@@ -25,9 +34,23 @@ pub enum Mailer {
 }
 
 pub struct Smtp {
-    transport: AsyncSmtpTransport<Tokio1Executor>,
+    server: settings::Smtp,
     from: Mailbox,
+    encryption: Option<TlsParameters>,
+    /// Mail servers turn away someone who opens many connections, so the other mails wait for a turn.
+    turns: Semaphore,
+    /// Open connections that nobody uses now, and since when. Put back before the turn ends, so there are
+    /// never more than there are turns.
+    idle: Mutex<Vec<(Instant, AsyncSmtpConnection)>>,
 }
+
+const MOST_CONNECTIONS: usize = 5;
+/// After that the server may have forgotten a connection without a word.
+const LONGEST_IDLE: Duration = Duration::from_secs(30);
+/// For one mail, once its turn has come.
+const LONGEST_SEND: Duration = Duration::from_secs(60);
+const LONGEST_CONNECT: Duration = Duration::from_secs(10);
+const LONGEST_GOODBYE: Duration = Duration::from_secs(10);
 
 struct Mail {
     subject: String,
@@ -41,16 +64,14 @@ impl Mailer {
             settings::Mail::Smtp(smtp) => smtp,
         };
         let from = smtp.from.parse().map_err(|_| "SMTP_FROM must be an address, or Name <address>")?;
-        let builder = match smtp.tls {
-            SmtpTls::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&smtp.host),
-            SmtpTls::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(&smtp.host),
-            SmtpTls::None => Ok(AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&smtp.host)),
-        };
-        let mut builder = builder.map_err(|error| format!("SMTP_HOST can't be used: {error}"))?.port(smtp.port);
-        if let Some((user, password)) = &smtp.login {
-            builder = builder.credentials(Credentials::new(user.clone(), password.clone()));
-        }
-        Ok(Mailer::Smtp(Box::new(Smtp { transport: builder.build(), from })))
+        let encryption = (smtp.tls != SmtpTls::None).then(|| TlsParameters::new(smtp.host.clone())).transpose();
+        Ok(Mailer::Smtp(Box::new(Smtp {
+            encryption: encryption.map_err(|error| format!("SMTP_HOST can't be used: {error}"))?,
+            server: smtp.clone(),
+            from,
+            turns: Semaphore::new(MOST_CONNECTIONS),
+            idle: Mutex::default(),
+        })))
     }
 
     async fn send(&self, to: &str, mail: Mail) -> Result<(), String> {
@@ -65,22 +86,61 @@ impl Mailer {
                 // server could misread. The envelope is given, or lettre would check the address again.
                 let to = Address::new_dangerous(name, domain);
                 let envelope = Envelope::new(Some(smtp.from.email.clone()), vec![to.clone()]);
+                let envelope = envelope.map_err(|error| error.to_string())?;
                 let message = Message::builder()
                     .from(smtp.from.clone())
                     .to(Mailbox::new(None, to))
-                    .envelope(envelope.map_err(|error| error.to_string())?)
+                    .envelope(envelope.clone())
                     .subject(mail.subject)
                     .multipart(MultiPart::alternative_plain_html(mail.text.clone(), html(&mail.text)))
                     .map_err(|error| error.to_string())?;
-                let sent = smtp.transport.send(message).await;
-                // Only the number: a mail server's words often repeat the address, and could repeat a link.
-                sent.map(|_| ()).map_err(|error| match error.status() {
-                    Some(code) => format!("the mail server said {code}"),
-                    None if error.is_response() => "the mail server's answer can't be read".into(),
-                    None => error.to_string(),
-                })
+                smtp.send(&envelope, &message.formatted()).await
             }
         }
+    }
+}
+
+impl Smtp {
+    async fn send(&self, envelope: &Envelope, message: &[u8]) -> Result<(), String> {
+        let _turn = self.turns.acquire().await.map_err(|error| error.to_string())?;
+        let sending = async {
+            let mut connection = self.connection().await?;
+            connection.send(envelope, message).await?;
+            self.idle.lock().unwrap_or_else(PoisonError::into_inner).push((Instant::now(), connection));
+            Ok(())
+        };
+        let sent: Result<(), smtp::Error> =
+            timeout(LONGEST_SEND, sending).await.map_err(|_| "the mail server took too long")?;
+        // Only the number: a mail server's words often repeat the address, and could repeat a link.
+        sent.map_err(|error| match error.status() {
+            Some(code) => format!("the mail server said {code}"),
+            None if error.is_response() => "the mail server's answer can't be read".into(),
+            None => error.to_string(),
+        })
+    }
+
+    /// One that is open already, or a new one.
+    async fn connection(&self) -> Result<AsyncSmtpConnection, smtp::Error> {
+        let next = || self.idle.lock().unwrap_or_else(PoisonError::into_inner).pop();
+        while let Some((since, mut connection)) = next() {
+            if since.elapsed() < LONGEST_IDLE && connection.test_connected().await {
+                return Ok(connection);
+            }
+        }
+
+        let settings::Smtp { host, port, tls, login, .. } = &self.server;
+        let name = ClientId::default();
+        let from_the_start = self.encryption.clone().filter(|_| *tls == SmtpTls::Tls);
+        let address = (host.trim_matches(['[', ']']), *port);
+        let mut connection =
+            AsyncSmtpConnection::connect_tokio1(address, Some(LONGEST_CONNECT), &name, from_the_start, None).await?;
+        if let (SmtpTls::StartTls, Some(encryption)) = (tls, &self.encryption) {
+            connection.starttls(encryption.clone(), &name).await?; // an error when the server doesn't offer it
+        }
+        if let Some((user, password)) = login {
+            connection.auth(DEFAULT_MECHANISMS, &Credentials::new(user.clone(), password.clone())).await?;
+        }
+        Ok(connection)
     }
 }
 
@@ -94,7 +154,7 @@ pub enum News {
     PasswordChanged,
     EmailChanged,
     Linked(String),
-    /// By itself, because it proved the same email. With what else is linked.
+    /// By itself, because it proved the same email. With what else opens the account.
     LinkedByEmail {
         provider: String,
         others: Vec<String>,
@@ -109,14 +169,10 @@ impl Auth {
         let auth = self.clone();
         self.later("sign-up mail", async move {
             match db::user_by_email(auth.db.pool(), &email).await? {
-                Some(user) if user.is_unproven() && auth.settings.confirm_email => {
-                    // Counted as a reset, and quietly nothing when those are used up.
-                    limits::count_mail_to(auth.db.pool(), Purpose::ResetPassword, &email).await?;
-                    auth.send_confirm(&email, &user.id).await
-                }
-                Some(_) => auth.send(&email, already_have_one(&auth)).await,
+                Some(user) => auth.send_taken(&user, &email).await,
                 None => {
-                    let token = links::create(auth.db.pool(), Purpose::SignUp, &email, None).await?;
+                    let token = links::create_counted(&auth.db, Purpose::SignUp, &email, None).await?;
+                    let Some(token) = token else { return Ok(()) };
                     let url = auth.link("/sign-up/finish", &token);
                     auth.send(
                         &email,
@@ -139,7 +195,8 @@ impl Auth {
         let auth = self.clone();
         self.later("reset mail", async move {
             let Some(user) = db::user_by_email(auth.db.pool(), &email).await? else { return Ok(()) };
-            let token = links::create(auth.db.pool(), Purpose::ResetPassword, &email, Some(&user.id)).await?;
+            let token = links::create_counted(&auth.db, Purpose::ResetPassword, &email, Some(&user.id)).await?;
+            let Some(token) = token else { return Ok(()) };
             let url = auth.link("/reset-password/finish", &token);
             auth.send(
                 &email,
@@ -159,7 +216,7 @@ impl Auth {
     /// For an account from before confirmation was on. It opens a reset, so whoever holds the inbox
     /// chooses the password, not whoever typed the address first.
     pub async fn mail_confirm(&self, address: &str, email: &str, user_id: String) {
-        if let Err(full) = limits::count_mail(self.db.pool(), address, Purpose::ResetPassword, email).await {
+        if let Err(full) = limits::count_asker(self.db.pool(), address).await {
             return full.log();
         }
         let (auth, email) = (self.clone(), email.to_owned());
@@ -169,10 +226,10 @@ impl Auth {
     pub fn mail_change_email(&self, email: String, user_id: String) {
         let auth = self.clone();
         self.later("change-email mail", async move {
-            if db::user_by_email(auth.db.pool(), &email).await?.is_some() {
-                return auth.send(&email, already_have_one(&auth)).await;
+            if let Some(user) = db::user_by_email(auth.db.pool(), &email).await? {
+                return auth.send_taken(&user, &email).await;
             }
-            let token = links::create(auth.db.pool(), Purpose::ChangeEmail, &email, Some(&user_id)).await?;
+            let token = links::create(&mut *auth.db.pool().acquire().await?, Purpose::ChangeEmail, &email, Some(&user_id)).await?;
             let url = auth.link("/change-email/finish", &token);
             auth.send(&email, Mail {
                 subject: format!("Confirm your new email for {}", auth.site()),
@@ -187,17 +244,35 @@ impl Auth {
     }
 
     /// Tells the owner. An address nobody has proven gets nothing: it may be a stranger's.
-    pub fn notify(&self, user: &User, news: News) {
-        let Some(email) = user.email.clone().filter(|_| user.email_confirmed_at.is_some() && self.mailer.is_some())
-        else {
+    pub fn notify_user(&self, user: &User, news: News) {
+        if let (Some(email), Some(_)) = (&user.email, user.email_confirmed_at) {
+            self.notify(email, news);
+        }
+    }
+
+    pub fn notify(&self, email: &str, news: News) {
+        if self.mailer.is_none() {
             return;
-        };
-        let (auth, mail) = (self.clone(), notice(self, news));
+        }
+        let (auth, email, mail) = (self.clone(), email.to_owned(), notice(self, news));
         self.later("notice", async move { auth.send(&email, mail).await });
     }
 
+    /// To an address that has an account: it says so, or helps its owner to take it back when nobody has
+    /// proven it.
+    async fn send_taken(&self, user: &User, email: &str) -> Result<(), Refusal> {
+        if user.is_unproven() {
+            return self.send_confirm(email, &user.id).await;
+        }
+        if !limits::has_room(&mut *self.db.pool().acquire().await?, "account_exists", email).await? {
+            return Ok(());
+        }
+        self.send(email, already_have_one(self)).await
+    }
+
     async fn send_confirm(&self, email: &str, user_id: &str) -> Result<(), Refusal> {
-        let token = links::create(self.db.pool(), Purpose::ResetPassword, email, Some(user_id)).await?;
+        let token = links::create_counted(&self.db, Purpose::ResetPassword, email, Some(user_id)).await?;
+        let Some(token) = token else { return Ok(()) };
         let url = self.link("/reset-password/finish", &token);
         self.send(
             email,
@@ -223,20 +298,37 @@ impl Auth {
 
     /// Runs after the answer. Nobody waits for it, and a failure only goes to the log.
     fn later(&self, what: &'static str, work: impl Future<Output = Result<(), Refusal>> + Send + 'static) {
-        let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-        while jobs.try_join_next().is_some() {}
-        jobs.spawn(async move {
+        self.finish_later(async move {
             if let Err(Refusal::Internal(why)) = work.await {
                 refusal::log(format_args!("{what} not sent: {why}"));
             }
         });
     }
 
+    /// Work that is done even when the browser hangs up. [`Auth::finish`] waits for it.
+    pub fn finish_later(&self, work: impl Future<Output = ()> + Send + 'static) {
+        let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        while jobs.try_join_next().is_some() {}
+        jobs.spawn(work);
+    }
+
     /// Waits for the mails that were promised, but not for ever. For just before the program ends.
     #[allow(dead_code)]
     pub async fn finish(&self) {
-        let mut jobs = std::mem::take(&mut *self.jobs.lock().unwrap_or_else(PoisonError::into_inner));
-        let _ = timeout(Duration::from_secs(10), async { while jobs.join_next().await.is_some() {} }).await;
+        let mut left = JoinSet::new();
+        let all_done = async {
+            loop {
+                // Again and again: a request that ends now may have a mail of its own.
+                left = std::mem::take(&mut *self.jobs.lock().unwrap_or_else(PoisonError::into_inner));
+                if left.is_empty() {
+                    break;
+                }
+                while left.join_next().await.is_some() {}
+            }
+        };
+        if timeout(LONGEST_GOODBYE, all_done).await.is_err() {
+            refusal::log(format_args!("stopped with {} mails or requests unfinished", left.len()));
+        }
     }
 
     /// The token goes after `#`: browsers never send that part, so it stays out of access logs.
@@ -287,6 +379,9 @@ fn already_have_one(auth: &Auth) -> Mail {
     }
 }
 
+/// Among what else opens an account: whoever had it before may know it.
+pub const PASSWORD: &str = "A password";
+
 /// Says what helps, not just what happened: a reset is no use to someone whose address was changed.
 fn notice(auth: &Auth, news: News) -> Mail {
     let site = auth.site();
@@ -303,7 +398,12 @@ fn notice(auth: &Auth, news: News) -> Mail {
         [] => String::new(),
         others => {
             let names = others.join(" and ");
-            format!("\n\n{names} can still open this account. If you don't know that link, sign in and unlink it.")
+            let help = if others[0] == PASSWORD {
+                "reset the password, sign in and unlink the rest"
+            } else {
+                "sign in and unlink it"
+            };
+            format!("\n\n{names} can still open this account. If one of these isn't yours, {help}.")
         }
     };
     let (what, help) = match news {

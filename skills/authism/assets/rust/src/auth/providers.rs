@@ -1,7 +1,10 @@
 //! Talking to a provider: where to send the browser, and who came back. What each one needs is in
 //! `providers.json`; nothing here knows any of them by name.
 
-use std::sync::OnceLock;
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use aws_lc_rs::{rand::SystemRandom, signature::EcdsaKeyPair};
 use base64::{
@@ -13,17 +16,23 @@ use reqwest::{
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Map, Value, json};
+use tokio::{sync::watch, time::timeout};
 use url::form_urlencoded;
 
 use super::{
     db::now,
     jwt,
     provider_data::{Check, InOrder, Method, Provider, Request, TokenAuth, TokenStyle},
-    secrets,
+    refusal, secrets,
     settings::is_safe_address,
     words,
 };
 
+/// How long a discovery document is good for.
+const A_DAY: i64 = 24 * 60 * 60;
+/// For each request, and for all of them together: a person is waiting.
+const LONGEST_REQUEST: Duration = Duration::from_secs(10);
+const LONGEST_VISIT: Duration = Duration::from_secs(25);
 const MOST_BYTES: usize = 1024 * 1024;
 /// The largest whole number that every JSON parser reads the same.
 const MOST_EXACT: u64 = (1 << 53) - 1;
@@ -33,9 +42,8 @@ pub struct Client {
     /// Its name in the file, in paths and in the database.
     pub name: String,
     /// Its entry, with the settings filled in.
-    pub provider: Provider,
-    /// The entry of one that has its addresses in a discovery document, once that was read.
-    pub found: OnceLock<Provider>,
+    pub provider: Arc<Provider>,
+    pub discovery: Mutex<Discovery>,
     pub id: String,
     /// Empty when there is a `key` to sign one with each time.
     pub secret: String,
@@ -47,6 +55,17 @@ pub struct Client {
     /// Tests only: one server on this machine that plays every provider.
     pub pretend: Option<String>,
 }
+
+/// For a provider that has its addresses in a discovery document: its entry, once that was read.
+#[derive(Default)]
+pub struct Discovery {
+    /// With when it was read.
+    kept: Option<(i64, Arc<Provider>)>,
+    /// The answer everyone is waiting for, while there is a request under way.
+    asking: Option<watch::Receiver<Option<Found>>>,
+}
+
+type Found = Result<Arc<Provider>, String>;
 
 /// Who a provider says someone is.
 pub struct Person {
@@ -78,9 +97,19 @@ pub struct Trade<'a> {
 type Pairs = Vec<(String, String)>;
 
 impl Client {
-    pub async fn authorize_url(&self, http: &Http, state: &str, verifier: &str, nonce: &str) -> Result<String, String> {
+    pub async fn authorize_url(
+        self: &Arc<Self>,
+        http: &Http,
+        state: &str,
+        verifier: &str,
+        nonce: &str,
+    ) -> Result<String, String> {
         let provider = self.ready(http).await?;
+        let address = self.at(&provider.authorize);
+        // An issuer's address may have a query of its own.
+        let (address, own) = address.split_once('?').unwrap_or((&address, ""));
         let mut query = form_urlencoded::Serializer::new(String::new());
+        query.extend_pairs(form_urlencoded::parse(own.as_bytes()));
         query.append_pair("response_type", "code");
         query.append_pair(&provider.client_params.0, &self.id);
         query.append_pair("redirect_uri", &self.callback_url);
@@ -104,12 +133,17 @@ impl Client {
         // %20 and not +: a few providers read a plus sign as part of the scope.
         let query = query.finish().replace('+', "%20");
         let fragment = provider.fragment.as_ref().map(|text| format!("#{text}")).unwrap_or_default();
-        Ok(format!("{}?{query}{fragment}", self.at(&provider.authorize)))
+        Ok(format!("{address}?{query}{fragment}"))
     }
 
     /// Trades the code and learns who it is. The error is for the log, and quotes nothing they sent.
-    pub async fn who(&self, http: &Http, trade: Trade<'_>) -> Result<Person, String> {
+    pub async fn who(self: &Arc<Self>, http: &Http, trade: Trade<'_>) -> Result<Person, String> {
         let provider = self.ready(http).await?;
+        let person = timeout(LONGEST_VISIT, self.ask_who(http, &provider, trade)).await;
+        person.unwrap_or(Err("it took too long".into()))
+    }
+
+    async fn ask_who(&self, http: &Http, provider: &Provider, trade: Trade<'_>) -> Result<Person, String> {
         let token = self.trade_code(http, provider, &trade).await?;
         // Everything we were told, by where it was said: `claims.sub`, `user.data.0.id`, `token.openid`.
         let mut told = Map::new();
@@ -125,6 +159,9 @@ impl Client {
         for (name, request) in &provider.requests.0 {
             let answer = self.ask(http, request, &told).await?;
             told[name] = answer;
+        }
+        if provider.discover && provider.requests.0.is_empty() {
+            told["user"] = told["claims"].clone(); // the ID token says it all
         }
         // Two answers about two people would let one borrow the other's email.
         if let (Some(one), Some(other)) = (look(&told, "claims.sub"), look(&told, "user.sub"))
@@ -154,26 +191,80 @@ impl Client {
         })
     }
 
-    /// The entry, once its addresses are known.
-    async fn ready(&self, http: &Http) -> Result<&Provider, String> {
+    /// Whether an identity from before can still sign in: its id is from the server or tenant that is set now.
+    pub fn opens(&self, id: &str) -> bool {
+        let paths = &self.provider.user_id;
+        let parts: Vec<_> = id.split(':').collect();
+        self.provider.settings.0.iter().all(|(name, setting)| {
+            let is_it =
+                |path: &String| path.strip_prefix("settings.") == Some(name) || Some(path) == setting.claim.as_ref();
+            let Some(place) = paths.iter().position(is_it).filter(|_| paths.len() > 1) else { return true };
+            let today = self.values.get(name).and_then(Value::as_str).unwrap_or_default();
+            setting.any.iter().any(|word| word == today) || parts.get(place) == Some(&as_part(today).as_str())
+        })
+    }
+
+    /// The entry, once its addresses are known. A document is kept for a day. Then it is asked for again on
+    /// the side: nobody waits for that, and trouble there changes nothing.
+    async fn ready(self: &Arc<Self>, http: &Http) -> Found {
         if !self.provider.discover {
-            return Ok(&self.provider);
+            return Ok(self.provider.clone());
         }
-        let discover = async || {
-            let issuer = self.provider.issuer.first().ok_or("there is no issuer")?;
-            let address = format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/'));
-            let found = fetch(http.get(self.at(&address)), HeaderMap::new()).await?;
-            if found["issuer"] != **issuer {
-                return Err("the discovery document is another issuer's".to_owned());
+        let (kept, mut asking) = {
+            let mut discovery = self.discovery.lock().unwrap_or_else(PoisonError::into_inner);
+            let kept = discovery.kept.clone();
+            if let Some((_, found)) = kept.as_ref().filter(|(at, _)| now() - at < A_DAY) {
+                return Ok(found.clone());
             }
-            let on_https = self.callback_url.starts_with("https:");
-            let usable = |field: &str| {
-                let address = found[field].as_str().filter(|address| is_safe_address(address, on_https));
-                address.map(str::to_owned).ok_or(format!("the discovery document has no usable {field}"))
-            };
-            let in_body = found["token_endpoint_auth_methods_supported"]
-                .as_array()
-                .is_some_and(|ways| ways.iter().any(|way| way == "client_secret_post"));
+            // Whoever comes while it is being asked waits for the same answer.
+            let asked = discovery.asking.clone().filter(|asking| asking.has_changed().is_ok());
+            (kept, asked.unwrap_or_else(|| discovery.asking.insert(self.clone().start_asking(http)).clone()))
+        };
+        if let Some((_, old)) = kept {
+            return Ok(old);
+        }
+        match asking.wait_for(Option::is_some).await {
+            Ok(answer) => answer.clone().unwrap_or(Err("there is no answer".into())),
+            Err(_) => Err("discovery broke".into()),
+        }
+    }
+
+    /// As a task of its own: it belongs to everyone who waits, not to whoever came first.
+    fn start_asking(self: Arc<Self>, http: &Http) -> watch::Receiver<Option<Found>> {
+        let (tell, asking) = watch::channel(None);
+        let http = http.clone();
+        tokio::spawn(async move {
+            let found = self.discover(&http).await.map(Arc::new);
+            let mut discovery = self.discovery.lock().unwrap_or_else(PoisonError::into_inner);
+            discovery.asking = None; // a failure is not kept: the next visit asks again
+            match &found {
+                Ok(found) => discovery.kept = Some((now(), found.clone())),
+                Err(why) if discovery.kept.is_some() => {
+                    refusal::log(format_args!("{}: the discovery document is an old one: {why}", self.name));
+                }
+                Err(_) => {}
+            }
+            let _ = tell.send(Some(found));
+        });
+        asking
+    }
+
+    async fn discover(&self, http: &Http) -> Result<Provider, String> {
+        let issuer = self.provider.issuer.first().ok_or("there is no issuer")?;
+        let address = format!("{}/.well-known/openid-configuration", issuer.strip_suffix('/').unwrap_or(issuer));
+        let found = fetch(http.get(self.at(&address)), HeaderMap::new()).await?;
+        if found["issuer"] != **issuer {
+            return Err("the discovery document is another issuer's".into());
+        }
+        let usable = |field: &str| {
+            let address = found[field].as_str().filter(|address| is_safe_address(address));
+            address.map(str::to_owned).ok_or(format!("the discovery document has no usable {field}"))
+        };
+        let in_body = found["token_endpoint_auth_methods_supported"]
+            .as_array()
+            .is_some_and(|ways| ways.iter().any(|way| way == "client_secret_post"));
+        let mut requests = Vec::new();
+        if found.get("userinfo_endpoint").is_some() {
             let user = Request {
                 url: usable("userinfo_endpoint")?,
                 method: Method::Get,
@@ -183,21 +274,15 @@ impl Client {
                 form: None,
                 pick: None,
             };
-            Ok(Provider {
-                authorize: usable("authorization_endpoint")?,
-                token: usable("token_endpoint")?,
-                token_auth: if in_body { TokenAuth::Body } else { TokenAuth::Basic },
-                requests: InOrder(vec![("user".into(), user)]),
-                ..self.provider.clone()
-            })
-        };
-        if let Some(found) = self.found.get() {
-            return Ok(found);
+            requests.push(("user".into(), user));
         }
-        // Everyone asks for themselves until one gets an answer. In line behind a silent issuer, the
-        // tenth would wait ten times as long.
-        let found = discover().await?;
-        Ok(self.found.get_or_init(|| found))
+        Ok(Provider {
+            authorize: usable("authorization_endpoint")?,
+            token: usable("token_endpoint")?,
+            token_auth: if in_body { TokenAuth::Body } else { TokenAuth::Basic },
+            requests: InOrder(requests),
+            ..Provider::clone(&self.provider)
+        })
     }
 
     async fn trade_code(&self, http: &Http, provider: &Provider, trade: &Trade<'_>) -> Result<Value, String> {
@@ -369,25 +454,29 @@ fn holds(told: &Value, check: &Check) -> bool {
     }
 }
 
-/// Several parts when one alone is unique only inside a team.
+/// Several parts when one alone is unique only inside a team or on one server. Written so that no two lists
+/// look the same.
 fn permanent_id(told: &Value, paths: &[String]) -> Result<String, String> {
     let parts: Option<Vec<String>> = paths
         .iter()
         .map(|path| match look(told, path)? {
             // U+FFFD stands for something unreadable, so two people could share it.
             Value::String(id) if !id.is_empty() && !id.contains(['\0', char::REPLACEMENT_CHARACTER]) => {
-                Some(id.clone())
+                Some(id.clone()).filter(|id| id.chars().count() <= 255)
             }
             Value::Number(id) => id.as_u64().filter(|id| *id <= MOST_EXACT).map(|id| id.to_string()),
             _ => None,
         })
         .collect();
     let parts = parts.ok_or("the answer has no permanent id")?;
-    let id = parts.join(":");
-    if id.chars().count() > 255 || (parts.len() > 1 && parts.iter().any(|part| part.contains(':'))) {
-        return Err("the permanent id can't be used".into());
-    }
-    Ok(id)
+    Ok(match parts.as_slice() {
+        [one] => one.clone(),
+        several => several.iter().map(|part| as_part(part)).collect::<Vec<_>>().join(":"),
+    })
+}
+
+fn as_part(text: &str) -> String {
+    text.replace('%', "%25").replace(':', "%3A")
 }
 
 /// Puts what we were told where the file says `{claims.tid}`. A missing one is trouble, not an empty text.
@@ -439,7 +528,7 @@ pub fn http_client() -> Result<Http, String> {
         .user_agent("authism")
         .default_headers(HeaderMap::from_iter([(ACCEPT, HeaderValue::from_static("application/json"))]))
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(LONGEST_REQUEST)
         .build()
         .map_err(|error| error.to_string())
 }

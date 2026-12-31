@@ -50,6 +50,12 @@ impl User {
     pub fn is_unproven(&self) -> bool {
         self.email.is_some() && self.email_confirmed_at.is_none()
     }
+
+    /// Whether only a provider has proven the address. An earlier holder of it may have come first, so a
+    /// password and another email wait for the inbox: with either they would keep the account.
+    pub fn must_show_inbox(&self) -> bool {
+        self.email.is_some() && self.email_confirmed_at.is_some() && self.from_mail == 0
+    }
 }
 
 impl Db {
@@ -142,11 +148,28 @@ pub async fn linked(db: &mut AnyConnection, user_id: &str) -> Result<Vec<String>
         .await
 }
 
-/// Takes every provider out of an account, and says which.
-pub async fn unlink_all(db: &mut AnyConnection, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
-    let linked = linked(db, user_id).await?;
-    sqlx::query("DELETE FROM auth_identity WHERE user_id = $1").bind(user_id).execute(db).await?;
-    Ok(linked)
+/// The same, with the permanent id at each.
+pub async fn identities(db: &mut AnyConnection, user_id: &str) -> Result<Vec<(String, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT provider, provider_user_id FROM auth_identity WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_all(db)
+        .await
+}
+
+/// Takes every provider but one out of an account, and says which.
+pub async fn unlink_all_but(
+    db: &mut AnyConnection,
+    user_id: &str,
+    kept: Option<&str>,
+) -> Result<Vec<String>, sqlx::Error> {
+    let mut gone = linked(db, user_id).await?;
+    gone.retain(|provider| Some(provider.as_str()) != kept);
+    sqlx::query("DELETE FROM auth_identity WHERE user_id = $1 AND provider <> $2")
+        .bind(user_id)
+        .bind(kept.unwrap_or_default())
+        .execute(db)
+        .await?;
+    Ok(gone)
 }
 
 /// Whether a unique key refused this: someone else came first with the same email or identity.

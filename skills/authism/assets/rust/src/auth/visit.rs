@@ -20,7 +20,7 @@ use serde::{
     de::{self, DeserializeOwned, IgnoredAny},
 };
 
-use tokio::time::timeout;
+use tokio::{sync::oneshot, time::timeout};
 
 use super::{Auth, refusal::Refusal};
 
@@ -147,10 +147,12 @@ pub async fn guard(State(auth): State<Auth>, mut request: Request, next: Next) -
     request.extensions_mut().insert(visit.clone());
     // As a task of its own, so that a browser that hangs up can't stop a change halfway: after the
     // commit, but before the owner is told.
-    let mut response = match tokio::spawn(next.run(request)).await {
-        Ok(response) => response,
-        Err(error) => Refusal::Internal(format!("a request broke: {error}")).into_response(),
-    };
+    let (done, answer) = oneshot::channel();
+    visit.auth().finish_later(async move {
+        let _ = done.send(next.run(request).await); // nobody listens any more after a hang-up
+    });
+    let broke = |_| Refusal::Internal("a request broke".into()).into_response();
+    let mut response = answer.await.unwrap_or_else(broke);
     visit.send_cookies(response.headers_mut());
     response
 }

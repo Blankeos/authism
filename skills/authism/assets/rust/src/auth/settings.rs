@@ -1,6 +1,9 @@
 //! What the environment says. Half a setting, or a dangerous one, stops the server.
 
-use std::{env, sync::OnceLock};
+use std::{
+    env,
+    sync::{Arc, Mutex},
+};
 
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -19,7 +22,7 @@ pub struct Settings {
     pub confirm_email: bool,
     pub mail: Option<Mail>,
     /// The providers that are on, in the order of the file.
-    pub clients: Vec<Client>,
+    pub clients: Vec<Arc<Client>>,
     /// Whether a provider that proves an email may open the account that has it.
     pub link_by_email: bool,
     pub trusted_proxies: usize,
@@ -32,6 +35,7 @@ pub enum Mail {
     Smtp(Smtp),
 }
 
+#[derive(Clone)]
 pub struct Smtp {
     pub host: String,
     pub port: u16,
@@ -86,7 +90,10 @@ impl Settings {
                     .into());
             }
             "on" => (true, smtp.map(Mail::Smtp)),
-            "off" => (false, smtp.map(Mail::Smtp)),
+            "off" => {
+                no_lonely_smtp()?;
+                (false, smtp.map(Mail::Smtp))
+            }
             "terminal" if smtp.is_some() => {
                 return Err("AUTH_CONFIRM_EMAIL is terminal, but SMTP_HOST is set too: choose one".into());
             }
@@ -95,7 +102,10 @@ impl Settings {
                     "AUTH_CONFIRM_EMAIL can only be terminal on your own machine, with an http: AUTH_URL".into()
                 );
             }
-            "terminal" => (true, Some(Mail::Terminal)),
+            "terminal" => {
+                no_lonely_smtp()?;
+                (true, Some(Mail::Terminal))
+            }
             _ => return Err("AUTH_CONFIRM_EMAIL must be on, off or terminal".into()),
         };
 
@@ -109,14 +119,14 @@ impl Settings {
             url,
             confirm_email,
             mail,
-            clients,
+            clients: clients.into_iter().map(Arc::new).collect(),
             link_by_email,
             trusted_proxies,
             token: token()?,
         })
     }
 
-    pub fn client(&self, provider: &str) -> Option<&Client> {
+    pub fn client(&self, provider: &str) -> Option<&Arc<Client>> {
         self.clients.iter().find(|client| client.name == provider)
     }
 
@@ -138,10 +148,10 @@ pub fn port() -> Result<u16, String> {
     }
 }
 
-/// A variable's value. An empty one counts as not set.
+/// A variable's value, without the spaces around it. An empty one counts as not set.
 fn get(name: &str) -> Result<Option<String>, String> {
     match env::var(name) {
-        Ok(value) => Ok(Some(value).filter(|value| !value.is_empty())),
+        Ok(value) => Ok(Some(value.trim().to_owned()).filter(|value| !value.is_empty())),
         Err(env::VarError::NotPresent) => Ok(None),
         Err(env::VarError::NotUnicode(_)) => Err(format!("{name} is not UTF-8")),
     }
@@ -188,7 +198,20 @@ fn own_url(value: &str) -> Result<String, String> {
     }
 }
 
+/// The other settings of a mail server mean that somebody wanted one.
+fn no_lonely_smtp() -> Result<(), String> {
+    for other in ["SMTP_FROM", "SMTP_PORT", "SMTP_TLS", "SMTP_USER", "SMTP_PASSWORD"] {
+        if get("SMTP_HOST")?.is_none() && get(other)?.is_some() {
+            return Err(format!("SMTP_HOST is missing: it goes with {other}"));
+        }
+    }
+    Ok(())
+}
+
 fn smtp() -> Result<Option<Smtp>, String> {
+    if get("SMTP_HOST")?.is_none() {
+        return Ok(None);
+    }
     let login = pair("SMTP_USER", "SMTP_PASSWORD")?;
     let tls = match get("SMTP_TLS")?.as_deref() {
         None | Some("starttls") => SmtpTls::StartTls,
@@ -263,7 +286,7 @@ fn clients(on_https: bool) -> Result<Vec<Client>, String> {
                 );
                 continue;
             }
-            check_part(part, &value, on_https).map_err(|why| format!("{var} {why}"))?;
+            check_part(part, &value).map_err(|why| format!("{var} {why}"))?;
             // It is compared with the ID token, so another name for the same thing would shut everyone out.
             if setting.claim.is_some() && !setting.any.contains(&value) && !is_uuid(&value) {
                 let words = setting.any.join(", ");
@@ -272,8 +295,8 @@ fn clients(on_https: bool) -> Result<Vec<Client>, String> {
             values.insert(part.clone(), value.into());
         }
         clients.push(Client {
-            provider: read(filled_in(entry, &values))?,
-            found: OnceLock::new(),
+            provider: Arc::new(read(filled_in(entry, &values))?),
+            discovery: Mutex::default(),
             id: get(&var("client_id"))?.unwrap_or_default(),
             secret: get(&var("client_secret"))?.unwrap_or_default(),
             key,
@@ -299,24 +322,23 @@ fn filled_in(entry: Value, values: &Map<String, Value>) -> Value {
 }
 
 /// It ends up inside an address, so it may only be one piece of it, unless it is an address itself.
-fn check_part(part: &str, value: &str, on_https: bool) -> Result<(), &'static str> {
+fn check_part(part: &str, value: &str) -> Result<(), &'static str> {
     let is_word = value.starts_with(|c: char| c.is_ascii_alphanumeric())
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
     match part {
-        "name" => Ok(()),
-        "issuer" if is_safe_address(value, on_https) => Ok(()),
+        "name" if value.chars().count() <= 100 && !value.contains(char::is_control) => Ok(()),
+        "name" => Err("must be at most 100 characters, on one line"),
+        "issuer" if is_safe_address(value) && !value.contains('?') => Ok(()),
         "issuer" => Err("must be an https address"),
         _ if is_word => Ok(()),
         _ => Err("must be only the name itself, without https:// or /"),
     }
 }
 
-/// https, or on this machine while the app itself is.
-pub fn is_safe_address(value: &str, on_https: bool) -> bool {
+/// Only https, and nothing in it that isn't part of the address itself.
+pub fn is_safe_address(value: &str) -> bool {
     Url::parse(value).is_ok_and(|url| {
-        let bare =
-            url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none();
-        bare && (url.scheme() == "https" || (url.scheme() == "http" && !on_https && is_this_machine(&url)))
+        url.scheme() == "https" && url.username().is_empty() && url.password().is_none() && url.fragment().is_none()
     })
 }
 

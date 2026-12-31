@@ -25,6 +25,8 @@ pub struct Session {
     pub expires_at: i64,
     pub ip: Option<String>,
     pub user_agent: Option<String>,
+    /// The provider that opened it. `None`: a password or a link did.
+    pub provider: Option<String>,
 }
 
 /// Whoever sent this request. As a handler's argument it refuses everyone else with `signed_out`.
@@ -38,7 +40,7 @@ pub struct Fresh(pub SignedIn);
 
 impl SignedIn {
     pub fn is_fresh(&self) -> bool {
-        now() - self.session.created_at <= FRESH
+        now().saturating_sub(self.session.created_at) <= FRESH
     }
 }
 
@@ -79,7 +81,7 @@ pub async fn find(visit: &Visit) -> Result<Option<SignedIn>, Refusal> {
         sqlx::query_as("SELECT * FROM auth_user WHERE id = $1").bind(&session.user_id).fetch_optional(db).await?;
     let Some(user) = user else { return Ok(None) };
 
-    if now - session.last_used_at >= HOUR {
+    if now.saturating_sub(session.last_used_at) >= HOUR {
         session.last_used_at = now;
         session.expires_at = ends_at(now, session.created_at);
         let kept = sqlx::query("UPDATE auth_session SET last_used_at = $1, expires_at = $2 WHERE id = $3")
@@ -99,20 +101,34 @@ pub async fn find(visit: &Visit) -> Result<Option<SignedIn>, Refusal> {
 
 /// A week after it was last used, and 30 days after it was made whatever happens.
 fn ends_at(now: i64, created_at: i64) -> i64 {
-    (now + 7 * DAY).min(created_at + 30 * DAY)
+    (now + 7 * DAY).min(created_at.saturating_add(30 * DAY))
 }
 
-/// The end of every way in: makes a session with a new token, commits, and answers who it is.
-pub async fn sign_in(mut tx: Transaction<'static, Any>, visit: &Visit, user: &User) -> Result<Json<Value>, Refusal> {
-    let (token, session) = create(&mut tx, visit, &user.id).await?;
+/// The end of every way in: makes a session with a new token, commits, and answers who it is. `provider`
+/// is what opened it, or `None` for a password or a link.
+pub async fn sign_in(
+    mut tx: Transaction<'static, Any>,
+    visit: &Visit,
+    user: &User,
+    provider: Option<String>,
+) -> Result<Json<Value>, Refusal> {
+    let (token, session) = create(&mut tx, visit, &user.id, provider).await?;
     let answer = json!({ "user": user_json(&mut tx, user).await?, "session": session_json(&session, &session.id) });
     tx.commit().await?;
+    // They are in by now, so trouble with the session this one replaces only goes to the log.
+    if let Err(refusal) = end_this(visit).await {
+        refusal.log();
+    }
     visit.set_cookie(Cookie::Session, &token, session.expires_at - now());
     Ok(Json(answer))
 }
 
-async fn create(db: &mut AnyConnection, visit: &Visit, user_id: &str) -> Result<(String, Session), sqlx::Error> {
-    end_this(db, visit).await?;
+async fn create(
+    db: &mut AnyConnection,
+    visit: &Visit,
+    user_id: &str,
+    provider: Option<String>,
+) -> Result<(String, Session), sqlx::Error> {
     let token = secrets::new_secret();
     let now = now();
     let session = Session {
@@ -123,10 +139,12 @@ async fn create(db: &mut AnyConnection, visit: &Visit, user_id: &str) -> Result<
         expires_at: ends_at(now, now),
         ip: Some(visit.ip()),
         user_agent: visit.user_agent().map(str::to_owned),
+        provider,
     };
     sqlx::query(
-        "INSERT INTO auth_session (id, token_hash, user_id, created_at, last_used_at, expires_at, ip, user_agent)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        "INSERT INTO auth_session
+           (id, token_hash, user_id, created_at, last_used_at, expires_at, ip, user_agent, provider)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(&session.id)
     .bind(secrets::hash(&token))
@@ -136,6 +154,7 @@ async fn create(db: &mut AnyConnection, visit: &Visit, user_id: &str) -> Result<
     .bind(session.expires_at)
     .bind(&session.ip)
     .bind(&session.user_agent)
+    .bind(&session.provider)
     .execute(db)
     .await?;
     Ok((token, session))
@@ -168,10 +187,56 @@ pub async fn live(visit: &Visit, user_id: &str) -> Result<Vec<Session>, sqlx::Er
 }
 
 /// Ends the session this browser's cookie names, whoever's it is.
-pub async fn end_this(db: &mut AnyConnection, visit: &Visit) -> Result<(), sqlx::Error> {
+pub async fn end_this(visit: &Visit) -> Result<(), Refusal> {
     if let Some(token) = visit.cookie(Cookie::Session) {
-        sqlx::query("DELETE FROM auth_session WHERE token_hash = $1").bind(secrets::hash(token)).execute(db).await?;
+        sqlx::query("DELETE FROM auth_session WHERE token_hash = $1")
+            .bind(secrets::hash(token))
+            .execute(visit.auth().db.pool())
+            .await?;
     }
+    Ok(())
+}
+
+/// The provider that opened this session. Ask after [`begin_change`]: it may have been unlinked since the
+/// session was loaded.
+pub async fn opened_by(db: &mut AnyConnection, session: &Session) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT provider FROM auth_session WHERE id = $1").bind(&session.id).fetch_one(db).await
+}
+
+/// The provider this browser came into this very account with, if it is still signed in to it.
+pub async fn came_with(db: &mut AnyConnection, visit: &Visit, user_id: &str) -> Result<Option<String>, sqlx::Error> {
+    let Some(token) = visit.cookie(Cookie::Session) else { return Ok(None) };
+    let found: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT provider FROM auth_session WHERE token_hash = $1 AND user_id = $2 AND expires_at > $3",
+    )
+    .bind(secrets::hash(token))
+    .bind(user_id)
+    .bind(now())
+    .fetch_optional(db)
+    .await?;
+    Ok(found.flatten())
+}
+
+/// Gives a session a new token, for the cookie. A copy of the old cookie opens nothing after that. The rest
+/// stays, so it is no fresher than before.
+pub async fn change_token(db: &mut AnyConnection, session: &Session) -> Result<String, sqlx::Error> {
+    let token = secrets::new_secret();
+    sqlx::query("UPDATE auth_session SET token_hash = $1 WHERE id = $2")
+        .bind(secrets::hash(&token))
+        .bind(&session.id)
+        .execute(db)
+        .await?;
+    Ok(token)
+}
+
+/// Forgets that this provider opened any of the user's sessions. Another account there could be linked in
+/// its place, and a first reset would keep that one.
+pub async fn forget_provider(db: &mut AnyConnection, user_id: &str, provider: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE auth_session SET provider = NULL WHERE user_id = $1 AND provider = $2")
+        .bind(user_id)
+        .bind(provider)
+        .execute(db)
+        .await?;
     Ok(())
 }
 

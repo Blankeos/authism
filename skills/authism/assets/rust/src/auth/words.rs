@@ -74,5 +74,5 @@ pub fn is_own_path(path: &str) -> bool {
     path.starts_with('/')
         && !path.starts_with("//")
         && path.len() <= 512
-        && path.bytes().all(|b| matches!(b, b' '..=b'~') && b != b'\\')
+        && path.bytes().all(|b| matches!(b, b'!'..=b'~') && b != b'\\')
 }

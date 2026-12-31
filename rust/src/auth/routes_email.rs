@@ -14,7 +14,7 @@ use super::{
     ok, password,
     refusal::Refusal,
     sessions,
-    visit::{Cookie, Fields, Text, Visit},
+    visit::{Fields, Text, Visit},
     words,
 };
 
@@ -31,7 +31,7 @@ pub async fn sign_up(Fields(typed): Fields<SignUp>, visit: Visit) -> Answer {
         return sign_up_at_once(typed, &visit).await;
     }
     let email = words::email(&typed.email.0).ok_or(Refusal::InvalidEmail)?;
-    limits::count_mail(auth.db.pool(), &visit.address(), Purpose::SignUp, &email).await?;
+    limits::count_asker(auth.db.pool(), &visit.address()).await?;
     // The answer doesn't wait for the lookup, so it can't tell who has an account.
     auth.mail_sign_up(email);
     Ok(ok())
@@ -50,7 +50,7 @@ async fn sign_up_at_once(typed: SignUp, visit: &Visit) -> Answer {
     let mut tx = auth.db.begin().await?;
     let user = User { name, password_hash: Some(hash), ..User::new(Some(email)) };
     create_user(&mut tx, &user).await.map_err(db::or_taken(Refusal::EmailTaken))?;
-    sessions::sign_in(tx, visit, &user).await
+    sessions::sign_in(tx, visit, &user, None).await
 }
 
 #[derive(Deserialize)]
@@ -63,9 +63,11 @@ pub struct FinishSignUp {
 pub async fn finish_sign_up(Fields(typed): Fields<FinishSignUp>, visit: Visit) -> Answer {
     let auth = visit.auth();
     let token = &typed.token.0;
-    let email = links::look_for(auth.db.pool(), token, Purpose::SignUp).await?.email;
+    let link = links::look_for(auth.db.pool(), token, Purpose::SignUp).await?;
+    let email = link.email;
     words::check_password(&typed.password.0, &email)?;
     let name = words::name(typed.name.as_ref().map(|name| name.0.as_str()))?;
+    limits::count_password(auth.db.pool(), &link.token_hash).await?;
     let hash = auth.passwords.hash(&typed.password.0).await?;
 
     let user = User {
@@ -81,7 +83,7 @@ pub async fn finish_sign_up(Fields(typed): Fields<FinishSignUp>, visit: Visit) -
     create_user(&mut tx, &user).await.map_err(db::or_taken(Refusal::EmailTaken))?;
     links::use_up(&mut tx, token, Purpose::SignUp).await?;
     links::delete_sign_ups(&mut tx, &email).await?;
-    sessions::sign_in(tx, &visit, &user).await
+    sessions::sign_in(tx, &visit, &user, None).await
 }
 
 pub async fn create_user(db: &mut AnyConnection, user: &User) -> Result<(), sqlx::Error> {
@@ -126,7 +128,7 @@ pub async fn sign_in(Fields(typed): Fields<SignIn>, visit: Visit) -> Answer {
         tx.commit().await?;
         Err(Refusal::ConfirmEmail)
     } else {
-        Ok(sessions::sign_in(tx, &visit, &user).await?)
+        Ok(sessions::sign_in(tx, &visit, &user, None).await?)
     };
     limits::forgive_sign_in(auth.db.pool(), &address, &email).await;
     if answer.is_err() {
@@ -172,13 +174,12 @@ pub struct Reset {
     email: Text,
 }
 
-pub async fn reset(Fields(typed): Fields<Reset>, visit: Visit) -> Answer {
+pub async fn reset(typed: Result<Fields<Reset>, Refusal>, visit: Visit) -> Answer {
     let auth = visit.auth();
-    if auth.mailer.is_none() {
-        return Err(Refusal::MethodOff);
-    }
+    auth.need_mail()?;
+    let Fields(typed) = typed?;
     let email = words::email(&typed.email.0).ok_or(Refusal::InvalidEmail)?;
-    limits::count_mail(auth.db.pool(), &visit.address(), Purpose::ResetPassword, &email).await?;
+    limits::count_asker(auth.db.pool(), &visit.address()).await?;
     auth.mail_reset(email);
     Ok(ok())
 }
@@ -194,40 +195,51 @@ pub async fn finish_reset(Fields(typed): Fields<FinishReset>, visit: Visit) -> A
     let token = &typed.token.0;
     let link = links::look_for(auth.db.pool(), token, Purpose::ResetPassword).await?;
     words::check_password(&typed.password.0, &link.email)?;
+    limits::count_password(auth.db.pool(), &link.token_hash).await?;
     let hash = auth.passwords.hash(&typed.password.0).await?;
 
     let mut tx = auth.db.begin().await?;
-    let before = match &link.user_id {
-        Some(id) => db::lock_user(&mut tx, id).await?,
-        None => None,
-    };
-    // The address must still be the account's: a link to an old inbox opens nothing.
-    let before = before.filter(|user| user.email.as_ref() == Some(&link.email)).ok_or(Refusal::InvalidToken)?;
-    links::use_up(&mut tx, token, Purpose::ResetPassword).await?;
-    // Nobody has shown this account an inbox yet. Whoever used it before may have been someone else, such
-    // as an earlier holder of the address, so their providers go, and none links itself again.
-    let is_first = before.from_mail == 0;
-    let unlinked = if is_first { db::unlink_all(&mut tx, &before.id).await? } else { Vec::new() };
-    let user: User = sqlx::query_as(
-        "UPDATE auth_user SET password_hash = $1, email_confirmed_at = COALESCE(email_confirmed_at, $2),
-           from_mail = 1, auto_link = $3
-         WHERE id = $4 RETURNING *",
+    // The address must still be the account's: a link to an old inbox opens nothing. While nobody has shown
+    // that inbox, any account that has it will do: whoever was in the one before may have made this one.
+    let user: Option<User> = sqlx::query_as(
+        "UPDATE auth_user SET password_hash = $1, updated_at = $2
+         WHERE email = $3 AND (id = $4 OR from_mail = 0) RETURNING *",
     )
     .bind(hash)
     .bind(now())
-    .bind(if unlinked.is_empty() { before.auto_link } else { 0 })
-    .bind(&before.id)
-    .fetch_one(&mut *tx)
+    .bind(&link.email)
+    .bind(&link.user_id)
+    .fetch_optional(&mut *tx)
     .await?;
+    let user = user.ok_or(Refusal::InvalidToken)?;
+    links::use_up(&mut tx, token, Purpose::ResetPassword).await?;
+    let is_first = user.from_mail == 0;
+    let unlinked = if is_first { take_back(&mut tx, &visit, &user).await? } else { Vec::new() };
     sessions::end_all(&mut tx, &user.id).await?;
-    links::delete_all(&mut tx, &user.id).await?;
+    links::delete_changes(&mut tx, &user.id).await?;
+    links::delete_resets(&mut tx, &user.id, &link.email).await?;
     let linked = db::linked(&mut tx, &user.id).await?;
     tx.commit().await?;
 
-    visit.clear_cookie(Cookie::Session);
-    auth.notify(&user, News::PasswordReset { linked, unlinked });
+    // The cookie stays: it may be another account's.
+    auth.notify(&link.email, News::PasswordReset { linked, unlinked });
     limits::forgive_reset(auth.db.pool(), &visit.address(), &link.email).await;
     Ok(ok())
+}
+
+/// The first time that somebody shows the inbox. Whoever used the account before may have been someone
+/// else, such as an earlier holder of the address, so their providers go, and none links itself again. The
+/// one that this browser came in with is this person's own. Says which are gone.
+async fn take_back(db: &mut AnyConnection, visit: &Visit, user: &User) -> Result<Vec<String>, sqlx::Error> {
+    let own = sessions::came_with(db, visit, &user.id).await?;
+    let unlinked = db::unlink_all_but(db, &user.id, own.as_deref()).await?;
+    sqlx::query("UPDATE auth_user SET email_confirmed_at = $1, from_mail = 1, auto_link = $2 WHERE id = $3")
+        .bind(now())
+        .bind(if unlinked.is_empty() { user.auto_link } else { 0 })
+        .bind(&user.id)
+        .execute(db)
+        .await?;
+    Ok(unlinked)
 }
 
 #[derive(Deserialize)]

@@ -1,5 +1,7 @@
 //! Going to a provider, coming back, and deciding whose account that is.
 
+use std::sync::Arc;
+
 use axum::{
     Json,
     extract::{Path, RawQuery, Request, State, rejection::PathRejection},
@@ -16,7 +18,7 @@ use super::{
     Answer, Auth,
     db::{self, User, now},
     limits,
-    mail::News,
+    mail::{News, PASSWORD},
     providers::{Client, Email, Person, Trade, read_json},
     refusal::Refusal,
     routes_email::create_user,
@@ -36,9 +38,10 @@ pub struct Start {
     link: Option<bool>,
 }
 
-pub async fn start(name: Name, Fields(asked): Fields<Start>, visit: Visit) -> Answer {
+pub async fn start(name: Name, asked: Result<Fields<Start>, Refusal>, visit: Visit) -> Answer {
     let auth = visit.auth();
     let client = known(name, &visit)?;
+    let Fields(asked) = asked?;
     let return_to = asked.return_to.map_or("/".into(), |path| path.0);
     if !words::is_own_path(&return_to) {
         return Err(Refusal::InvalidRequest);
@@ -159,12 +162,16 @@ async fn take_flow(visit: &Visit, provider: &str, state: Option<String>) -> Resu
 
 async fn come_back(
     visit: &Visit,
-    client: &Client,
+    client: &Arc<Client>,
     flow: &Flow,
     query: impl Fn(&str) -> Option<String>,
 ) -> Result<(), Trouble> {
     if let Some(error) = query("error") {
-        return Err(if error == "access_denied" { Trouble::Cancelled } else { Trouble::Failed });
+        return Err(if error == "access_denied" || client.provider.cancelled.contains(&error) {
+            Trouble::Cancelled
+        } else {
+            Trouble::Failed
+        });
     }
     let code = query("code").filter(|code| !code.is_empty()).ok_or(Trouble::Failed)?;
     let extras = client.provider.callback.iter();
@@ -200,7 +207,7 @@ async fn come_in(visit: &Visit, client: &Client, person: &Person) -> Result<(), 
             }
             return Err(Trouble::ConfirmEmail);
         }
-        let _ = sessions::sign_in(tx, visit, &user).await?;
+        let _ = sessions::sign_in(tx, visit, &user, Some(client.name.clone())).await?;
         return Ok(());
     }
 
@@ -234,10 +241,11 @@ async fn come_in(visit: &Visit, client: &Client, person: &Person) -> Result<(), 
     added.map_err(|error| taken_or(error, Trouble::AccountExists))?;
     let mut others = db::linked(&mut tx, &user.id).await?;
     others.retain(|other| *other != client.name);
-    let _ = sessions::sign_in(tx, visit, &user).await?;
+    let _ = sessions::sign_in(tx, visit, &user, Some(client.name.clone())).await?;
     if is_joining {
-        let others = others.iter().map(|other| auth.settings.label(other)).collect();
-        auth.notify(&user, News::LinkedByEmail { provider: client.provider.name.clone(), others });
+        let password = user.password_hash.iter().map(|_| PASSWORD.to_owned());
+        let others = password.chain(others.iter().map(|other| auth.settings.label(other))).collect();
+        auth.notify_user(&user, News::LinkedByEmail { provider: client.provider.name.clone(), others });
     }
     Ok(())
 }
@@ -275,7 +283,7 @@ async fn link(visit: &Visit, client: &Client, person: &Person, user_id: &str) ->
     let added = add_identity(&mut tx, &client.name, &person.id, &user.id).await;
     added.map_err(|error| taken_or(error, Trouble::AlreadyLinked))?;
     tx.commit().await?;
-    visit.auth().notify(&user, News::Linked(client.provider.name.clone()));
+    visit.auth().notify_user(&user, News::Linked(client.provider.name.clone()));
     Ok(())
 }
 
@@ -309,16 +317,20 @@ fn taken_or(error: sqlx::Error, answer: Trouble) -> Trouble {
 }
 
 /// The provider in the path, if we know it and it is set up.
-fn known(name: Name, visit: &Visit) -> Result<&Client, Refusal> {
+fn known(name: Name, visit: &Visit) -> Result<&Arc<Client>, Refusal> {
     let name = name.ok().map(|Path(name)| name).filter(|name| is_provider(name)).ok_or(Refusal::NotFound)?;
     visit.auth().settings.client(&name).ok_or(Refusal::MethodOff)
 }
 
-/// Adds `error=code` to a path in this app, before any `#`.
+/// The path with `error=code` at the end of its query, in place of an `error` it had. The rest stays as it
+/// was written.
 fn with_error(path: &str, code: &str) -> String {
     let (page, rest) = path.split_once('#').map_or((path, String::new()), |(page, rest)| (page, format!("#{rest}")));
-    let joint = if page.contains('?') { '&' } else { '?' };
-    format!("{page}{joint}error={code}{rest}")
+    let (page, query) = page.split_once('?').unwrap_or((page, ""));
+    let is_error = |part: &str| form_urlencoded::parse(part.as_bytes()).any(|(name, _)| name == "error");
+    let kept = query.split('&').filter(|part| !part.is_empty() && !is_error(part));
+    let query: String = kept.map(|part| format!("{part}&")).collect();
+    format!("{page}?{query}error={code}{rest}")
 }
 
 /// Some providers come back with a form, as another site's POST. That brings no cookies, so it only turns
@@ -328,7 +340,10 @@ pub async fn form_back(State(auth): State<Auth>, request: Request, next: Next) -
     let client = name.and_then(|name| auth.settings.client(name)).filter(|client| client.provider.form_post);
     let Some(client) = client.filter(|_| request.method() == Method::POST) else { return next.run(request).await };
 
-    let body = small_body(request.into_body()).await.unwrap_or_default();
+    let body = match small_body(request.into_body()).await {
+        Ok(body) => body,
+        Err(refusal) => return refusal.into_response(),
+    };
     let field = |name: &str| {
         let value = form_urlencoded::parse(&body).find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
         value.filter(|value| !value.is_empty())

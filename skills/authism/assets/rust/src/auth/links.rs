@@ -3,7 +3,8 @@
 use sqlx::{AnyConnection, AnyPool, FromRow};
 
 use super::{
-    db::{User, now},
+    db::{Db, now},
+    limits,
     refusal::Refusal,
     secrets,
 };
@@ -34,13 +35,36 @@ impl Purpose {
 
 #[derive(FromRow)]
 pub struct Link {
+    pub token_hash: String,
     pub purpose: String,
     pub email: String,
     pub user_id: Option<String>,
 }
 
+/// A link for a mail that has a limit, or `None` when this inbox got enough of them. Both are saved, or
+/// neither is: whoever is counted has a link that works.
+pub async fn create_counted(
+    db: &Db,
+    purpose: Purpose,
+    email: &str,
+    user_id: Option<&str>,
+) -> Result<Option<String>, Refusal> {
+    let mut tx = db.begin().await?;
+    if !limits::has_room(&mut tx, purpose.as_str(), email).await? {
+        return Ok(None);
+    }
+    let token = create(&mut tx, purpose, email, user_id).await?;
+    tx.commit().await?;
+    Ok(Some(token))
+}
+
 /// Makes a token, stores its hash, and returns the token for the mail.
-pub async fn create(db: &AnyPool, purpose: Purpose, email: &str, user_id: Option<&str>) -> Result<String, sqlx::Error> {
+pub async fn create(
+    db: &mut AnyConnection,
+    purpose: Purpose,
+    email: &str,
+    user_id: Option<&str>,
+) -> Result<String, sqlx::Error> {
     let token = secrets::new_secret();
     let now = now();
     sqlx::query(
@@ -94,19 +118,22 @@ pub async fn delete_sign_ups(db: &mut AnyConnection, email: &str) -> Result<(), 
     Ok(())
 }
 
-pub async fn delete_all(db: &mut AnyConnection, user_id: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM auth_token WHERE user_id = $1").bind(user_id).execute(db).await?;
+/// The other resets to the address that was just shown. Not those to an address the account has left: they
+/// are for whoever has that inbox.
+pub async fn delete_resets(db: &mut AnyConnection, user_id: &str, email: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM auth_token WHERE user_id = $1 AND email = $2")
+        .bind(user_id)
+        .bind(email)
+        .execute(db)
+        .await?;
     Ok(())
 }
 
-/// Ends a user's links, but leaves the resets while nobody has shown this account an inbox. Whoever had
-/// the address before could otherwise kill each link before its owner opens it.
-pub async fn delete_but_owners(db: &mut AnyConnection, user: &User) -> Result<(), sqlx::Error> {
-    if user.from_mail == 1 {
-        return delete_all(db, &user.id).await;
-    }
+/// Ends the links to a new email. Never the resets: only a finished one ends those. They are how the owner
+/// of the inbox gets in, whoever else is in the account now.
+pub async fn delete_changes(db: &mut AnyConnection, user_id: &str) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM auth_token WHERE user_id = $1 AND purpose <> 'reset_password'")
-        .bind(&user.id)
+        .bind(user_id)
         .execute(db)
         .await?;
     Ok(())

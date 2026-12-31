@@ -38,7 +38,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let api = Router::new().route("/hello", get(hello)).layer(from_fn_with_state(auth.clone(), auth::guard));
     let app = Router::new().merge(auth::routes(auth.clone())).nest("/api", api).fallback(get(page));
 
-    let host = env::var("HOST").ok().filter(|host| !host.is_empty()).unwrap_or("127.0.0.1".into());
+    let host = env::var("HOST")
+        .ok()
+        .map(|host| host.trim().to_owned())
+        .filter(|host| !host.is_empty())
+        .unwrap_or("127.0.0.1".into());
     let listener = TcpListener::bind((host.as_str(), auth::port()?)).await?;
     println!("Listening on http://{}", listener.local_addr()?);
     // The connection's address goes along: without it everyone would share one limit.
