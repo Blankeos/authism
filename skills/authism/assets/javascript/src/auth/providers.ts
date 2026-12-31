@@ -26,7 +26,7 @@ export const isCancel = (name: string, error: string) => error === "access_denie
 /** What it adds to the callback besides the code, and we need. */
 export const extras = (name: string) => clients.get(name)?.callback ?? []
 
-const callbackUrl = (name: string) => `${settings.url}/auth/${name}/callback`
+const callbackUrl = (name: string) => `${settings.url}/auth/sign-in/${name}/callback`
 
 /** Where the browser goes to ask. */
 export async function authorizeUrl(name: string, { state, verifier, nonce }: Going): Promise<string> {
@@ -52,9 +52,10 @@ export async function authorizeUrl(name: string, { state, verifier, nonce }: Goi
 
 /** Who came back. Throws on any trouble. */
 export async function whoIs(name: string, { code, verifier, nonce, query }: Back): Promise<Person> {
-  const client = await ready(name)
-  // Each request may take 10 seconds, and all of them together 25: a person is waiting.
+  // Each request may take 10 seconds, and all of them together 25: a person is waiting. That includes the
+  // discovery document, which a server that was just started asks for only now.
   const late = AbortSignal.timeout(25_000)
+  const client = await ready(name)
   const told: Told = { settings: client.values, callback: query, token: await tradeCode(name, client, code, verifier, query, late) }
   if (client.issuer) told.claims = readIdToken(client, told.token.id_token, nonce)
   for (const [part, request] of Object.entries(client.requests ?? {})) told[part] = await ask(client, request, told, late)
@@ -175,7 +176,8 @@ async function tradeCode(name: string, client: Client, code: string, verifier: s
   const answer = client.token_style === "query"
     ? await fetchJson(`${atProvider(client.token)}?${new URLSearchParams(fields)}`, { headers }, late)
     : await fetchJson(atProvider(client.token), { method: "POST", headers, body: client.token_style === "json" ? JSON.stringify(fields) : new URLSearchParams(fields) }, late)
-  if (typeof answer !== "object" || answer === null) throw new Error("unexpected answer")
+  // Every provider gives one, also when only the ID token is read. Some report a refusal with status 200.
+  if (typeof answer?.access_token !== "string" || !answer.access_token) throw new Error("no access token")
   return answer
 }
 
@@ -190,8 +192,7 @@ function signSecret({ id, values, signed_secret }: Client) {
 }
 
 async function ask(client: Client, request: Request, told: Told, late: AbortSignal) {
-  const token = told.token.access_token
-  if (typeof token !== "string" || !token) throw new Error("no access token")
+  const token: string = told.token.access_token
   const values = { ...told, access_token: token, client_id: client.id }
   const headers: Record<string, string> = { ...request.headers }
   for (const [header, value] of Object.entries(headers)) headers[header] = fill(value, values)

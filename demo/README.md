@@ -22,6 +22,8 @@ The cake shows how deep a request went. When something says no, it shows which l
 - Sign up as `alex@example.com`, then continue with GitHub as Alex: it opens the same account and a mail says so.
 - Do it again with Google as "Someone else", `alex@example.com`, not verified: it stays shut.
 - Continue with Roblox, which never tells an email.
+- Press "Email me a code" on the sign-in page, and type a wrong one six times.
+- Make an organization, invite `sam@example.com`, and join it from a private window.
 - Show others: `DEMO_PROVIDERS=apple,microsoft,discord`, or `all`.
 - Ask to reset an email that has no account: the page says the same, and no mail comes.
 - Sign in from a private window too, then change your password in the first.

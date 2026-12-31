@@ -8,7 +8,7 @@ test("big changes need a fresh sign-in", async () => {
   await app.age(id, 11 * 60)
   for (const [method, path, json] of [
     ["POST", "/auth/password", { password: OTHER_PASSWORD }], ["POST", "/auth/email", { email: newEmail() }],
-    ["POST", "/auth/google/start", { link: true }], ["DELETE", "/auth/identities/google"], ["DELETE", "/auth/user"],
+    ["POST", "/auth/providers/google", {}], ["DELETE", "/auth/providers/google"], ["DELETE", "/auth/user"],
   ] as [string, string, unknown?][]) {
     const answer = await browser.send(method, path, json === undefined ? {} : { json })
     expect([path, answer.status, answer.body.error.code]).toEqual([path, 403, "sign_in_again"])
@@ -87,7 +87,7 @@ test("changing to a taken address says nothing here, and changes nothing", async
 test("deleting an account leaves nothing behind", async () => {
   const { browser, email, id } = await app.member()
   await app.through(browser, "github", { id: newId(), email }, { link: true })
-  await browser.post("/auth/google/start", { link: true })
+  await browser.leave("google", { link: true })
   await app.link(app.browser(), "/auth/reset-password", email)
   const token = browser.token!
   const since = app.mail.mails.length

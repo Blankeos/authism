@@ -9,6 +9,9 @@ export class MailServer {
   delay = 0
   /** More connections than this at once are turned away, as real mail servers do. */
   most = Infinity
+  /** After this many mails on one connection it wants a new one, and says so with `full`. */
+  each = Infinity
+  full = "421 too many mails on this connection"
   /** Says no to this address, and repeats it, as real ones do. */
   unknown = ""
   mails: Mail[] = []
@@ -22,8 +25,8 @@ export class MailServer {
     void this.talk(socket)
   })
 
-  async start(port = 0) {
-    await new Promise<void>((done) => this.server.listen(port, "127.0.0.1", done))
+  async start(port = 0, host = "127.0.0.1") {
+    await new Promise<void>((done) => this.server.listen(port, host, done))
     this.port = (this.server.address() as net.AddressInfo).port
     return this
   }
@@ -39,6 +42,7 @@ export class MailServer {
     let buffer = ""
     let to: string[] = []
     let inBody = false
+    let taken = 0
     say("220 pretend")
     socket.on("data", (chunk) => {
       buffer += chunk.toString("latin1")
@@ -67,6 +71,11 @@ export class MailServer {
         const address = verb === "RCPT" ? (/<(.*)>/.exec(line)?.[1] ?? "") : ""
         if (address && address === this.unknown) {
           say(`550 5.1.1 <${address}>: no such person here`)
+          continue
+        }
+        if (verb === "MAIL" && taken++ >= this.each) {
+          say(this.full)
+          if (this.full.startsWith("421")) socket.end()
           continue
         }
         if (address) to.push(address)
@@ -102,6 +111,12 @@ export class MailServer {
 export function linkIn(mail: Mail) {
   const found = /(https?:\/\/[^\s"<>#]+)#token=([A-Za-z0-9_-]+)/.exec(mail.text)
   return found ? { page: found[1]!, token: found[2]! } : null
+}
+
+/** The eight digits in a mail, shown as two groups. */
+export function codeIn(mail: Mail) {
+  const found = /\b(\d{4}) (\d{4})\b/.exec(mail.text)
+  return found ? `${found[1]}${found[2]}` : null
 }
 
 function read(raw: string) {

@@ -1,5 +1,7 @@
 # Go
 
+**You can build this with the router and the database library you like, or none at all. We just chose Go's own `net/http` and `database/sql`, with pgx for PostgreSQL and modernc for SQLite.** The spec is what matters. `a.Handler()` is a plain `http.Handler`, so most routers take it as it is. For another database library, change only the queries, and [run the tests](../references/testing.md).
+
 Go 1.27 or later, with `net/http` and `database/sql`. Works with PostgreSQL and SQLite, without cgo. No web framework, and no auth library.
 
 ## Install
@@ -21,6 +23,8 @@ Add the [`schema`](../assets/schema) file for your database to the app's migrati
 ```sh
 export DATABASE_URL=file:app.db AUTH_CONFIRM_EMAIL=off
 ```
+
+The code reads only the environment. To keep the settings in a `.env`, load it first thing in `main`: a few lines of your own, or `godotenv.Load()` from [godotenv](https://github.com/joho/godotenv).
 
 ## Mount it
 

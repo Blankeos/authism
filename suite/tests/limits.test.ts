@@ -97,11 +97,12 @@ test("one address has its own limits", async () => {
   expect((await browser.signIn(email)).status).toBe(429)
   expect((await browser.post("/auth/sign-up", { email: newEmail() })).status).toBe(429)
   expect((await browser.post("/auth/reset-password", { email })).status).toBe(429)
-  expect((await browser.post("/auth/google/start")).status).toBe(429)
+  expect((await browser.leave("google")).url).toEndWith("/sign-in?error=too_many_requests")
   // Refusing writes nothing, so it can go on all day without keeping the database busy.
   expect(await rows()).toBe(before)
   member.address = browser.address
   expect((await member.post("/auth/email", { email: newEmail() })).status).toBe(429)
+  expect((await member.leave("google", { link: true })).status).toBe(429)
 })
 
 test("a sign-in counts for the address it came from, whoever it is for", async () => {

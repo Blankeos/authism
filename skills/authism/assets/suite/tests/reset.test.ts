@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { OTHER_PASSWORD, PASSWORD, newEmail, newId, now, startApp } from "../lib/harness"
+import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp } from "../lib/harness"
 
 const app = await startApp()
 
@@ -40,7 +40,7 @@ test("nothing but a finished reset ends the links in the inbox", async () => {
   const { email, browser } = await app.member()
   const { token } = await app.link(app.browser(), "/auth/reset-password", email)
   await app.through(browser, "github", { id: newId(), email: newEmail() }, { link: true })
-  expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+  expect((await browser.delete("/auth/providers/github")).status).toBe(200)
   expect((await browser.post("/auth/password", { password: "a stone in the soup" })).status).toBe(200)
   expect((await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
   expect(await browser.user()).toBeNull()
@@ -111,8 +111,20 @@ test("a reset link opens nothing once the account has another address", async ()
   const { token } = await app.link(app.browser(), "/auth/reset-password", email)
   // As when the mail was still being made while the address changed.
   await app.db`UPDATE auth_user SET email = ${newEmail("moved")} WHERE id = ${id}`
+  // It says so before anyone has thought of a password.
+  expect((await app.browser().post("/auth/link", { token })).body.error?.code).toBe("invalid_token")
   const answer = await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
   expect(answer.body.error.code).toBe("invalid_token")
+})
+
+test("a link that can't be saved doesn't count", async () => {
+  const { email } = await app.member()
+  const before = app.output.length
+  await app.failing("INSERT", "auth_token", async () => {
+    await app.browser().post("/auth/reset-password", { email })
+    for (let i = 0; i < 200 && app.output.length === before; i++) await Bun.sleep(20)
+  })
+  expect(await app.db`SELECT count FROM auth_limit WHERE key = ${`mail:reset_password:${email}`}`).toHaveLength(0)
 })
 
 test("whoever holds a stolen session cannot change the password just after a reset", async () => {
@@ -127,4 +139,15 @@ test("whoever holds a stolen session cannot change the password just after a res
     expect(await thief.user()).toBeNull()
     expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(200)
   }
+})
+
+// SQLite has one writer at a time: the request itself waits, and then there is no account.
+test.skipIf(app.db.options.adapter === "sqlite")("deleting the account at that moment doesn't stop the mail", async () => {
+  const { email, id } = await app.member()
+  const since = app.mail.mails.length
+  const asked = await app.during((tx) => tx`DELETE FROM auth_user WHERE id = ${id}`, () => app.browser().post("/auth/reset-password", { email }))
+  expect(asked.status).toBe(200)
+  const { token } = linkIn(await app.mail.wait(email, since, (mail) => linkIn(mail) !== null))!
+  // It is as good as one made just before: it opens nothing that was made from this inbox since.
+  expect((await app.browser().post("/auth/reset-password/finish", { token, password: PASSWORD })).body.error.code).toBe("invalid_token")
 })

@@ -101,6 +101,8 @@ export class Providers {
   silent = false
   /** What the token endpoints do: the usual, or trouble. */
   trouble: "none" | "broken" | "huge" | "redirect" | "bare" | "shapeless" = "none"
+  /** What it says the access token is. */
+  access = (token: string): unknown => token
   /** Whether someone followed a redirect, which would carry the secret along. */
   followed = false
   /** Everything handed out that a server must never print. */
@@ -228,7 +230,7 @@ export class Providers {
     this.secrets.add(token)
     this.tokens.set(token, grant!)
     const answers = this.answersOf(name, grant!)
-    return { token_type: "bearer", ...answers.token, access_token: token, ...(provider.issuer && { id_token: idToken(answers.claims) }) }
+    return { token_type: "bearer", ...answers.token, access_token: this.access(token), ...(provider.issuer && { id_token: idToken(answers.claims) }) }
   }
 
   /** An answer to a request with the access token. */

@@ -7,9 +7,9 @@ Passing the tests means these checks pass, not that nothing can go wrong.
 
 ## What was checked
 
-The rules around linking accounts and taking one back were revised on 1 January 2027. **Only the JavaScript version follows them so far.** Rust, Go and Blood passed every check of the rules before, and their fixes are still on the way.
+The rules around linking accounts and taking one back were revised on 1 January 2027, and the endpoints, the tables, codes, phone apps and organizations are new. **Only the JavaScript version follows all of it so far.** Rust, Go and Blood passed every check of the rules before, and the rest is still on the way.
 
-**JavaScript**, on 1 January 2027, passed all 186 tests on PostgreSQL 17, and the 185 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 210 of 210 on PostgreSQL and 203 of 203 on SQLite. AI agents reviewed it several times, the last rounds only linking and recovery, each after the fixes of the one before. Everything they found is fixed or written down. The fixes of the last round were tested, but not reviewed afresh.
+**JavaScript**, on 1 January 2027, passed all 258 tests on PostgreSQL 17, and the 256 that apply on SQLite. On Node, with the [changes for it](/javascript#on-node), it passed the same 256 on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 332 of 332 on PostgreSQL and 317 of 317 on SQLite. AI agents reviewed it several times, the last rounds only linking and recovery, then codes, organizations and phone apps, each after the fixes of the one before. Everything they found is fixed or written down. The fixes of the last round, and those from a review of the Blood version that applied here too, were tested, but not reviewed afresh.
 
 **The other three** passed the 144 tests there were before on PostgreSQL, and the 143 that apply on SQLite, and were then broken on purpose too:
 
@@ -28,6 +28,7 @@ No person has audited it yet. Pretend servers play the providers and the mail: [
 ## What no test here can see
 
 - Your hosting, your proxy, and your own endpoints
+- A real phone. The tests play an app over HTTP. Nobody has tried an iPhone, an Android phone or the [Flutter example](/spec/apps#example-flutter) yet, nor what their browsers send
 - Whether secrets come from a secure random source
 - Whether comparisons in memory take constant time
 - How many passwords are hashed at once
@@ -41,5 +42,4 @@ There is room for each of these. None is there yet.
 - **Undoing a changed email** from the old address, for some days, would be one more `purpose` in `auth_token`. Until then, someone who takes a session within its first 10 minutes can move the account to their own address, and only you can move it back.
 - **Passkeys** get a table of their own keyed by `user_id`, and count as a way in for `last_way_in`.
 - **A second step** gets a table for its secret, and a `second_step` token between the password and the session. A half-finished sign-in is never a session.
-- **Organisations** refer to `auth_user.id`. Which one is open belongs to the app, not to the session.
-- **Signing in with an email code or link** would be one more `purpose` in `auth_token`. Left out because reset already covers a forgotten password, and NIST does not accept email as a way to prove who someone is.
+- **Signing in by clicking a link** in a mail. A [code](/spec/codes) does the same, and stays in the browser that asked. NIST accepts neither as a way to prove who someone is, because email isn't tied to a device. A code is as safe as the inbox.

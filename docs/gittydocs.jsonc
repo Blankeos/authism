@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/Blankeos/gittydocs/main/gittydocs.schema.json",
   "site": {
     "name": "Authism",
-    "description": "A small auth backend you copy into your app and keep. Your tables, your code, no auth package.",
+    "description": "A well-tested auth spec for your agents.",
     "logo": "/static/logo.svg",
     "favicon": "/static/logo.svg",
     "repo": { "owner": "Blankeos", "name": "authism", "ref": "main", "docsPath": "docs" }
@@ -15,48 +15,52 @@
     {
       "label": "Authism",
       "items": [
-        { "label": "What it is", "path": "/" },
+        { "label": "Home", "path": "/" },
         { "label": "Start here", "path": "/start" },
-        { "label": "The beliefs", "path": "/beliefs" }
+        { "label": "Test your app", "path": "/testing" },
+        { "label": "Providers", "path": "/provider-list" },
+        { "label": "Your frontend", "path": "/frontend" }
       ]
     },
     {
-      "label": "Use it",
+      "label": "By language",
       "items": [
-        { "label": "Add it to your app", "path": "/add" },
         { "label": "JavaScript", "path": "/javascript" },
         { "label": "Rust", "path": "/rust" },
         { "label": "Go", "path": "/go" },
         { "label": "Blood", "path": "/blood" },
-        { "label": "Providers", "path": "/provider-list" },
-        { "label": "Your frontend", "path": "/frontend" },
-        { "label": "JWT add-on", "path": "/tokens" },
-        { "label": "Test your app", "path": "/testing" }
+        { "label": "Another language", "path": "/porting" }
+      ]
+    },
+    {
+      "label": "More",
+      "items": [
+        { "label": "Add it by hand", "path": "/add" },
+        { "label": "The beliefs", "path": "/beliefs" },
+        { "label": "What it does not cover", "path": "/not-covered" },
+        { "label": "JWT add-on", "path": "/tokens" }
       ]
     },
     {
       "label": "The spec",
       "path": "/spec",
       "items": [
+        { "label": "Endpoints", "path": "/spec/endpoints" },
+        { "label": "Database Schema", "path": "/spec/schema" },
         { "label": "Settings", "path": "/spec/settings" },
-        { "label": "Tables and secrets", "path": "/spec/tables" },
+        { "label": "Secrets", "path": "/spec/secrets" },
         { "label": "Emails and passwords", "path": "/spec/passwords" },
         { "label": "Unconfirmed emails", "path": "/spec/unconfirmed" },
         { "label": "Requests and answers", "path": "/spec/requests" },
         { "label": "Sessions and cookies", "path": "/spec/sessions" },
-        { "label": "Endpoints", "path": "/spec/endpoints" },
         { "label": "Signing in with a provider", "path": "/spec/providers" },
         { "label": "The provider file", "path": "/spec/provider-data" },
+        { "label": "Signing in with a code", "path": "/spec/codes" },
+        { "label": "Phone apps", "path": "/spec/apps" },
+        { "label": "Organizations", "path": "/spec/organizations" },
         { "label": "Mail", "path": "/spec/mail" },
         { "label": "Limits", "path": "/spec/limits" },
         { "label": "Races", "path": "/spec/races" }
-      ]
-    },
-    {
-      "label": "More",
-      "items": [
-        { "label": "Port it", "path": "/porting" },
-        { "label": "What it does not cover", "path": "/not-covered" }
       ]
     }
   ],
