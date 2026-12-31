@@ -133,23 +133,17 @@ describe("an email that has an account already", () => {
     expect([after.created_at, after.expires_at]).toEqual([before.created_at, before.expires_at])
   })
 
-  test("a provider taken out while a password is being hashed stays out of the new session", async () => {
-    let met = 0
-    for (let round = 0; round < 5; round++) {
-      const { browser, id } = await app.member()
-      const person = { id: newId() }
-      await app.through(browser, "github", person, { link: true })
-      await app.through(browser, "github", person)
-      const thief = app.browser()
-      for (const [name, value] of browser.jar) thief.jar.set(name, value)
-      const changing = browser.post("/auth/password", { password: OTHER_PASSWORD })
-      await Bun.sleep(round)
-      const unlinked = await thief.delete("/auth/providers/github")
-      if ((await changing).status !== 200 || unlinked.status !== 200) continue
-      met++
-      expect((await app.sessions(id)).map((one) => one.provider)).toEqual([null])
+  test("a copied cookie that was put out changes nothing, not even with a request that is under way", async () => {
+    for (let wait = 0; wait < 24; wait += 2) {
+      const { browser } = await app.member()
+      await app.through(browser, "github", { id: newId(), email: null }, { link: true })
+      const copy = app.browser()
+      copy.jar = new Map(browser.jar)
+      const changing = copy.post("/auth/password", { password: OTHER_PASSWORD })
+      await Bun.sleep(wait)
+      const unlinked = await browser.delete("/auth/providers/github")
+      expect([unlinked.status, (await changing).status].sort()).toEqual([200, 401])
     }
-    expect(met).toBeGreaterThan(0)
   })
 
   test("deleting the account and coming back does not end the owner's link", async () => {
