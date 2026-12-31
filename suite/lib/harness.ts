@@ -341,7 +341,7 @@ function attach() {
 
 /** The settings a server needs before the suite can use it while it runs. */
 export function attachSettings() {
-  const { DATABASE_URL, PORT, ...rest } = settings(
+  const { DATABASE_URL, PORT, AUTH_URL, ...rest } = settings(
     3000, "", { port: FIXED.mail } as MailServer, { url: `http://127.0.0.1:${FIXED.providers}` } as Providers,
   )
   return rest
