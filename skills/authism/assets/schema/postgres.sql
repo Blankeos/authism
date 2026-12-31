@@ -2,18 +2,20 @@
 
 CREATE TABLE auth_user (
   id            TEXT   PRIMARY KEY,
-  email         TEXT   NOT NULL UNIQUE,      -- normalised (references/passwords.md)
-  email_confirmed_at BIGINT,                -- when the inbox was proven, or NULL when it never was
+  email         TEXT   UNIQUE,               -- normalised (references/passwords.md), or NULL when nobody proved one
+  email_confirmed_at BIGINT,                -- when it was proven, or NULL when it never was
+  auto_link     BIGINT NOT NULL DEFAULT 0, -- 1 while a provider that vouches for this email may link itself
   name          TEXT,                        -- typed by the person or a provider: escape it
+  picture       TEXT,                        -- an https address, from a provider
   password_hash TEXT,                        -- Argon2id, or NULL when there is no password
   created_at    BIGINT NOT NULL,
   updated_at    BIGINT NOT NULL
 );
 
--- A Google or GitHub account that may sign in as this user.
+-- An account at a provider that may sign in as this user.
 CREATE TABLE auth_identity (
-  provider         TEXT   NOT NULL,          -- 'google' or 'github'
-  provider_user_id TEXT   NOT NULL,          -- Google's sub, GitHub's numeric id
+  provider         TEXT   NOT NULL,          -- its name in data/providers.json
+  provider_user_id TEXT   NOT NULL,          -- permanent there, such as Google's sub
   user_id          TEXT   NOT NULL REFERENCES auth_user (id) ON DELETE CASCADE,
   created_at       BIGINT NOT NULL,
   PRIMARY KEY (provider, provider_user_id),
@@ -45,7 +47,7 @@ CREATE TABLE auth_token (
 CREATE INDEX auth_token_user ON auth_token (user_id);
 CREATE INDEX auth_token_expires ON auth_token (expires_at);
 
--- Browsers that are at Google or GitHub right now.
+-- Browsers that are at a provider right now.
 CREATE TABLE auth_flow (
   state_hash   TEXT   PRIMARY KEY,
   browser_hash TEXT   NOT NULL,              -- the cookie of the browser that started it

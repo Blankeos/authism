@@ -1,6 +1,6 @@
 ---
 name: authism
-description: Adds self-owned authentication to an app by copying Authism's code (sign-up with confirmed email, passwords, Google and GitHub sign-in, password reset, sessions, rate limits) instead of installing an auth library, then checks it with a shared test suite. Use when someone asks for auth, login, sign-up, sessions or OAuth in their app, wants to replace an auth library or service, mentions Authism, or wants to port Authism to another language.
+description: Adds self-owned authentication to an app by copying Authism's code (sign-up with confirmed email, passwords, sign-in with Google, GitHub, Apple and 31 other providers, password reset, sessions, rate limits) instead of installing an auth library, then checks it with a shared test suite. Use when someone asks for auth, login, sign-up, sessions or OAuth in their app, wants to replace an auth library or service, mentions Authism, or wants to port Authism to another language.
 ---
 
 # Authism
@@ -37,15 +37,16 @@ While it is off, anyone can register an address that isn't theirs, and without a
 Accounts made before then confirm their address the next time they sign in. To try it without a mail server, set `AUTH_CONFIRM_EMAIL=terminal`: on your own machine only, each mail is printed where the server runs.
 <!-- end -->
 
-### Google and GitHub
+### Providers
 
 <!-- from the docs: providers -->
-Make an OAuth client at each and register these callbacks:
+[34 of them](references/provider-list.md) need only settings, Google, GitHub and Apple among them.
 
-- `AUTH_URL/auth/google/callback`
-- `AUTH_URL/auth/github/callback`
+1. Make an OAuth client at the provider, with the callback `AUTH_URL/auth/<id>/callback`: `/auth/google/callback`, `/auth/github/callback`.
+2. Set `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`. A few need more: the list says which.
+3. Sign in with it once. The entries were checked against the providers' docs, not with real keys.
 
-Set the id and the secret, and it is on. Without them, `/auth/methods` says it is off and your page hides the button.
+Your page shows a button for each one that `/auth/methods` names. Someone whose account has the same email comes into that account, when the provider is sure of the address. `AUTH_LINK_BY_EMAIL=off` turns that off: then they sign in first and link it themselves.
 <!-- end -->
 
 ### Behind a proxy
@@ -67,7 +68,7 @@ Read the docs named here from `references/`, and copy the tables and the tests f
 <!-- from the docs: port -->
 1. **Read** [the beliefs](references/beliefs.md) and every page of [the spec](references/spec.md).
 2. **Choose the parts.** No auth libraries. Fine to use: a web framework, a database driver, an Argon2 library, an SMTP client, the language's own crypto.
-3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `limits`, `settings`, `token`, `unconfirmed`.
+3. **Get the tests running early**, as soon as `/auth/methods` answers. Then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `linking`, `limits`, `settings`, `token`, `unconfirmed`.
 4. **Run them on every database you support.** PostgreSQL finds races and deadlocks that SQLite can't.
 5. **Check by hand** every line marked ◦.
 6. **Add one line** to `LANGUAGES` in [`demo/start.ts`](https://github.com/Blankeos/authism/blob/main/demo/start.ts), and go through the demo with it.
@@ -88,7 +89,7 @@ If the server doesn't start, or a test fails for no clear reason, read [what the
 
 - **Never loosen a test, or skip one, to get a pass.** When code and spec disagree, the spec is right.
 - **Never rewrite the copied code from memory** or swap parts of it for an auth library.
-- **Never link accounts because the emails match**, and never sign anyone in from an unverified email.
+- **Never link accounts just because the emails match.** The code links only when both sides are proven, by `verified` and `vouched` in `providers.json`. Never loosen those without a sentence in the provider's own docs.
 - **Never log or print** a token, password, code, cookie or mail body, and never commit a real key.
 - **Never leave email confirmation off quietly.** Tell the owner, and what it costs.
 - **Never say it is "secure".** Say which tests passed, on which database, and what was not run.
@@ -103,12 +104,14 @@ Load only what the step needs.
 - [JavaScript](references/javascript.md): TypeScript on Bun, with Hono and Kysely, for PostgreSQL and SQLite.
 - [What it does not cover](references/not-covered.md): What is left out, and what no test here can see.
 - [Port it to a new language](references/porting.md): How to write Authism in another language from the spec and the tests.
+- [Providers](references/provider-list.md): The 34 providers that work from settings alone, which ones link by themselves, and how each was checked.
 - [Endpoints](references/endpoints.md): Every path under /auth, and what each one does, step by step.
 - [The spec](references/spec.md): How to read the spec, and which page holds what.
 - [Limits](references/limits.md): What is counted, how much is allowed, and how to find the caller's address.
 - [Mail](references/mail.md): Which mails go out, to whom, and what they may hold.
 - [Emails and passwords](references/passwords.md): What counts as an email, what makes a good password, and how it is hashed.
-- [Google and GitHub](references/providers.md): Start, callback, who comes in, linking and unlinking.
+- [The provider file](references/provider-data.md): What each field of data/providers.json means, and how to add a provider.
+- [Signing in with a provider](references/providers.md): Start, callback, who comes in, linking and unlinking.
 - [Races](references/races.md): What to do when two requests come at the same moment.
 - [Requests and answers](references/requests.md): Checks on every request, the shape of every answer, and the error codes.
 - [Sessions and cookies](references/sessions.md): Cookie names and attributes, how long a session lives, and what fresh means.

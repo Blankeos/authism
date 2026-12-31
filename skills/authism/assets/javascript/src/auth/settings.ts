@@ -1,5 +1,7 @@
 // Reads the environment once. Anything half set or dangerous stops the server here, by name,
 // and never with its value.
+import { createPrivateKey } from "node:crypto"
+import { readFileSync } from "node:fs"
 
 const env = (name: string) => process.env[name]?.trim() || undefined
 
@@ -32,7 +34,7 @@ function readUrl(name: string, value: string) {
 
 function authUrl() {
   // Enough for a first try. Once links and callbacks leave this machine, guessing would send people astray.
-  const away = ["SMTP_HOST", "GOOGLE_CLIENT_ID", "GITHUB_CLIENT_ID"].some(env)
+  const away = ["SMTP_HOST", ...Object.keys(providers).map((name) => `${name.toUpperCase()}_CLIENT_ID`)].some(env)
   const value = env("AUTH_URL") ?? (away ? needed("AUTH_URL") : `http://localhost:${env("PORT") ?? 3000}`)
   const url = readUrl("AUTH_URL", value)
   if (url.origin !== value) refuse("AUTH_URL", "must be an origin only, like https://app.example.com: no path and no slash at the end")
@@ -41,7 +43,7 @@ function authUrl() {
   return value
 }
 
-/** Addresses of pretend providers, for tests: only on this machine, and never for an app on https. */
+/** Where all providers are played by one server, for tests: only on this machine, and never for an app on https. */
 function pretend(name: string) {
   const value = env(name)
   if (value && !isThisMachine(readUrl(name, value).hostname)) refuse(name, "is for tests and may only point at this machine")
@@ -55,29 +57,84 @@ function proxies() {
   return Number(value)
 }
 
-function google() {
-  const client = pair("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
-  const issuer = pretend("GOOGLE_ISSUER")
-  return client && {
-    id: client[0],
-    secret: client[1],
-    issuers: issuer ? [issuer] : ["https://accounts.google.com", "accounts.google.com"],
-    authorizeUrl: issuer ? `${issuer}/authorize` : "https://accounts.google.com/o/oauth2/v2/auth",
-    tokenUrl: issuer ? `${issuer}/token` : "https://oauth2.googleapis.com/token",
+/** One entry of data/providers.json: what references/provider-data.md describes. */
+export type Provider = {
+  name: string
+  /** What the developer fills in besides the client: each is {name} in the addresses. */
+  settings?: Record<string, { default?: string }>
+  authorize: string
+  params?: Record<string, string>
+  scope?: string
+  fragment?: string
+  client_params?: [id: string, secret: string]
+  pkce: boolean
+  form_post?: boolean
+  callback?: string[]
+  token: string
+  token_auth?: "body" | "basic"
+  token_style?: "form" | "json" | "query"
+  token_headers?: Record<string, string>
+  token_extras?: string[]
+  signed_secret?: string
+  issuer?: string | string[]
+  nonce?: boolean
+  discover?: boolean
+  requests?: Record<string, Request>
+  user_id: string | string[]
+  display_name?: string | string[]
+  picture?: string
+  email?: string
+  verified?: boolean | Check[]
+  vouched?: boolean | Check[]
+}
+export type Check = { path: string; is?: unknown[]; ends?: string }
+export type Request = {
+  url: string; method?: "GET" | "POST"; headers?: Record<string, string>; bearer?: false
+  json?: unknown; form?: Record<string, string>; pick?: Record<string, unknown>
+}
+export type Client = Provider & { id: string; secret: string; values: Record<string, string> }
+
+const providers: Record<string, Provider> = JSON.parse(readFileSync(new URL("./providers.json", import.meta.url), "utf8"))
+/** Every provider there is, on or off. */
+export const isKnown = (name: string) => Object.hasOwn(providers, name)
+
+/** The ones that are set up. */
+export const clients = new Map<string, Client>()
+function readClients() {
+  for (const [name, provider] of Object.entries(providers)) {
+    const variable = (part: string) => `${name}_${part}`.toUpperCase()
+    const parts = Object.entries(provider.settings ?? {})
+    const secret = provider.signed_secret ? [] : ["client_secret"]
+    const necessary = ["client_id", ...secret, ...parts.filter(([, part]) => part.default === undefined).map(([part]) => part)].map(variable)
+    const given = [...necessary, ...parts.map(([part]) => variable(part))].find(env)
+    if (!given) continue
+    for (const one of necessary) if (!env(one)) refuse(one, `is not set, but ${given} is`)
+    const values = Object.fromEntries(parts.map(([part, { default: usual }]) => [part, readPart(variable(part), env(variable(part)) ?? usual!)]))
+    const filled = JSON.parse(JSON.stringify(provider), (_, value) =>
+      typeof value === "string" ? value.replace(/\{([a-z_]+)\}/g, (whole, part) => values[part] ?? whole) : value)
+    clients.set(name, { ...filled, values, id: needed(variable("client_id")), secret: env(variable("client_secret")) ?? "" })
   }
 }
 
-function github() {
-  const client = pair("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET")
-  const site = pretend("GITHUB_URL") ?? "https://github.com"
-  const api = pretend("GITHUB_API_URL") ?? "https://api.github.com"
-  return client && {
-    id: client[0],
-    secret: client[1],
-    authorizeUrl: `${site}/login/oauth/authorize`,
-    tokenUrl: `${site}/login/oauth/access_token`,
-    apiUrl: api,
+/** It ends up inside an address, so it may only be one piece of it, unless it is an address itself. */
+function readPart(name: string, value: string) {
+  if (name.endsWith("_ISSUER")) return isSafeAddress(value) ? value : refuse(name, "must be an https address")
+  if (name.endsWith("_NAME")) return value
+  if (name.endsWith("_PRIVATE_KEY")) {
+    const key = value.replaceAll("\\n", "\n")
+    try {
+      if (createPrivateKey(key).asymmetricKeyDetails?.namedCurve === "prime256v1") return key
+    } catch {}
+    return refuse(name, "must be the .p8 key: PEM text, with line breaks or \\n")
   }
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) ? value : refuse(name, "must be only the name itself: no https:// and no /")
+}
+
+/** https, or on this machine while the app itself is. */
+function isSafeAddress(value: string) {
+  if (!URL.canParse(value)) return false
+  const { protocol, hostname, username, search, hash } = new URL(value)
+  return !username && !search && !hash && (protocol === "https:" || (protocol === "http:" && isThisMachine(hostname) && !url.startsWith("https:")))
 }
 
 function smtp() {
@@ -104,6 +161,13 @@ function confirmEmail() {
   return value
 }
 
+/** Whether a provider that vouches for an email may open the account that has it. */
+function linkByEmail() {
+  const value = env("AUTH_LINK_BY_EMAIL") ?? "on"
+  if (value !== "on" && value !== "off") refuse("AUTH_LINK_BY_EMAIL", "must be on or off")
+  return value === "on"
+}
+
 function tokenKey() {
   const both = pair("AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE")
   if (!both) return null
@@ -124,14 +188,19 @@ function databaseUrl() {
 }
 
 const url = authUrl()
+readClients()
+
+const pretended = pretend("AUTH_TEST_PROVIDERS")
+/** The address itself, or the same one at the pretend server: https://a.example/b is its /a.example/b. */
+export const atProvider = (address: string) => (pretended ? address.replace(/^https:\/\//, `${pretended}/`) : address)
 
 export const settings = {
   databaseUrl: databaseUrl(),
   url,
   https: url.startsWith("https:"),
   trustedProxies: proxies(),
-  google: google(),
-  github: github(),
+  isSafeAddress,
+  linkByEmail: linkByEmail(),
   smtp: smtp(),
   confirmEmail: confirmEmail(),
   token: tokenKey(),
