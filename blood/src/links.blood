@@ -46,6 +46,14 @@ priv fn make_link(purpose: Purpose, email: str, user_id: Option<str>, seconds: i
 /// `None` when this inbox got enough of them. Both or neither is saved: a count without its link would shut
 /// the owner out.
 priv fn make_counted_link(purpose: Purpose, email: str, user_id: Option<str>, seconds: i64) -> Option<str> needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
+    try { count_and_make(purpose, email, user_id, seconds)? } catch {
+        // The account was deleted a moment ago. The link still goes out, as one made just before that would.
+        sql.Error.ForeignKeyViolation => count_and_make(purpose, email, .None, seconds)?,
+        _ => ?,
+    }
+}
+
+priv fn count_and_make(purpose: Purpose, email: str, user_id: Option<str>, seconds: i64) -> Option<str> needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
     sql.tx_write(|mut tx: sql.Tx| -> Option<str> {
         provide { sql.InTx(tx.id()) } {
             if has_room(purpose.name(), email)? { .Some(make_link(purpose, email, user_id, seconds)?) } else { .None }
