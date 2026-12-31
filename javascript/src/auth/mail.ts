@@ -3,8 +3,10 @@ import { type UserRow, db } from "./db"
 import * as accountExists from "./emails/account-exists"
 import * as changeEmail from "./emails/change-email"
 import * as confirmEmail from "./emails/confirm-email"
+import * as invitation from "./emails/invitation"
 import * as notice from "./emails/notice"
 import * as resetPassword from "./emails/reset-password"
+import * as signInCode from "./emails/sign-in-code"
 import * as signUp from "./emails/sign-up"
 import { afterAnswering } from "./http"
 import { hasRoom } from "./limits"
@@ -95,7 +97,12 @@ async function sendConfirm({ id, email }: Proving) {
   if (token) await send(email, confirmEmail, { url: link("/reset-password/finish", token) })
 }
 
+export const mailCode = (email: string, code: string) => afterAnswering("the code was not sent", () => send(email, signInCode, { code }))
+
 export const mailConfirm = (user: Proving) => afterAnswering("the confirm mail was not sent", () => sendConfirm(user))
+
+export const mailInvitation = (email: string, token: string) =>
+  afterAnswering("the invitation was not sent", () => send(email, invitation, { url: link("/invitation", token) }))
 
 /** Tells the owner what changed, in case it wasn't them. */
 export const mailNotice = (user: Pick<UserRow, "email" | "email_confirmed_at">, what: string, advice: notice.Props["advice"], linked: string[] = []) =>

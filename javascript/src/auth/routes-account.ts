@@ -1,16 +1,19 @@
 // What someone who is signed in can see and change.
 import { Hono } from "hono"
+import { PASSWORD, setPassword } from "./accounts"
 import { db, isTaken, now } from "./db"
 import { type Env, Refusal, addressOf, networkOf, readFields } from "./http"
 import { countAsker, countChange, countPassword } from "./limits"
 import { invalidToken, readLink, useLink } from "./links"
 import { mailChangeEmail, mailNotice } from "./mail"
+import { leaveAll } from "./organizations"
 import { hashPassword } from "./password"
 import { askToConfirm, confirmFirst, emailTaken, needMail } from "./routes-email"
 import {
   changeToken, clearSession, currentUser, endEverything, holdUser, makeSession, mustProve, mustShowInbox, needFreshUser, needUser, showSession, showUser, signIn, signOut,
 } from "./sessions"
 import { nameOf, opens } from "./providers"
+import { settings } from "./settings"
 import { needEmail, needGoodPassword } from "./words"
 
 export const accountRoutes = new Hono<Env>()
@@ -77,10 +80,10 @@ accountRoutes.post("/password", async (c) => {
   const password_hash = await hashPassword(password)
 
   const { user, made } = await db.transaction().execute(async (tx) => {
-    const { id } = await holdUser(tx, current)
-    const user = await tx.updateTable("auth_user").set({ password_hash }).where("id", "=", id).returningAll().executeTakeFirstOrThrow()
-    await endEverything(tx, id)
-    return { user, made: await makeSession(tx, c, id, current.session.provider) }
+    const user = await holdUser(tx, current)
+    await setPassword(tx, user.id, password_hash)
+    await endEverything(tx, user.id)
+    return { user, made: await makeSession(tx, c, user.id, current.session.provider) }
   })
   await signIn(c, made)
   mailNotice(user, "Your password was changed.", "reset")
@@ -134,6 +137,7 @@ accountRoutes.delete("/user", async (c) => {
   const current = await needFreshUser(c)
   const user = await db.transaction().execute(async (tx) => {
     const user = await holdUser(tx, current)
+    if (settings.organizations) await leaveAll(tx, user.id)
     await tx.deleteFrom("auth_user").where("id", "=", user.id).execute()
     return user
   })
@@ -147,11 +151,13 @@ accountRoutes.delete("/providers/:provider", async (c) => {
   const current = await needFreshUser(c)
   const { user, sendCookie } = await db.transaction().execute(async (tx) => {
     const user = await holdUser(tx, current)
-    const linked = await tx.selectFrom("auth_identity").select(["provider", "provider_user_id"]).where("user_id", "=", user.id).execute()
-    if (!linked.some((one) => one.provider === provider)) throw notFound()
-    if (!user.password_hash && !linked.some((one) => one.provider !== provider && opens(one.provider, one.provider_user_id)))
+    const linked = await tx.selectFrom("auth_account").select(["provider", "provider_user_id"]).where("user_id", "=", user.id).execute()
+    if (provider === PASSWORD || !linked.some((one) => one.provider === provider)) throw notFound()
+    const others = linked.some((one) => one.provider === PASSWORD || (one.provider !== provider && opens(one.provider, one.provider_user_id)))
+    // A code is a way in too, once the person has shown that they have the inbox.
+    if (!others && !(settings.codeKey && user.from_mail))
       throw new Refusal(409, "last_way_in", "This is your only way to sign in. Set a password first.")
-    await tx.deleteFrom("auth_identity").where("user_id", "=", user.id).where("provider", "=", provider).execute()
+    await tx.deleteFrom("auth_account").where("user_id", "=", user.id).where("provider", "=", provider).execute()
     await tx.updateTable("auth_session").set({ provider: null }).where("user_id", "=", user.id).where("provider", "=", provider).execute()
     // Whoever linked it may be signed in too, even with a copy of this cookie, and would link it again. Or
     // it would link itself.

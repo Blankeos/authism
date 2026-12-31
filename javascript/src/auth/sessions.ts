@@ -1,4 +1,5 @@
 import { deleteCookie, getCookie, setCookie } from "hono/cookie"
+import { PASSWORD, inOrder, waysOf } from "./accounts"
 import { type SessionRow, type Tx, type UserRow, db, now } from "./db"
 import { type Ctx, Refusal, addressOf, quietly } from "./http"
 import { hashSecret, newId, newSecret } from "./secrets"
@@ -15,6 +16,7 @@ export type NewSession = { token: string; session: SessionRow }
 
 // __Host- cookies can't be planted by a subdomain or a page without https.
 const SESSION = settings.https ? "__Host-auth_session" : "auth_session"
+const CODE = settings.https ? "__Host-auth_code" : "auth_code"
 const FLOW = settings.https ? "__Host-auth_flow" : "auth_flow"
 const shared = { path: "/", httpOnly: true, secure: settings.https, sameSite: "Lax" } as const
 
@@ -29,6 +31,10 @@ export const clearSession = (c: Ctx) => void deleteCookie(c, SESSION, shared)
 
 export const readFlow = (c: Ctx) => readSecret(c, FLOW)
 export const sendFlow = (c: Ctx, secret: string, maxAge: number) => setCookie(c, FLOW, secret, { ...shared, maxAge })
+/** The browser that asked for a code. */
+export const readCoder = (c: Ctx) => readSecret(c, CODE)
+export const sendCoder = (c: Ctx, secret: string, maxAge: number) => setCookie(c, CODE, secret, { ...shared, maxAge })
+export const clearCoder = (c: Ctx) => void deleteCookie(c, CODE, shared)
 export const clearFlow = (c: Ctx) => void deleteCookie(c, FLOW, shared)
 
 /** Who is signed in, or null. This is the check for your own endpoints too. */
@@ -151,6 +157,22 @@ async function deleteSession(c: Ctx) {
   if (token) await db.deleteFrom("auth_session").where("token_hash", "=", hashSecret(token)).execute()
 }
 
+/**
+ * The first proof from the inbox of an account that nobody proved, or that only a provider did. Whoever used
+ * it before may have been someone else, such as an earlier holder of the address, so everything that opens it
+ * goes, with the invitations they sent, and no provider links itself again. The one that this browser came in with is this person's own.
+ * Returns what went.
+ */
+export async function takeBack(tx: Tx, c: Ctx, userId: string) {
+  const own = (await cameWith(tx, c, userId)) ?? ""
+  const gone = inOrder(await tx.deleteFrom("auth_account").where("user_id", "=", userId).where("provider", "!=", own).returning("provider").execute())
+  await tx.updateTable("auth_user")
+    .set({ email_confirmed_at: now(), from_mail: 1, ...(gone.some((name) => name !== PASSWORD) && { auto_link: 0 }) })
+    .where("id", "=", userId).execute()
+  if (settings.organizations) await tx.deleteFrom("auth_invitation").where("invited_by", "=", userId).execute()
+  return gone
+}
+
 /** The provider that this browser came into this very account with, if it is still signed in. */
 export async function cameWith(tx: Tx, c: Ctx, userId: string) {
   const token = readSecret(c, SESSION)
@@ -162,7 +184,7 @@ export async function cameWith(tx: Tx, c: Ctx, userId: string) {
 }
 
 /**
- * Every session, except perhaps this one, and every link but the resets. Those end only with a finished
+ * Every session, except perhaps this one, and every link but the resets. Those, and codes, end only with a finished
  * reset: they are how the owner of the inbox gets in, whoever else is in the account now.
  */
 export async function endEverything(tx: Tx, userId: string, except = "") {
@@ -181,7 +203,7 @@ export const showSession = (session: SessionRow, currentId: string) => ({
 })
 
 export async function showUser(user: UserRow) {
-  const identities = await db.selectFrom("auth_identity").select("provider").where("user_id", "=", user.id).orderBy("provider").execute()
+  const ways = await waysOf(db, user.id)
   return {
     id: user.id,
     email: user.email,
@@ -189,7 +211,7 @@ export async function showUser(user: UserRow) {
     name: user.name,
     picture: user.picture,
     created_at: user.created_at,
-    has_password: user.password_hash !== null,
-    providers: identities.map((identity) => identity.provider),
+    has_password: ways.includes(PASSWORD),
+    providers: ways.filter((name) => name !== PASSWORD),
   }
 }
