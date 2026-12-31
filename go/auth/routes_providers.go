@@ -315,17 +315,17 @@ func (a *Auth) findOrAdd(ctx context.Context, tx *sql.Tx, who *person) (user *us
 
 func (a *Auth) linkTo(w http.ResponseWriter, r *http.Request, p *provider, who *person, userID string) error {
 	ctx := r.Context()
-	person, err := a.current(w, r)
+	current, err := a.current(w, r)
 	if err != nil {
 		return err
 	}
-	if person == nil || person.user.id != userID {
+	if current == nil || current.user.id != userID {
 		return expired
 	}
 	var user *userRow
 	added := false
 	err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) (err error) {
-		if user, err = hold(ctx, tx, person); err != nil {
+		if user, err = hold(ctx, tx, current); err != nil {
 			return err
 		}
 		if added, err = addIdentity(ctx, tx, p, who, userID); err != nil || added {

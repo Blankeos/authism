@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,11 +29,21 @@ func TestCloseFinishesWaitingWork(t *testing.T) {
 	a.Close()
 }
 
-// A few providers want the secret in the address, which Go's own errors repeat.
+// Go's own errors repeat the address, where a few providers want the secret, and parts of the answer.
 func TestSecretStaysOutOfErrors(t *testing.T) {
-	req, _ := http.NewRequest("GET", "http://127.0.0.1:1/token?secret=hidden", nil)
-	if _, err := fetchJSON(req); err == nil || strings.Contains(err.Error(), "hidden") {
-		t.Errorf("got %v", err)
+	for _, answer := range []string{
+		"", "token=hidden\r\n\r\n", "HTTP/1.1 302 Found\r\nLocation: http://[bad/?token=hidden\r\n\r\n",
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			connection, _, _ := http.NewResponseController(w).Hijack()
+			connection.Write([]byte(answer))
+			connection.Close()
+		}))
+		req, _ := http.NewRequest("GET", server.URL+"/token?secret=hidden", nil)
+		if _, err := fetchJSON(req); err == nil || strings.Contains(err.Error(), "hidden") {
+			t.Errorf("got %v", err)
+		}
+		server.Close()
 	}
 }
 

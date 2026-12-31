@@ -12,8 +12,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -180,10 +180,10 @@ func (a *Auth) tradeCode(ctx context.Context, p *provider, code, verifier string
 
 // signSecret makes the short signed note that Apple wants instead of a fixed secret.
 func (p *provider) signSecret() (string, error) {
-	time, b64 := now(), base64.RawURLEncoding
+	issued, b64 := now(), base64.RawURLEncoding
 	note := b64.EncodeToString(toJSON(map[string]string{"alg": "ES256", "kid": p.values["key_id"]})) + "." +
 		b64.EncodeToString(toJSON(map[string]any{
-			"iss": p.values["team_id"], "iat": time, "exp": time + 5*minute, "aud": p.SignedSecret, "sub": p.clientID,
+			"iss": p.values["team_id"], "iat": issued, "exp": issued + 5*minute, "aud": p.SignedSecret, "sub": p.clientID,
 		}))
 	sum := sha256.Sum256([]byte(note))
 	r, s, err := ecdsa.Sign(rand.Reader, p.key, sum[:])
@@ -275,12 +275,15 @@ func fetchJSON(req *http.Request) (jsontext.Value, error) {
 	req.Header.Set("User-Agent", "authism") // some refuse a request without one
 	res, err := providerClient.Do(req)
 	if err != nil {
-		// Go's error repeats the whole address, and a few providers want the secret in there.
-		var trouble *url.Error
-		if errors.As(err, &trouble) {
-			err = trouble.Err
+		// Most of Go's errors repeat the address, which may hold the secret, or what the provider said.
+		var network *net.OpError
+		switch {
+		case errors.As(err, &network):
+			return nil, fmt.Errorf("%s can't be reached: %w", req.URL.Host, network)
+		case errors.Is(err, context.DeadlineExceeded):
+			return nil, fmt.Errorf("%s didn't answer in time", req.URL.Host)
 		}
-		return nil, fmt.Errorf("%s didn't answer: %w", req.URL.Host, err)
+		return nil, fmt.Errorf("%s didn't answer as it should", req.URL.Host)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
@@ -323,7 +326,7 @@ func (p *provider) readIDToken(token, nonce string) (jsontext.Value, error) {
 	if json.Unmarshal(payload, &claims, halfEmoji) != nil {
 		return nil, errors.New("an ID token we can't read")
 	}
-	t, time := told{"claims": payload}, float64(now())
+	t, atPresent := told{"claims": payload}, float64(now())
 	switch {
 	case !slices.ContainsFunc(p.Issuer, func(issuer string) bool {
 		filled, err := t.fill(issuer, asItIs)
@@ -332,9 +335,9 @@ func (p *provider) readIDToken(token, nonce string) (jsontext.Value, error) {
 		return nil, errors.New("the ID token has another issuer")
 	case !isOnly(claims.Audience, p.clientID):
 		return nil, errors.New("the ID token is for someone else")
-	case claims.Expires <= time-60:
+	case claims.Expires <= atPresent-60:
 		return nil, errors.New("the ID token is old")
-	case claims.Issued == nil || *claims.Issued > time+300:
+	case claims.Issued == nil || *claims.Issued > atPresent+300:
 		return nil, errors.New("the ID token is from the future")
 	case p.Nonce && claims.Nonce != nonce:
 		return nil, errors.New("the ID token has another nonce")
