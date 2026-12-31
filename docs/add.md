@@ -25,9 +25,9 @@ While it is off, anyone can register an address that isn't theirs, and without a
 
 Accounts made before then confirm their address the next time they sign in. To try it without a mail server, set `AUTH_CONFIRM_EMAIL=terminal`: on your own machine only, each mail is printed where the server runs.
 
-## Codes and organizations
+## Codes, phone apps and organizations
 
-Both are off until you switch them on:
+All three are off until you switch them on:
 
 - **Signing in with a mailed code:** set `AUTH_CODE_KEY` to what `openssl rand -base64 32` prints. It needs mail. [How it works](/spec/codes).
 - **Phone apps:** set `AUTH_APP_URLS` to the address of your app, such as `https://app.example.com/phone`. [How it works](/spec/apps).

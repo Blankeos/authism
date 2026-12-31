@@ -202,6 +202,18 @@ function organizations() {
   return value === "on"
 }
 
+/** Where a phone app may be sent back to. Compared letter by letter, so nothing here is a pattern. */
+function appUrls() {
+  const all = (env("AUTH_APP_URLS") ?? "").split(",").map((one) => one.trim()).filter(Boolean)
+  for (const one of all) {
+    const scheme = /^([a-z][a-z0-9+.-]*):\/[!-~]*$/.exec(one)?.[1]
+    const right = scheme === "https" ? /^https:\/\/[a-z0-9.-]+(:\d+)?\/[^?]*$/.test(one) : scheme && !NOT_AN_APP.includes(scheme)
+    if (!right || /[?#*@\\]/.test(one)) refuse("AUTH_APP_URLS", "must be whole addresses with commas between them, like https://app.example.com/phone or com.example.app:/auth, without ? # * @")
+  }
+  return all
+}
+const NOT_AN_APP = ["http", "ws", "wss", "ftp", "file", "data", "blob", "about", "javascript", "vbscript", "view-source", "content", "intent"]
+
 /** A half-read address would otherwise turn up in a driver's error, password and all. */
 function databaseUrl() {
   const value = needed("DATABASE_URL")
@@ -232,6 +244,7 @@ export const settings = {
   token: tokenKey(),
   codeKey: codeKey(),
   organizations: organizations(),
+  appUrls: appUrls(),
 }
 
 export const mailIsOn = settings.smtp !== null || settings.confirmEmail === "terminal"

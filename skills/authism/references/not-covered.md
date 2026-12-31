@@ -25,6 +25,7 @@ No person has audited it yet. Pretend servers play the providers and the mail: [
 ## What no test here can see
 
 - Your hosting, your proxy, and your own endpoints
+- A real phone. The tests play an app over HTTP. Nobody has tried an iPhone, an Android phone or the [Flutter example](../references/apps.md#example-flutter) yet, nor what their browsers send
 - Whether secrets come from a secure random source
 - Whether comparisons in memory take constant time
 - How many passwords are hashed at once

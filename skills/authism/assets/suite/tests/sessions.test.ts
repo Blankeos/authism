@@ -94,3 +94,14 @@ test("a user agent of any bytes and any length is kept, cut", async () => {
   })
   expect(named.body.session.user_agent).toBe("Zoë 🦊")
 })
+
+test("the hourly renewal never brings back a token that was just replaced", async () => {
+  const { browser, id } = await app.member()
+  await app.db`UPDATE auth_session SET last_used_at = last_used_at - 7200 WHERE user_id = ${id}`
+  // An unlink at that moment keeps the session, and gives it another token.
+  const answer = await app.during(
+    (tx) => tx`UPDATE auth_session SET token_hash = ${"0".repeat(64)} WHERE user_id = ${id}`,
+    () => browser.get("/auth"),
+  )
+  expect([answer.body.user, answer.cookies]).toEqual([null, []])
+})

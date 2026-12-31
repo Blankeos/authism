@@ -146,7 +146,7 @@ function providerButtons(methods, returnTo = ACCOUNT) {
   if (!methods.providers.length) return null
   return el("div.stack", {},
     el("div.or", {}, "or"),
-    ...methods.providers.map(({ id, name }) => el("a.button", { href: `/auth/sign-in/${id}?return_to=${encodeURIComponent(returnTo)}` }, `Continue with ${name}`)))
+    ...methods.providers.map(({ id, name }) => el("a.button", { href: `/auth/sign-in/${id}?redirect_url=${encodeURIComponent(returnTo)}` }, `Continue with ${name}`)))
 }
 
 // ---- Pages ---------------------------------------------------------------------------------
@@ -334,7 +334,7 @@ async function account(message = "") {
         type: "button",
         ariaLabel: `${linked ? "Unlink" : "Link"} ${name}`,
         onclick: act(() => fresh(async () => {
-          if (!linked) return location.assign((await call("POST", `/providers/${id}`, { return_to: ACCOUNT })).url)
+          if (!linked) return location.assign((await call("POST", `/providers/${id}`, { redirect_url: ACCOUNT })).url)
           await call("DELETE", `/providers/${id}`)
           await account(`${name} unlinked. Other devices are signed out.`)
         })),

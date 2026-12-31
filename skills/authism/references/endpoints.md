@@ -1,6 +1,6 @@
 # Endpoints
 
-Two levels, like [the tables](../references/schema.md). Anyone may call these, unless one says *signed in* or *[fresh](../references/sessions.md)*.
+Two levels, like [the tables](../references/schema.md). Anyone may call these, unless one says *signed in* or *[fresh](../references/sessions.md)*. A [phone app](../references/apps.md) calls the same ones, with a token in place of the cookie.
 
 ## Level 1: sign-in
 
@@ -13,9 +13,10 @@ Two levels, like [the tables](../references/schema.md). Anyone may call these, u
 | `POST /auth/sign-in` | `{"email", "password"}` → signs in. |
 | `POST /auth/sign-in/code` | `{"email"}` → sends a [code](../references/codes.md). |
 | `POST /auth/sign-in/code/finish` | *The browser that asked.* `{"code"}` → signs in, or makes the account. |
-| `GET /auth/sign-in/:provider` | A plain link, `?return_to=/path` if you like → `302` to the provider. |
+| `GET /auth/sign-in/:provider` | A plain link, `?redirect_url=/path` if you like → `302` to the provider. An app adds its own address and a `code_challenge`. |
 | `GET /auth/sign-in/:provider/callback` | *The browser that started.* Comes back from the provider. |
 | `POST /auth/sign-in/:provider/callback` | *Only a provider that [posts a form](../references/providers.md).* Leads to the line above. |
+| `POST /auth/sign-in/token` | *[Only an app](../references/apps.md).* `{"code", "code_verifier"}` → signs in. |
 | `POST /auth/sign-out` | Ends this session and clears the cookie. Always succeeds. |
 | `POST /auth/reset-password` | `{"email"}` → sends a link. |
 | `POST /auth/reset-password/finish` | `{"token", "password"}` → sets the password. |
@@ -27,7 +28,9 @@ Two levels, like [the tables](../references/schema.md). Anyone may call these, u
 | `POST /auth/email` | *Fresh.* `{"email"}` → sends a link to the new address. |
 | `POST /auth/email/finish` | *Signed in.* `{"token"}` → changes the email. |
 | `DELETE /auth/user` | *Fresh.* Deletes the account. |
-| `POST /auth/providers/:provider` | *Fresh.* `{"return_to"?}` → `{"url"}` to go to, which links the provider. |
+| `POST /auth/providers/:provider` | *Fresh.* `{"redirect_url"?}` → `{"url"}` to go to, which links the provider. |
+| `GET /auth/providers/:provider` | *[Only for an app](../references/apps.md#linking-a-provider).* `302` to the provider, to find out who the person is there. |
+| `POST /auth/providers/:provider/finish` | *Only an app, fresh.* `{"code", "code_verifier"}` → links it. |
 | `DELETE /auth/providers/:provider` | *Fresh.* Unlinks it. The password is no provider: `not_found`. |
 
 ## Level 2: organizations

@@ -1,6 +1,6 @@
 ---
 name: authism
-description: Adds self-owned authentication to an app by copying Authism's code (sign-up with confirmed email, passwords, sign-in with Google, GitHub, Apple and 31 other providers, mailed sign-in codes, password reset, sessions, organizations with roles and invitations, rate limits) instead of installing an auth library, then checks it with a shared test suite. Use when someone asks for auth, login, sign-up, sessions, OAuth or organizations in their app, wants to replace an auth library or service, mentions Authism, or wants to port Authism to another language.
+description: Adds self-owned authentication to an app by copying Authism's code (sign-up with confirmed email, passwords, sign-in with Google, GitHub, Apple and 31 other providers, mailed sign-in codes, phone apps, password reset, sessions, organizations with roles and invitations, rate limits) instead of installing an auth library, then checks it with a shared test suite. Use when someone asks for auth, login, sign-up, sessions, OAuth or organizations in their app, wants to replace an auth library or service, mentions Authism, or wants to port Authism to another language.
 ---
 
 # Authism
@@ -37,12 +37,13 @@ While it is off, anyone can register an address that isn't theirs, and without a
 Accounts made before then confirm their address the next time they sign in. To try it without a mail server, set `AUTH_CONFIRM_EMAIL=terminal`: on your own machine only, each mail is printed where the server runs.
 <!-- end -->
 
-### Codes and organizations
+### Codes, phone apps and organizations
 
 <!-- from the docs: codes -->
-Both are off until you switch them on:
+All three are off until you switch them on:
 
 - **Signing in with a mailed code:** set `AUTH_CODE_KEY` to what `openssl rand -base64 32` prints. It needs mail. [How it works](references/codes.md).
+- **Phone apps:** set `AUTH_APP_URLS` to the address of your app, such as `https://app.example.com/phone`. [How it works](references/apps.md).
 - **Organizations:** run `2-organizations.sql`, then set `AUTH_ORGANIZATIONS=on`. It only adds tables. [Who may do what](references/organizations.md).
 <!-- end -->
 
@@ -117,6 +118,7 @@ Load only what the step needs.
 - [Port it to a new language](references/porting.md): How to write Authism in another language from the spec and the tests.
 - [Providers](references/provider-list.md): 34 providers that need only settings, which ones prove an email and link by themselves, and how each was checked.
 - [Rust](references/rust.md): Rust with axum and sqlx, for PostgreSQL and SQLite.
+- [Phone apps](references/apps.md): How an app on a phone signs in through a provider, keeps its session, and links an account.
 - [Signing in with a code](references/codes.md): Eight digits by mail, what guards them, and which account they open.
 - [Endpoints](references/endpoints.md): Every path under /auth, and what each one does, step by step.
 - [The spec](references/spec.md): How to read the spec, and which page holds what.

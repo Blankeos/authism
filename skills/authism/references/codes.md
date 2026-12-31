@@ -7,7 +7,7 @@ Someone types their email, gets eight digits, and types them on the same page. I
 `POST /auth/sign-in/code` with `{"email"}`: check the email's form, count it ([limits](../references/limits.md)), store the code, set the cookie, answer `{"ok": true}`, and only then send the mail. Never look up whether there is an account: every address gets a code, so nothing can tell.
 
 - **The code** is 8 digits, each of the 100,000,000 equally likely, from the secure random source. ◦ The mail shows it as `1234 5678`. *Why not 6: with these limits, one inbox can get 1,200 guesses a day from someone with many networks. Six digits would fall in about two years, eight in more than two hundred.*
-- **The cookie** is `__Host-auth_code` (`auth_code` on `http:`), a secret of its own for each code, with the attributes of [the session's](../references/sessions.md) and `Max-Age=600`.
+- **The cookie** is `__Host-auth_code` (`auth_code` on `http:`), a secret of its own for each code, with the attributes of [the session's](../references/sessions.md) and `Max-Age=600`. [An app](../references/apps.md) gets the secret in the answer, as `request`, and sends it back.
 - **The row** is one in `auth_token` with `purpose` `sign_in`, no `user_id`, and 10 minutes to live. Its `token_hash` is the hex HMAC-SHA-256, keyed with `AUTH_CODE_KEY`, of the cookie's value and the code together. *Why a key: whoever can read the table could otherwise ask for a code with their own browser, and find the digits by trying them all in a second.*
 
 ## Finishing

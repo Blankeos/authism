@@ -11,7 +11,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 | `/sign-up/finish`, `/reset-password/finish` | Read `token` after the `#`, then remove it from the address bar. Ask `/auth/link` which address it is for and show it. Act only when the person presses the button. |
 | `/change-email/finish` | The same, signed in. When signed out, send them to sign in and come back with the token. |
 | `/invitation` | Only with [organizations](../references/organizations.md). Reads `token` like the others and asks `/auth/invitation` what it is for. When nobody is signed in with that address, has them sign in or up first, keeping the token. Joins when the person presses the button. |
-| `/account`, or any path you like | Password, email (which may be missing), linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `return_to` set to this page: without it the person lands on `/`. When you copy the demo's pages, change `ACCOUNT` at the top of `app.js`. |
+| `/account`, or any path you like | Password, email (which may be missing), linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `redirect_url` set to this page: without it the person lands on `/`. When you copy the demo's pages, change `ACCOUNT` at the top of `app.js`. |
 
 ## Calling
 
@@ -38,10 +38,10 @@ Decide on `error.code`, never on `message`.
 Show a button for each entry of `providers` in `/auth/methods`: its `name`, and its `id` for the address. It is a plain link:
 
 ```html
-<a href="/auth/sign-in/google?return_to=/inbox">Continue with Google</a>
+<a href="/auth/sign-in/google?redirect_url=/inbox">Continue with Google</a>
 ```
 
-Make it a real link, never a `fetch` or a router's own link component. The person comes back to `return_to`, or to `/sign-in?error=…`. A link to it on another site, a mail read in the browser included, leads to `/sign-in` instead.
+Make it a real link, never a `fetch` or a router's own link component. The person comes back to `redirect_url`, or to `/sign-in?error=…`. A link to it on another site, a mail read in the browser included, leads to `/sign-in` instead.
 
 To link one to the account they have, POST to `/auth/providers/google`, then `location.assign(url)`. Many providers have rules for how their button looks.
 

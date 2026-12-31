@@ -1,7 +1,7 @@
 import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { PASSWORD, inOrder, waysOf } from "./accounts"
 import { type SessionRow, type Tx, type UserRow, db, now } from "./db"
-import { type Ctx, Refusal, addressOf, quietly } from "./http"
+import { type Ctx, Refusal, addressOf, bearerOf, isApp, quietly } from "./http"
 import { endInvitationsBy } from "./organizations"
 import { hashSecret, newId, newSecret } from "./secrets"
 import { mustConfirm, settings } from "./settings"
@@ -21,14 +21,22 @@ const CODE = settings.https ? "__Host-auth_code" : "auth_code"
 const FLOW = settings.https ? "__Host-auth_flow" : "auth_flow"
 const shared = { path: "/", httpOnly: true, secure: settings.https, sameSite: "Lax" } as const
 
-const readSecret = (c: Ctx, name: string) => {
-  const value = getCookie(c, name)
-  return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null
-}
+/** Null for whatever can't be one of ours. */
+export const asSecret = (value: string | undefined) => (value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null)
+const readSecret = (c: Ctx, name: string) => asSecret(getCookie(c, name))
 
-const sendSession = (c: Ctx, token: string, session: SessionRow) =>
-  setCookie(c, SESSION, token, { ...shared, maxAge: session.expires_at - now() })
-export const clearSession = (c: Ctx) => void deleteCookie(c, SESSION, shared)
+/** An app's own token, or a browser's cookie. Never one for want of the other. */
+const readToken = (c: Ctx) => (isApp(c) ? asSecret(bearerOf(c)) : readSecret(c, SESSION))
+
+/** A cookie for a browser. An app has no use for one: `newToken` puts it in the answer. */
+export function sendSession(c: Ctx, token: string, session: SessionRow) {
+  if (!isApp(c)) setCookie(c, SESSION, token, { ...shared, maxAge: session.expires_at - now() })
+}
+export function clearSession(c: Ctx) {
+  if (!isApp(c)) deleteCookie(c, SESSION, shared)
+}
+/** For the answer: only an app ever reads its token there. */
+export const newToken = (c: Ctx, { token }: NewSession) => (isApp(c) ? { token } : {})
 
 export const readFlow = (c: Ctx) => readSecret(c, FLOW)
 export const sendFlow = (c: Ctx, secret: string, maxAge: number) => setCookie(c, FLOW, secret, { ...shared, maxAge })
@@ -40,7 +48,7 @@ export const clearFlow = (c: Ctx) => void deleteCookie(c, FLOW, shared)
 
 /** Who is signed in, or null. This is the check for your own endpoints too. */
 export async function currentUser(c: Ctx): Promise<Current | null> {
-  const token = readSecret(c, SESSION)
+  const token = readToken(c)
   if (!token) return null
   const time = now()
   let session = await db
@@ -140,16 +148,22 @@ export async function makeSession(tx: Tx, c: Ctx, userId: string, provider: stri
 }
 
 /** A new token for the same session. A copy of the old cookie opens nothing after that. */
-export async function changeToken(tx: Tx, c: Ctx, sessionId: string) {
+export async function changeToken(tx: Tx, sessionId: string): Promise<NewSession> {
   const token = newSecret()
   const session = await tx.updateTable("auth_session").set({ token_hash: hashSecret(token) }).where("id", "=", sessionId).returningAll().executeTakeFirstOrThrow()
-  return () => sendSession(c, token, session)
+  return { token, session }
 }
 
-/** After the transaction: ends the session this browser had, and gives it the new one. */
+/** After the transaction: ends the session this browser or app had, and gives it the new one. */
 export async function signIn(c: Ctx, { token, session }: NewSession) {
   await quietly("an old session was not ended", deleteSession(c))
   sendSession(c, token, session)
+}
+
+/** Signs in, and answers with who that is. */
+export async function answerSignedIn(c: Ctx, user: UserRow, made: NewSession) {
+  await signIn(c, made)
+  return c.json({ user: await showUser(user), session: showSession(made.session, made.session.id), ...newToken(c, made) })
 }
 
 export async function signOut(c: Ctx) {
@@ -158,7 +172,7 @@ export async function signOut(c: Ctx) {
 }
 
 async function deleteSession(c: Ctx) {
-  const token = readSecret(c, SESSION)
+  const token = readToken(c)
   if (token) await db.deleteFrom("auth_session").where("token_hash", "=", hashSecret(token)).execute()
 }
 
@@ -179,7 +193,7 @@ export async function takeBack(tx: Tx, c: Ctx, userId: string) {
 
 /** The provider that this browser came into this very account with, if it is still signed in. */
 export async function cameWith(tx: Tx, c: Ctx, userId: string) {
-  const token = readSecret(c, SESSION)
+  const token = readToken(c)
   const session = token && (await tx
     .selectFrom("auth_session").select("provider")
     .where("token_hash", "=", hashSecret(token)).where("user_id", "=", userId).where("expires_at", ">", now())

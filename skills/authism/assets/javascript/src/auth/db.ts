@@ -14,10 +14,13 @@ export type Tables = {
     id: string; token_hash: string; user_id: string; created_at: number; last_used_at: number; expires_at: number
     ip: string | null; user_agent: string | null; provider: string | null
   }
-  auth_token: { token_hash: string; purpose: string; email: string; user_id: string | null; created_at: number; expires_at: number }
+  auth_token: {
+    token_hash: string; purpose: string; email: string | null; user_id: string | null
+    code_challenge: string | null; provider: string | null; provider_user_id: string | null; created_at: number; expires_at: number
+  }
   auth_flow: {
-    state_hash: string; browser_hash: string; provider: string; verifier: string; nonce: string
-    return_to: string; user_id: string | null; expires_at: number
+    state_hash: string; browser_hash: string; provider: string; purpose: "sign_in" | "link"; verifier: string; nonce: string
+    redirect_url: string; code_challenge: string | null; user_id: string | null; expires_at: number
   }
   auth_limit: { key: string; count: number; resets_at: number }
   // Level 2, only there with AUTH_ORGANIZATIONS=on.

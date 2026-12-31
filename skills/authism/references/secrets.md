@@ -1,8 +1,8 @@
 # Secrets
 
-Session tokens, the tokens in links and invitations, `state`, the cookies for a provider and for a code, `nonce` and PKCE verifiers are each 32 bytes from the system's secure random source, in base64url without padding: 43 characters. ◦
+Session tokens, the tokens in links and invitations, an [app's codes](../references/apps.md), `state`, the cookies for a provider and for a code, `nonce` and PKCE verifiers are each 32 bytes from the system's secure random source, in base64url without padding: 43 characters. ◦
 
-Tokens, `state` and the cookie for a provider are stored as the lower-case hex SHA-256 of the 43 characters. *Why not Argon2: 256 random bits cannot be guessed, so a fast hash is enough and can be looked up.*
+Tokens, an app's codes, `state` and the cookie for a provider are stored as the lower-case hex SHA-256 of the 43 characters. *Why not Argon2: 256 random bits cannot be guessed, so a fast hash is enough and can be looked up.*
 
 A [code](../references/codes.md) is only eight digits, so a plain hash would hide nothing: it is stored as an HMAC with a key that isn't in the database.
 

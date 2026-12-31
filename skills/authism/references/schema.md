@@ -16,11 +16,11 @@ Same names, columns and meaning in every language. Your own columns go in your o
 | `auth_user` | A person: their email, name and picture. Nothing here signs anyone in. |
 | `auth_account` | One way in: a password, or an account at a provider. |
 | `auth_session` | A browser that is signed in. |
-| `auth_token` | A link or a code that was mailed. |
+| `auth_token` | A link or a code that was mailed, or a code for [a phone app](../references/apps.md). |
 | `auth_flow` | A browser that is at a provider right now. |
 | `auth_limit` | A count of attempts. |
 
-**A password is an account like any other.** Its `provider` is `password`, its `provider_user_id` is the user's own id, so another email doesn't touch it, and it alone has a `password_hash`. The database refuses a password without a hash, a provider with one, and a second password for the same user. No provider may ever be called `password` or `code`.
+**A password is an account like any other.** Its `provider` is `password`, its `provider_user_id` is the user's own id, so another email doesn't touch it, and it alone has a `password_hash`. The database refuses a password without a hash, a provider with one, and a second password for the same user. No provider may ever be called `password`, `code` or `token`.
 
 - `auth_user.email` is unique, and `NULL` for someone whose provider proved none. An account always has an email or an `auth_account` row. One that only ever used codes has just the email.
 - `auth_token.user_id` becomes `NULL` when the user is deleted. *Why the link stays: [someone may delete the account to kill it](../references/unconfirmed.md#what-proves-it).*
@@ -39,7 +39,7 @@ No table says which organization is open: [the request does](../references/organ
 
 ## Coming from `auth_identity`
 
-The first version had a table `auth_identity`, and kept the `password_hash` in `auth_user`. Make `auth_account` as the file does, then run this in one transaction, with the app stopped:
+The first version had a table `auth_identity`, and kept the `password_hash` in `auth_user`. `auth_token` and `auth_flow` had fewer columns. Make `auth_account` as the file does, then run this in one transaction, with the app stopped:
 
 ```sql
 INSERT INTO auth_account (provider, provider_user_id, user_id, created_at)
@@ -48,7 +48,11 @@ INSERT INTO auth_account (provider, provider_user_id, user_id, password_hash, cr
   SELECT 'password', id, id, password_hash, created_at FROM auth_user WHERE password_hash IS NOT NULL;
 DROP TABLE auth_identity;
 ALTER TABLE auth_user DROP COLUMN password_hash;
+DROP TABLE auth_token;
+DROP TABLE auth_flow;
 ```
+
+Then make `auth_token` and `auth_flow` as the file does, with their indexes. Links that are out stop working, and people ask for new ones.
 
 ## In every table
 

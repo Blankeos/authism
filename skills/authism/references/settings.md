@@ -14,6 +14,7 @@ Spaces around a value are not part of it. An empty value counts as not set.
 | `SMTP_TLS` | `starttls` (default, and the server must offer it), `tls`, or `none`. |
 | `SMTP_USER`, `SMTP_PASSWORD` | *Both or neither.* If the mail server asks for them. |
 | `AUTH_CODE_KEY` | Turns [signing in with a code](../references/codes.md) on. 32 random bytes in base64: `openssl rand -base64 32`. Changing it ends the codes that are out. |
+| `AUTH_APP_URLS` | Where [a phone app](../references/apps.md#the-apps-address) may be sent back to: whole addresses with commas between them. Empty by default. |
 | `AUTH_ORGANIZATIONS` | `off` (default) or `on`. See [Organizations](../references/organizations.md). Its tables must be there. |
 | `AUTH_TRUSTED_PROXIES` | How many of your own proxies stand in front. Default 0. See [Limits](../references/limits.md). |
 | `AUTH_TOKEN_KEY`, `AUTH_TOKEN_AUDIENCE` | *Both or neither.* Turns the [token add-on](../references/tokens.md) on. |
@@ -31,6 +32,7 @@ The server **must not start**, and must exit with an error that names the variab
 - `AUTH_URL` is not an origin, or is `http:` for anything but `localhost`, `127.0.0.1` or `[::1]`;
 - `SMTP_TLS=none` or `AUTH_TEST_PROVIDERS` points anywhere but this machine, or is set while `AUTH_URL` is `https:`. *Why: a pretend Google lets anyone be anyone, so it must not be possible to leave one on in production;*
 - `AUTH_TRUSTED_PROXIES` is not a whole number from 0 up, or `AUTH_TOKEN_KEY` or `AUTH_CODE_KEY` is not 32 bytes in base64;
+- an address in `AUTH_APP_URLS` is [not whole or not an app's](../references/apps.md#the-apps-address);
 - `AUTH_CODE_KEY` is set and there is no mail, or `AUTH_ORGANIZATIONS` is anything but `on` or `off`.
 
 **`terminal`** is `on` for your own machine: each mail is printed instead of sent.

@@ -21,7 +21,7 @@ Counted in `auth_limit`, in fixed windows, **before** the work. First look, and 
 | `mail:invitation:<user id>:<email>` | 5 in 1 hour | inviting one address, to any organization |
 | `invite:<user id>` | 50 in 24 hours | inviting |
 | `invite_address:<address>` | 100 in 24 hours | inviting |
-| `start_address:<address>` | 60 in 15 minutes | going to a provider: `GET /auth/sign-in/:provider` and `POST /auth/providers/:provider`, together |
+| `start_address:<address>` | 60 in 15 minutes | going to a provider: `GET /auth/sign-in/:provider`, and `GET` and `POST /auth/providers/:provider`, together |
 
 A correct password deletes `sign_in:<email>:<address>`. Only a finished reset deletes `sign_in_email:<email>` too, and `mail:reset_password:<email>`, because the other links are gone with it. *Why not both after a correct password: the owner signing in would hand a guesser a new hundred each time. Why both limits: `sign_in:…` stops one guesser without locking the owner out; `sign_in_email` stops thousands of machines guessing at one account. When it is full, a linked provider still works, and so does a password reset, which is why mail counts each purpose by itself. What it costs: someone with twenty networks can fill it again before the owner has typed the new password, and keep an account that has only a password shut for as long as they go on.* An email in a bad form counts against the address only.
 
@@ -31,7 +31,9 @@ A correct password deletes `sign_in:<email>:<address>`. Only a finished reset de
 
 For a new address the user is part of the key. *Why: otherwise anyone with an account could keep others from adding theirs.*
 
-Nobody guesses the 256 bits of a link, so only a link that works is counted, right before hashing. *Why at all: a hash is slow on purpose, and a thousand at once would hold up everyone else's sign-in. Why not per address or email: nobody else can fill up your own link.* **Every endpoint that hashes has a limit**, also the next one you add.
+**What stays counted:** the reset links of a deleted account still count for up to an hour if the address signs up again. *Why: clearing them would let someone make and delete accounts to send an inbox mail without end.*
+
+Nobody guesses the 256 bits of a link or of [an app's code](../references/apps.md), so only a link that works is counted, right before hashing. *Why at all: a hash is slow on purpose, and a thousand at once would hold up everyone else's sign-in. Why not per address or email: nobody else can fill up your own link.* **Every endpoint that hashes has a limit**, also the next one you add.
 
 **Notices have no limit.** Someone who is in an account can fill its inbox with them by linking and unlinking, as fast as `start_address` lets them. *Why not: the one that is left out could be the one that matters.*
 
