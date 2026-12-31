@@ -1,12 +1,17 @@
 # Providers
 
-Google, GitHub, Apple and 31 others. Each needs two settings and no code.
+Recipes to pick from: Google, GitHub, Apple and 31 others. Your app has none of them until you ask for one, and then only that one.
+
+```text
+Add sign-in with Google, using https://github.com/Blankeos/authism
+```
 
 ## Turn one on
 
-1. Make an OAuth client at the provider, with the callback `AUTH_URL/auth/<id>/callback`, such as `https://app.example.com/auth/google/callback`.
-2. Set what it gives you. A few providers need more: [the list](../references/provider-list.md#the-list) says which.
-3. Restart, and sign in with it once. The entries were checked against the providers' docs, not with real keys.
+1. Copy its entry, unchanged, from [`data/providers.json`](../assets/javascript/src/auth/providers.json) to the `providers.json` in your app's auth folder. Settings for a provider that isn't in there do nothing.
+2. Make an OAuth client at the provider, with the callback `AUTH_URL/auth/<id>/callback`, such as `https://app.example.com/auth/google/callback`.
+3. Set what it gives you. A few providers need more: [the list](../references/provider-list.md#the-list) says which.
+4. Restart, and sign in with it once. The entries were checked against the providers' docs, not with real keys.
 
 ```sh title=".env"
 AUTH_URL=https://app.example.com

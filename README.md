@@ -12,19 +12,25 @@ Add auth to this app using https://github.com/Blankeos/authism
 
 The agent adds the code, the tables and the pages to your project, then runs the test. Look it over like any other change. [What happens next](https://authism.pages.dev/start).
 
+You get email and password. **Want Google? Say so:**
+
+```text
+Add auth with Google and GitHub to this app using https://github.com/Blankeos/authism
+```
+
 > 🤖 **Are you that agent?** Clone this repo outside the app, `git clone --depth 1 https://github.com/Blankeos/authism`, and follow [`AGENTS.md`](AGENTS.md) in it.
 
 ## What's in it
 
 | Part | What it is |
 |---|---|
-| 📖 **Spec**<br />the recipe | [The rules](docs/spec/index.md) for doing auth well, the same in every language |
-| 🍰 **Examples**<br />the cakes | [JavaScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) and [Blood](docs/blood.md), ready-made. Copy one and own it |
-| 😋 **Test**<br />the taster | [Checks your app](docs/testing.md) against the recipe, whatever it's written in |
+| 📖 **Spec**<br />(recipe) | [The rules](docs/spec/index.md) for doing auth well, the same in every language |
+| 🍰 **Examples**<br />(cakes) | [JavaScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) and [Blood](docs/blood.md), ready-made. Copy one and own it |
+| 😋 **Test**<br />(taster) | [Checks your app](docs/testing.md) against the recipe, whatever it's written in |
 
 The libraries in the examples are only our picks. Use the framework and database library you like: the recipe is what matters.
 
-Your app gets sign-up, sign-in, password reset, an account page, and [34 providers](docs/provider-list.md) such as Google, GitHub and Apple once you add their keys.
+Your app gets sign-up and sign-in with email and password, password reset, and an account page. For anything more, there are [recipes to pick from](docs/provider-list.md): Google, GitHub, Apple and 31 others. You get only the ones you ask for.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/%5Bimages%5D/cake-dark.svg">

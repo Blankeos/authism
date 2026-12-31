@@ -11,6 +11,12 @@ Open your app in any coding agent that can run commands, and say:
 Add auth to this app using https://github.com/Blankeos/authism
 ```
 
+You get sign-up and sign-in with email and password. Want Google? Say so:
+
+```text
+Add auth with Google and GitHub to this app using https://github.com/Blankeos/authism
+```
+
 ## What it does
 
 It finds your language and database, copies one folder of code, makes six tables, adds `/auth` and the pages, and runs the tests.
@@ -36,7 +42,7 @@ Then open http://localhost:4420/sign-up. The mail and the providers are pretend.
 
 This is an early version: a round of fixes to account linking and recovery is still on its way, so don't put it in a live app yet.
 
-These two can wait until your app works. Your agent can do both.
+The rest can wait until your app works. Your agent can do it with you.
 
 ### Turn on email confirmation
 
@@ -49,6 +55,12 @@ Turn it on before real people depend on their accounts:
 
 Accounts made before then confirm their address the next time they sign in. To try it without a mail server, set `AUTH_CONFIRM_EMAIL=terminal`: on your own machine only, each mail is printed where the server runs.
 
-### Turn on Google, GitHub and others
+### Add Google, GitHub or another
 
-Two settings each, and no code. [Providers](/provider-list) has the steps and all 34.
+Nothing is added that you didn't ask for. Ask your agent, by name:
+
+```text
+Add sign-in with Google, using https://github.com/Blankeos/authism
+```
+
+You make the keys at the provider, and put them in two settings. [Providers](/provider-list) has the recipes to pick from.

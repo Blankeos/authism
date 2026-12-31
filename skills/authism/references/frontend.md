@@ -32,7 +32,7 @@ Decide on `error.code`, never on `message`.
 
 ## Providers
 
-Show a button for each entry of `providers` in `/auth/methods`: its `name`, and its `id` for the address. POST to `/auth/:provider/start`, then `location.assign(url)`. The person comes back to `return_to`, or to `/sign-in?error=…`. Many providers have rules for how their button looks.
+Show a button for each entry of `providers` in `/auth/methods`, and nothing when it is empty: its `name`, and its `id` for the address. POST to `/auth/:provider/start`, then `location.assign(url)`. The person comes back to `return_to`, or to `/sign-in?error=…`. Many providers have rules for how their button looks.
 
 ## Accounts without an email
 

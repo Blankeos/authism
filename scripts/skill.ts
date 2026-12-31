@@ -99,6 +99,7 @@ const BLOCKS: Record<string, () => string> = {
   add: () => section("/add", "Steps"),
   confirm: () => section("/start", "Turn on email confirmation"),
   providers: () => section("/provider-list", "Turn one on"),
+  which: () => section("/add", "Which providers"),
   proxy: () => section("/add", "Behind a proxy"),
   rows: () => section("/add", "Rows from before"),
   port: () => section("/porting", "Steps"),

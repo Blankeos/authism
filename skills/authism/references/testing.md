@@ -30,6 +30,12 @@ Add part of a file name to run less: `bun run.ts reset`.
 | `AUTHISM_AT_ONCE` | How many files run side by side. Default 4. |
 | `AUTHISM_LIST` | Set it to see every test, not only failures. |
 
+## When your app has only some providers
+
+The tests sign in with every provider, so they need the whole [`providers.json`](../assets/javascript/src/auth/providers.json). An app keeps only the ones it uses. So run them on a throwaway copy of the app with the whole file put back, and built again: the code is the same, only that list differs.
+
+Run on the app as it is, the tests for missing providers fail, and so do those that use one along the way. With none, that is most of the tests; with Google and GitHub, about a third. It doesn't mean your app is broken, and it isn't a pass.
+
 ## What your app must do
 
 - **Read the [settings](../references/settings.md) from the environment.** The tests set them all, `PORT` and `DATABASE_URL` too. When the app has a `.env`, they send the unused ones empty, so that it can't fill them in.

@@ -1,6 +1,6 @@
 ---
 name: authism
-description: Adds self-owned authentication to an app by copying Authism's code (sign-up with confirmed email, passwords, sign-in with Google, GitHub, Apple and 31 other providers, password reset, sessions, rate limits) instead of installing an auth library, then checks it with a shared test suite. Use when someone asks for auth, login, sign-up, sessions or OAuth in their app, wants to replace an auth library or service, mentions Authism, or wants to port Authism to another language.
+description: Adds self-owned authentication to an app by copying Authism's code (sign-up and sign-in with email and password, password reset, sign-in with Google, GitHub or others when asked for, sessions, rate limits) instead of installing an auth library, then checks it with a shared test suite. Use when someone asks for auth, login, sign-up, sessions or OAuth in their app, wants to replace an auth library or service, mentions Authism, or wants to port Authism to another language.
 ---
 
 # Authism
@@ -17,14 +17,16 @@ It is only a backend. Pages are the app's own, in whatever it already uses.
 
 <!-- from the docs: add -->
 1. **Pick the version** in the app's language, and read its page: [JavaScript and TypeScript](references/javascript.md), [Rust](references/rust.md), [Go](references/go.md) or [Blood](references/blood.md). If there is none, [port it](references/porting.md).
-2. **Copy the auth folder**, whole: [`javascript/src/auth`](assets/javascript/src/auth) or [`rust/src/auth`](assets/rust/src/auth) to `src/auth`, [`go/auth`](assets/go/auth) to `auth`, or [`blood/src`](assets/blood/src) and [`blood/native`](assets/blood/native). Install what it uses; the language page lists it.
+2. **Copy the auth folder**, whole: [`javascript/src/auth`](assets/javascript/src/auth) or [`rust/src/auth`](assets/rust/src/auth) to `src/auth`, [`go/auth`](assets/go/auth) to `auth`, or [`blood/src`](assets/blood/src) and [`blood/native`](assets/blood/native). Install what it uses; the language page lists it. Its `providers.json` still holds every provider: the last step cuts it down.
 3. **Use what the app already has:** its framework, its database library and its database. The libraries in our examples are only our picks. Don't add Hono or Kysely, say, to an app that uses something else: change just the lines that touch them, file by file, with the original beside you. Everything else stays as it is, such as the order of the checks, the transactions and the answers. The tests show whether it still follows the recipe. Where the app has nothing yet, take our picks.
 4. **Make the tables** from [`schema`](assets/schema), in the app's own database and with its own migrations. Don't rename anything. An app that makes its tables when it starts makes these only if `auth_user` isn't there. The app's columns go in its own tables, pointing at `auth_user.id`.
 5. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
 6. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Tell the app's owner it is off, and [what that costs](references/unconfirmed.md). Put them in a `.env` that the app reads by itself, so it starts with the same command as before; what is already set wins over the file, even when it is empty. On any port but 3000, set `PORT` or `AUTH_URL` there too. Keep `.env` and the database file out of git, and add a `.env.example`.
 7. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
-8. **Bring the pages** in [Your frontend](references/frontend.md), made with whatever the app uses and in its look. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
-9. **Run the tests** [against the app](references/testing.md). Then start it and sign up once, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused.
+8. **Bring the pages** in [Your frontend](references/frontend.md), with buttons only for the providers that `/auth/methods` names, made with whatever the app uses and in its look. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
+9. **Run the tests** [against the app](references/testing.md), while `providers.json` is still whole: they sign in with every provider.
+10. **Keep only the providers that were asked for.** Cut the app's `providers.json` down to [the chosen ones](SKILL.md#which-providers), their entries unchanged. None chosen: the file is `{}`. Build again if the app is built.
+11. **Start it and sign up once**, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused. `/auth/methods` must name only chosen providers.
 <!-- end -->
 
 ### Turn on email confirmation
@@ -40,12 +42,27 @@ Turn it on before real people depend on their accounts:
 Accounts made before then confirm their address the next time they sign in. To try it without a mail server, set `AUTH_CONFIRM_EMAIL=terminal`: on your own machine only, each mail is printed where the server runs.
 <!-- end -->
 
-### Providers
+### Which providers
+
+<!-- from the docs: which -->
+Email and password are the default, with no provider. Add one only when:
+
+- the person named it, or
+- the app signs people in with it already, or
+- the app's settings hold its OAuth client id and secret. An API key, such as one for Google Maps, is not that.
+
+For the others, add nothing: no entry in `providers.json`, no button, no setting, no line in `.env` or `.env.example`. Don't stop to ask which ones. Finish, then say in one line that Google, GitHub and others can be added by asking.
+
+For a chosen one without keys, put its two names in `.env` and `.env.example`, empty. It stays off, without a button, until both are filled in, and then `AUTH_URL` is needed too. Say where to get them, and which callback to register. If the app has the keys under other names, use the names from [the list](references/provider-list.md#the-list). Never print them.
+<!-- end -->
+
+### Turn a provider on
 
 <!-- from the docs: providers -->
-1. Make an OAuth client at the provider, with the callback `AUTH_URL/auth/<id>/callback`, such as `https://app.example.com/auth/google/callback`.
-2. Set what it gives you. A few providers need more: [the list](references/provider-list.md#the-list) says which.
-3. Restart, and sign in with it once. The entries were checked against the providers' docs, not with real keys.
+1. Copy its entry, unchanged, from [`data/providers.json`](assets/javascript/src/auth/providers.json) to the `providers.json` in your app's auth folder. Settings for a provider that isn't in there do nothing.
+2. Make an OAuth client at the provider, with the callback `AUTH_URL/auth/<id>/callback`, such as `https://app.example.com/auth/google/callback`.
+3. Set what it gives you. A few providers need more: [the list](references/provider-list.md#the-list) says which.
+4. Restart, and sign in with it once. The entries were checked against the providers' docs, not with real keys.
 
 ```sh title=".env"
 AUTH_URL=https://app.example.com
@@ -98,6 +115,7 @@ If the server doesn't start, or a test fails for no clear reason, read [what the
 - **Never rewrite the copied code from memory** or swap parts of it for an auth library. Change only what touches a library the app doesn't use.
 - **Never link accounts just because the emails match.** The code links only when both sides are proven, by `verified` in `providers.json`. Never loosen it without a sentence in the provider's own docs.
 - **Never log or print** a token, password, code, cookie or mail body, and never commit a real key.
+- **Never add a provider nobody asked for**, not even as a comment or an empty setting.
 - **Never leave email confirmation off quietly.** Tell the owner, and what it costs.
 - **Never say it is "secure".** Say which tests passed, on which database, and what was not run.
 
@@ -113,7 +131,7 @@ Load only what the step needs.
 - [JavaScript](references/javascript.md): TypeScript on Bun, with Hono and Kysely, for PostgreSQL and SQLite.
 - [What it does not cover](references/not-covered.md): What is left out, and what no test here can see.
 - [Port it to a new language](references/porting.md): How to write Authism in another language from the spec and the tests.
-- [Providers](references/provider-list.md): 34 providers that need only settings, which ones prove an email and link by themselves, and how each was checked.
+- [Providers](references/provider-list.md): Recipes for Google, GitHub and 32 others, to pick from. Which ones prove an email, and how each was checked.
 - [Rust](references/rust.md): Rust with axum and sqlx, for PostgreSQL and SQLite.
 - [Endpoints](references/endpoints.md): Every path under /auth, and what each one does, step by step.
 - [The spec](references/spec.md): How to read the spec, and which page holds what.
