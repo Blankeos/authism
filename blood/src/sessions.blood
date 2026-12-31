@@ -18,6 +18,7 @@ pub struct User {
 @derive(sql.Row)
 pub struct Session {
     id: str,
+    token_hash: str,
     user_id: str,
     created_at: i64,
     last_used_at: i64,
@@ -90,7 +91,7 @@ pub fn current(s: Settings, v: Visit, mut cookies: Cookies) -> Option<Current> n
     let .Some(user) = owner else { return .None }
     if session.last_used_at <= time - HOUR {
         let until = std.num.min(time + IDLE, session.created_at + LONGEST)
-        if sql"UPDATE auth_session SET last_used_at = $time, expires_at = $until WHERE id = ${session.id}".exec()? > 0 {
+        if sql"UPDATE auth_session SET last_used_at = $time, expires_at = $until WHERE id = ${session.id} AND token_hash = $hash".exec()? > 0 {
             session.last_used_at = time
             session.expires_at = until
             cookies.set_session(s, token, until)
@@ -112,12 +113,12 @@ pub fn need_fresh_user(s: Settings, v: Visit, mut cookies: Cookies) -> Current n
 }
 
 /// First thing in a transaction that changes someone's account: their row, which makes all such
-/// transactions wait for each other, and then whether their session outlived the wait. What opened it is
-/// read only now too: that provider may have been unlinked meanwhile.
+/// transactions wait for each other, and then whether their session outlived the wait, under the token they
+/// came with: an unlink changes it, so that copies of the cookie stop. What opened it is read only now too.
 pub fn hold(who: Current) -> Option<Held> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let time = now()
     let held = sql"UPDATE auth_user SET updated_at = $time WHERE id = ${who.user.id} RETURNING *".returning_opt<User>()?
-    let alive = sql"SELECT * FROM auth_session WHERE id = ${who.session.id} AND expires_at > $time".query_opt<Session>()?
+    let alive = sql"SELECT * FROM auth_session WHERE id = ${who.session.id} AND token_hash = ${who.session.token_hash} AND expires_at > $time".query_opt<Session>()?
     let (.Some(user), .Some(session)) = (held, alive) else { return .None }
     .Some(Held { user: user.clone(), provider: session.provider.clone() })
 }

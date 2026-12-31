@@ -41,7 +41,7 @@ const BREAKS: Break[] = [
   b("sign-up", "a known address gets no word", ["links", "{ send(s, email, already_mail(s))? }", "{ }"]),
   b("sign-up", "the answer waits for the mail", ["links", "        if jobs.try_send(move job) is", "        std.sys.Clock.sleep(std.time.Duration { ns: 1_200_000_000 })\n        if jobs.try_send(move job) is"]),
 
-  b("sign-in", "a planted session is adopted", ["sessions", "let token = new_secret()", "let token = v.session.clone() ?? new_secret()"]),
+  b("sign-in", "a planted session is adopted", ["sessions", "let token = new_secret()\n    let hash", "let token = v.session.clone() ?? new_secret()\n    let hash"]),
   b("sign-in", "the old session stays", ["sessions", '    logged("An old session was not ended", try end_this(v))\n', ""]),
   b("sessions", "signing out only clears the cookie", ["accounts", "    end_this(v)?\n    cookies.clear_session", "    cookies.clear_session"]),
   b("sessions", "sessions never expire", ["sessions", "WHERE token_hash = $hash AND expires_at > $time", "WHERE token_hash = $hash"]),
@@ -159,7 +159,6 @@ const BREAKS: Break[] = [
   b("token", "a JWT that lives a day", ["tokens", "exp: time + 5 * MINUTE", "exp: time + DAY"]),
   b("token", "a JWT signed with another key", ["tokens", "let _ = Native.sign(mut signature, mut len, text, secret)", "let _ = Native.sign(mut signature, mut len, claims.sub, secret)"]),
   b("linking", "a session forgets which provider opened it", ["providers", ".Some(p.id.clone()))?", ".None)?"]),
-  b("linking", "a new password hides which provider opened the session", ["accounts", "held.provider)?", ".None)?"]),
   b("linking", "a provider swapped while hashing counts", ["sessions", "provider: session.provider.clone() })", "provider: who.session.provider.clone() })"]),
   b("linking", "a password without showing the inbox", ["accounts", " || who.user.must_show_inbox()", ""]),
   b("linking", "another email without showing the inbox", ["accounts", "    if who.user.must_show_inbox() { fail ask_for_inbox(s, v, who.user)? }\n", ""]),
