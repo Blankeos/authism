@@ -3,13 +3,13 @@
 
 /* The colours of the cake. */
 :root {
-  --page: #fffdf8; --ink: #2b1a14; --quiet: #755443; --line: #cdb79f; --hairline: #eee2d0;
+  --page: #fffdf8; --ink: #2b1a14; --quiet: #755443; --line: #cdb79f; --edge: #9a8069; --hairline: #eee2d0;
   --jam: #b4213f; --jam-deep: #97183a; --on-jam: #fff6e6; --soft: #f7edda; --soft-hover: #f0e2c8; --ring: #1f5fbf;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #1c1310; --ink: #fdf3e3; --quiet: #cfb5a0; --line: #7a5f50; --hairline: #38281f;
+    --page: #1c1310; --ink: #fdf3e3; --quiet: #cfb5a0; --line: #7a5f50; --edge: #8a6d5c; --hairline: #38281f;
     --jam: #c42a4b; --jam-deep: #d63f5f; --on-jam: #fff6e6; --soft: #30221b; --soft-hover: #3d2c23; --ring: #8ab8ff;
     color-scheme: dark;
   }
@@ -35,7 +35,7 @@ a:hover { text-decoration-color: currentColor }
 /* Forms */
 form { display: grid; gap: 16px }
 label { display: grid; gap: 6px; font-weight: 700; font-size: 15px }
-input { font: inherit; font-weight: 400; font-size: 16px; width: 100%; height: 48px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: inherit }
+input { font: inherit; font-weight: 400; font-size: 16px; width: 100%; height: 48px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 10px; background: transparent; color: inherit }
 input[aria-invalid=true] { border-color: var(--jam) }
 input:read-only { border-color: transparent; background: var(--soft) }
 .password { display: grid; gap: 6px }

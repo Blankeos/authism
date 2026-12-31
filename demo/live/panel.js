@@ -15,7 +15,7 @@ function el(kind, props = {}, ...children) {
 
 // ---- What a request means, in words ----------------------------------------------------------
 
-/** Where a refusal comes from, by its fixed code in docs/spec/requests.md. */
+/** Which layer says no, by the fixed code in docs/spec/requests.md. */
 const REFUSED = {
   cross_site: [ROUTES, "Stopped: another site asked."],
   not_json: [ROUTES, "Stopped: that isn't JSON."],
@@ -49,17 +49,17 @@ const CAME_BACK = {
 const WENT = {
   "GET /auth/methods": [WAYS, "Asked which ways in are on.", "Ways in"],
   "GET /auth/session": [DATABASE, "The cookie names a session, and the session names a person.", "Who is this?"],
-  "POST /auth/sign-up": [WAYS, "Same answer for every email, known or not. The mail goes out after.", "Sign up"],
+  "POST /auth/sign-up": [DATABASE, "Same answer for every email, known or not. The mail goes out after.", "Sign up"],
   "POST /auth/sign-up/finish": [DATABASE, "The link proved the inbox. Now there is an account, and a session.", "Finish signing up"],
   "POST /auth/sign-in": [DATABASE, "Password checked, new session made. Only a hash of its token is kept.", "Sign in"],
   "POST /auth/sign-out": [DATABASE, "The session is deleted, not just the cookie.", "Sign out"],
-  "POST /auth/reset-password": [WAYS, "Same answer for every email, known or not. The mail goes out after.", "Forgot password"],
+  "POST /auth/reset-password": [DATABASE, "Same answer for every email. A mail goes out only if it has an account.", "Forgot password"],
   "POST /auth/reset-password/finish": [DATABASE, "New password. Every session and every other link is gone.", "Reset password"],
-  "POST /auth/link": [WAYS, "Looked at the link without using it up.", "Look at a link"],
+  "POST /auth/link": [DATABASE, "Looked at the link without using it up.", "Look at a link"],
   "GET /auth/sessions": [DATABASE, "Your sessions, one for each browser.", "List sessions"],
   "DELETE /auth/sessions": [DATABASE, "Every session is deleted.", "Sign out everywhere"],
   "POST /auth/password": [DATABASE, "New password, new session. All the others are gone.", "Change password"],
-  "POST /auth/email": [WAYS, "Nothing changes until the new inbox answers.", "Change email"],
+  "POST /auth/email": [DATABASE, "Nothing changes until the new inbox answers.", "Change email"],
   "POST /auth/email/finish": [DATABASE, "New email, new session. All the others are gone.", "Finish changing email"],
   "DELETE /auth/user": [DATABASE, "The account and everything tied to it is deleted.", "Delete account"],
 }
@@ -72,11 +72,11 @@ function meaning(visit) {
   const known = WENT[`${visit.method} ${path}`]
   let title = known?.[2] ?? path
   let good = known
-  if (provider && path.endsWith("/start")) [title, good] = [`Go to ${name}`, [WAYS, "Only the browser holding this cookie can come back."]]
+  if (provider && path.endsWith("/start")) [title, good] = [`Go to ${name}`, [DATABASE, "Only the browser holding this cookie can come back."]]
   if (provider && path.endsWith("/callback")) {
     title = `Back from ${name}`
     const error = /[?&]error=([a-z_]+)/.exec(visit.got.location ?? "")?.[1]
-    if (error) return { title, reach: WAYS, text: CAME_BACK[error] ?? CAME_BACK.sign_in_failed }
+    if (error) return { title, reach: WAYS, stopped: true, text: CAME_BACK[error] ?? CAME_BACK.sign_in_failed }
     const signedIn = visit.got.cookies.some((one) => one.name.endsWith("auth_session") && !one.cleared)
     good = [DATABASE, signedIn ? `${name} says who it is. A session starts here.` : `${name} is linked. Same session as before.`]
   }
@@ -89,7 +89,7 @@ function meaning(visit) {
   if (path === "/auth/session" && visit.status === 200 && !visit.got.body?.user) return { title, reach: SESSIONS, text: "Nobody is signed in." }
   if (code) {
     const [reach, text] = REFUSED[code] ?? [ROUTES, "Something went wrong in the backend."]
-    return { title, reach, text: code === "weak_password" && path.endsWith("/finish") ? `${text} The link still works.` : text }
+    return { title, reach, stopped: true, text: code === "weak_password" && path.endsWith("/finish") ? `${text} The link still works.` : text }
   }
   const [reach, text] = good ?? [ROUTES, ""]
   return { title, reach, text }
@@ -123,7 +123,7 @@ const quietly = (work) => {
   for (const thing of [key, back]) thing.style.transition = ""
 }
 let timer
-/** The key goes down as far as the request got. If a cookie was set, it comes back up. */
+/** The key goes down as far as the request got, or to the layer that said no. If a cookie was set, it comes back up. */
 function follow(reach, cookieBack, move) {
   clearTimeout(timer)
   svg.setAttribute("aria-label", `A layer cake. The request went down to ${LAYERS[reach].name}${cookieBack ? ", and a cookie came back up" : ""}.`)
@@ -158,16 +158,15 @@ const list = el("ul.past-list")
 const reads = el("input", { type: "checkbox", onchange: () => list.classList.toggle("reads", reads.checked) })
 const earlier = el("section", { hidden: true }, el("div.line", {}, el("h3", {}, "So far"), el("label.reads", {}, reads, "Show reads too")), list)
 const skipped = el("p.quiet", { role: "status" })
-const foot = el("div.foot", {},
-  el("p.quiet", {}, "Demo only: Google, GitHub and mail are pretend. Secrets are cut short."),
-  el("button.small", {
-    type: "button",
-    async onclick() {
-      const res = await fetch("/demo-live/skip", { method: "POST" }).catch(() => null)
-      skipped.textContent = res?.ok ? "20 minutes went by. Waits are over, and sign-ins aren't fresh any more." : "That didn't work."
-    },
-  }, "Skip 20 minutes"), skipped)
-document.querySelector("#live").append(el("div", {}, el("div.top", {}, answeredBy), inbox, cakeBox, what, detail, earlier, foot))
+const skipButton = el("button.small", {
+  type: "button",
+  async onclick() {
+    const res = await fetch("/demo-live/skip", { method: "POST" }).catch(() => null)
+    skipped.textContent = res?.ok ? "20 minutes went by. Short waits are over, and sign-ins aren't fresh any more." : "That didn't work."
+  },
+}, "Skip 20 minutes")
+const foot = el("p.quiet", {}, "Demo only: Google, GitHub and mail are pretend. Secrets are cut short.")
+document.querySelector("#live").append(el("div", {}, el("div.top", {}, answeredBy, skipButton, skipped), inbox, cakeBox, what, detail, earlier, foot))
 
 const shorter = (_, value) => (typeof value === "string" && value.length > 60 ? `${value.slice(0, 44)}…` : value)
 const code = (value) => el("pre", {}, typeof value === "string" ? value : JSON.stringify(value, shorter, 2))
@@ -189,10 +188,12 @@ let picked = null
 
 function draw(visit, move) {
   picked = visit.id
-  const { title, reach, text } = meaning(visit)
+  const { title, reach, stopped, text } = meaning(visit)
   const cookieBack = visit.got.cookies.some((one) => !one.cleared)
   follow(reach, cookieBack, move)
-  what.replaceChildren(el("b", {}, title), el("span", {}, text))
+  what.replaceChildren(
+    el("b", {}, title, stopped && ` · Stopped at ${LAYERS[reach].name}`), el("span", {}, text),
+    visit.elsewhere ? el("span.quiet", {}, "From another browser") : "")
   const { sent, got } = visit
   detail.replaceChildren(...[
     el("section", {}, el("h3", {}, "Sent"),
@@ -214,7 +215,7 @@ function add(visit, move) {
   visits.push(visit)
   earlier.hidden = false
   const button = el("button", { type: "button", onclick: () => { draw(visit, true); cakeBox.scrollIntoView({ block: "nearest", behavior: still.matches ? "auto" : "smooth" }) } },
-    el("code", {}, `${visit.method} ${visit.path}`), el("span.status", {}, String(visit.status)))
+    el("code", {}, `${visit.method} ${visit.path}`), visit.elsewhere && el("small", {}, "Another browser"), el("span.status", {}, String(visit.status)))
   button.dataset.id = visit.id
   if (onlyAsks(visit)) button.classList.add("quiet")
   list.prepend(el(onlyAsks(visit) ? "li.read" : "li", {}, button))
@@ -254,19 +255,34 @@ function addLetter(mail) {
 
 // ---- Listening -------------------------------------------------------------------------------
 
-const events = new EventSource("/demo-live/events")
-events.addEventListener("start", ({ data }) => {
-  const { language, history } = JSON.parse(data)
+let events
+let run
+function listen() {
+  events = new EventSource("/demo-live/events")
+  events.addEventListener("start", ({ data }) => start(JSON.parse(data)))
+  events.onmessage = ({ data }) => take(JSON.parse(data), true)
+  events.onerror = () => (answeredBy.textContent = "The demo stopped. Start it again.")
+}
+
+function start({ run: now, language, history }) {
+  // Started again with an empty database: nothing on this page is true any more.
+  if (run && run !== now) return location.reload()
   answeredBy.textContent = `Answered by ${language}`
-  if (visits.length || letters.length) {
+  if (run) {
     // Connected again: only what we missed.
     const last = Math.max(0, ...visits.map((one) => one.id), ...letters.map((one) => one.id))
     return history.filter((one) => one.id > last).forEach((one) => take(one, false))
   }
+  run = now
   // After a full page load, show the last thing that happened as if it just did.
   const lastVisit = history.findLast((one) => one.kind === "visit" && !onlyAsks(one))
   history.forEach((one) => take(one, one === lastVisit && Date.now() - one.at < 4000))
-})
-events.onmessage = ({ data }) => take(JSON.parse(data), true)
-events.onerror = () => (answeredBy.textContent = "The demo stopped. Start it again.")
+}
 const take = (event, move) => (event.kind === "mail" ? addLetter(event) : add(event, move))
+
+// A browser allows six open connections to one place, so a tab nobody looks at lets go of its own.
+document.addEventListener("visibilitychange", () => {
+  events?.close()
+  if (!document.hidden) listen()
+})
+if (!document.hidden) listen()

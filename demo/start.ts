@@ -88,7 +88,7 @@ void backend.exited.then((code) => {
 // ---- What the panel is told ------------------------------------------------------------------
 
 type Visit = {
-  kind: "visit"; id: number; at: number; method: string; path: string; status: number
+  kind: "visit"; id: number; at: number; by: string | null; method: string; path: string; status: number
   sent: { cookies: string[]; body: unknown }
   got: { location: string | null; wait: number | null; body: unknown; cookies: SeenCookie[] }
 }
@@ -96,13 +96,30 @@ type Letter = { kind: "mail"; id: number; at: number; to: string; subject: strin
 
 const history: (Visit | Letter)[] = []
 const mails = new Map<number, Mail>()
-const listeners = new Set<ReadableStreamDefaultController<string>>()
+/** Who listens, and in which browser. */
+const listeners = new Map<ReadableStreamDefaultController<string>, string | null>()
+const run = crypto.randomUUID()
 let count = 0
 
 function tell(event: Visit | Letter) {
   history.push(event)
   if (history.length > 200) history.shift()
-  for (const listener of listeners) listener.enqueue(`data: ${JSON.stringify(event)}\n\n`)
+  for (const [listener, browser] of listeners) listener.enqueue(`data: ${JSON.stringify(seenFrom(browser, event))}\n\n`)
+}
+
+/** The panel's own cookie, so it can tell two browsers apart. The backend never gets it. */
+const BROWSER = /(?:^|;\s*)authism_demo=([\w-]+)/
+const browserOf = (req: Request) => BROWSER.exec(req.headers.get("cookie") ?? "")?.[1] ?? null
+function seenFrom(browser: string | null, event: Visit | Letter) {
+  if (event.kind === "mail") return event
+  const { by, ...visit } = event
+  return { ...visit, elsewhere: by !== browser }
+}
+
+/** Another site may send things here, but may not write on the panel. Coming back from a provider is fine. */
+function fromAnotherSite(req: Request) {
+  const opened = req.method === "GET" && req.headers.get("sec-fetch-dest") === "document"
+  return req.headers.get("sec-fetch-site") === "cross-site" && !opened
 }
 
 mail.onMail = (letter) => {
@@ -117,15 +134,18 @@ async function passOn(req: Request, address: string): Promise<Response> {
   const headers = new Headers(req.headers)
   headers.set("x-forwarded-for", address)
   headers.delete("accept-encoding")
+  const sentCookies = (req.headers.get("cookie") ?? "").split(";").map((one) => one.trim()).filter((one) => one && !one.startsWith("authism_demo="))
+  if (sentCookies.length) headers.set("cookie", sentCookies.join("; "))
+  else headers.delete("cookie")
   const body = req.body ? await req.arrayBuffer() : undefined
   const res = await fetch(backendUrl + pathname + search, { method: req.method, headers, body, redirect: "manual" })
   const answer = await res.text()
   const cookies = res.headers.getSetCookie()
   const location = res.headers.get("location")
-  tell({
-    kind: "visit", id: ++count, at: Date.now(), method: req.method, path: shortenText(pathname + search), status: res.status,
+  if (!fromAnotherSite(req)) tell({
+    kind: "visit", id: ++count, at: Date.now(), by: browserOf(req), method: req.method, path: shortenText(pathname + search), status: res.status,
     sent: {
-      cookies: (req.headers.get("cookie") ?? "").split(";").map((one) => one.trim()).filter((one) => /^auth_(session|flow)=/.test(one)).map((one) => {
+      cookies: sentCookies.filter((one) => /^auth_(session|flow)=/.test(one)).map((one) => {
         const { name, value } = shortenCookie(one)
         return `${name}=${value}`
       }),
@@ -169,7 +189,9 @@ async function answer(req: Request, server: Bun.Server<undefined>): Promise<Resp
   if (pathname.startsWith("/demo-live/")) return live(req, pathname.slice("/demo-live/".length), server)
   if (siteFiles.has(pathname) && pathname !== "/index.html") return new Response(Bun.file(site + pathname), { headers: POLICY })
   const page = await Bun.file(join(site, "index.html")).text()
-  return new Response(page.replace("</body>", `${PANEL}\n</body>`), { headers: { ...POLICY, "Content-Type": "text/html; charset=utf-8" } })
+  const headers = new Headers({ ...POLICY, "Content-Type": "text/html; charset=utf-8" })
+  if (!browserOf(req)) headers.set("Set-Cookie", `authism_demo=${crypto.randomUUID()}; Path=/; HttpOnly; SameSite=Lax`)
+  return new Response(page.replace("</body>", `${PANEL}\n</body>`), { headers })
 }
 
 function live(req: Request, name: string, server: Bun.Server<undefined>): Response {
@@ -183,8 +205,8 @@ function live(req: Request, name: string, server: Bun.Server<undefined>): Respon
     const stream = new ReadableStream<string>({
       start(controller) {
         mine = controller
-        listeners.add(mine)
-        mine.enqueue(`event: start\ndata: ${JSON.stringify({ language: language.name, history })}\n\n`)
+        listeners.set(mine, browserOf(req))
+        mine.enqueue(`event: start\ndata: ${JSON.stringify({ run, language: language.name, history: history.map((one) => seenFrom(browserOf(req), one)) })}\n\n`)
       },
       cancel: () => void listeners.delete(mine),
     })
