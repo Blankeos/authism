@@ -7,7 +7,11 @@ Passing the tests means these checks pass, not that nothing can go wrong.
 
 ## What was checked
 
-On 31 December 2026 the JavaScript version passed all 84 tests on SQLite and on PostgreSQL 17. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 101 of 101 on SQLite and 105 of 105 on PostgreSQL. A separate review by an AI agent found 11 problems, all fixed.
+On 31 December 2026 the JavaScript version passed all 94 tests on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 118 of 118.
+
+On PostgreSQL 17 an earlier version from the same day passed all 84 tests it had then. What came after was not run there yet: passwords from 8 characters, and [unconfirmed emails](/spec/unconfirmed).
+
+A review of that earlier version by an AI agent found 11 problems, all fixed.
 
 No person has audited it yet. Real Google, GitHub and mail servers are played by pretend ones.
 

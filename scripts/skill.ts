@@ -8,7 +8,7 @@ const root = join(import.meta.dir, "..")
 const skill = "skills/authism"
 const REPO = "https://github.com/Blankeos/authism/"
 /** Only for people reading the site. */
-const NOT_FOR_AGENTS = ["index.mdx", "start.md"]
+const NOT_FOR_AGENTS = ["index.mdx", "start.md", "add.md"]
 /** What an agent copies or runs. Everything else stays in the repo. */
 const ASSETS = ["data", "demo/site", "schema", "suite", "javascript"]
 const LEAVE_OUT = /(^|\/)(node_modules|bun\.lock|\.DS_Store|suite\/README\.md)(\/|$)|\.db|\/figtree-/
@@ -48,6 +48,8 @@ function links(text: string, from: string, up: string) {
     const [path = "", anchor] = target.split("#")
     const page = pages.find((one) => one.route === path)
     if (!page) problems.push(`${from} links to ${path}, which is not a page`)
+    if (path === "/add") return `](${up}SKILL.md${anchor ? `#${anchor}` : ""})` // its sections are in there
+    if (page && !references.includes(page)) problems.push(`${from} links to ${path}, which the skill leaves out`)
     return `](${up}references/${page?.name}${anchor ? `#${anchor}` : ""})`
   })
 }
@@ -62,6 +64,10 @@ function section(route: string, heading: string) {
 
 const BLOCKS: Record<string, () => string> = {
   add: () => section("/add", "Steps"),
+  confirm: () => section("/add", "Turn on email confirmation"),
+  providers: () => section("/add", "Google and GitHub"),
+  proxy: () => section("/add", "Behind a proxy"),
+  rows: () => section("/add", "Rows from before"),
   port: () => section("/porting", "Steps"),
   references: () => references.map((page) => `- [${page.title}](${page.route}): ${page.description}`).join("\n"),
 }
@@ -72,9 +78,9 @@ const pointers = (text: string) => text
   .replace(/\bdocs\/spec\b/g, "references/spec.md")
 
 const out: Record<string, string> = {}
-for (const page of pages) {
+for (const page of references) {
   const text = links(page.body, `docs/${page.source}`, "../")
-  if (references.includes(page)) out[`${skill}/references/${page.name}`] = `# ${page.title}\n\n${text}\n`
+  out[`${skill}/references/${page.name}`] = `# ${page.title}\n\n${text}\n`
 }
 out[LIST_IN_CODE] = out[`${skill}/assets/${LIST_IN_CODE}`] = read(LIST)
 for (const path of ASSETS.flatMap(filesIn)) if (path !== LIST && path !== LIST_IN_CODE) out[`${skill}/assets/${path}`] = pointers(read(path))
