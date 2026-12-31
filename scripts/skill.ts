@@ -1,0 +1,100 @@
+// Builds skills/authism from the docs, the tables, the tests and the code, so nothing is written twice.
+// bun scripts/skill.ts            writes it
+// bun scripts/skill.ts --check    fails when it is out of date, or when a link in the docs leads nowhere
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join, relative } from "node:path"
+
+const root = join(import.meta.dir, "..")
+const skill = "skills/authism"
+const REPO = "https://github.com/Blankeos/authism/"
+/** Only for people reading the site. */
+const NOT_FOR_AGENTS = ["index.mdx", "start.md"]
+/** What an agent copies or runs. Everything else stays in the repo. */
+const ASSETS = ["data", "example", "schema", "suite", "javascript"]
+const LEAVE_OUT = /(^|\/)(node_modules|bun\.lock|\.DS_Store|suite\/README\.md)(\/|$)|\.db/
+
+const read = (path: string) => readFileSync(join(root, path), "utf8")
+const filesIn = (folder: string): string[] =>
+  !existsSync(join(root, folder)) ? [] : readdirSync(join(root, folder)).flatMap((name) => {
+    const path = `${folder}/${name}`
+    if (LEAVE_OUT.test(path)) return []
+    return statSync(join(root, path)).isDirectory() ? filesIn(path) : [path]
+  }).sort()
+
+type Page = { source: string; route: string; name: string; title: string; description: string; body: string }
+const pages: Page[] = filesIn("docs").filter((path) => /\.mdx?$/.test(path)).map((path) => {
+  const source = relative("docs", path)
+  const [, head = "", body = ""] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(read(path)) ?? []
+  const field = (key: string) => new RegExp(`^${key}: (.+)$`, "m").exec(head)?.[1] ?? ""
+  const route = "/" + source.replace(/\.mdx?$/, "").replace(/(^|\/)index$/, "")
+  return { source, route, name: route.split("/").at(-1)! + ".md", title: field("title"), description: field("description"), body: body.trim() }
+})
+const references = pages.filter((page) => !NOT_FOR_AGENTS.includes(page.source))
+const problems: string[] = []
+
+/** Site links and repo links, turned into files inside the skill. `up` leads from the file to the skill. */
+function links(text: string, from: string, up: string) {
+  return text.replace(/\]\(([^)\s]+)\)/g, (whole, target: string) => {
+    const inRepo = /^(?:blob|tree)\/main\/(.+)$/.exec(target.startsWith(REPO) ? target.slice(REPO.length) : "")?.[1]
+    if (inRepo) {
+      if (!existsSync(join(root, inRepo))) problems.push(`${from} links to ${inRepo}, which is not in the repo`)
+      return `](${up}assets/${inRepo})`
+    }
+    if (!target.startsWith("/") || target === "/llms.txt") return whole
+    const [path = "", anchor] = target.split("#")
+    const page = pages.find((one) => one.route === path)
+    if (!page) problems.push(`${from} links to ${path}, which is not a page`)
+    return `](${up}references/${page?.name}${anchor ? `#${anchor}` : ""})`
+  })
+}
+
+/** The part of a page under one heading. */
+function section(route: string, heading: string) {
+  const body = pages.find((page) => page.route === route)?.body ?? ""
+  const found = `\n${body}\n## `.split(`\n## ${heading}\n`)[1]?.split("\n## ")[0]?.trim()
+  if (!found) throw new Error(`${route} has no "${heading}"`)
+  return found
+}
+
+const BLOCKS: Record<string, () => string> = {
+  add: () => section("/add", "Steps"),
+  port: () => section("/porting", "Steps"),
+  references: () => references.map((page) => `- [${page.title}](${page.route}): ${page.description}`).join("\n"),
+}
+
+const out: Record<string, string> = {}
+for (const page of pages) {
+  const text = links(page.body, `docs/${page.source}`, "../")
+  if (references.includes(page)) out[`${skill}/references/${page.name}`] = `# ${page.title}\n\n${text}\n`
+}
+for (const path of ASSETS.flatMap(filesIn)) out[`${skill}/assets/${path}`] = read(path)
+out["javascript/src/auth/common-passwords.txt"] = read("data/common-passwords.txt")
+out[`${skill}/assets/javascript/src/auth/common-passwords.txt`] = read("data/common-passwords.txt")
+// SKILL.md is written by hand, apart from the blocks between its markers.
+out[`${skill}/SKILL.md`] = read(`${skill}/SKILL.md`).replace(
+  /(<!-- from the docs: (\w+) -->\n)[\s\S]*?(<!-- end -->)/g,
+  (_, start: string, name: string, end: string) => start + `${links(BLOCKS[name]!(), "SKILL.md", "")}\n${end}`,
+)
+
+if (new Set(references.map((page) => page.name)).size !== references.length) problems.push("two pages would become the same reference file")
+if (problems.length) {
+  console.error(problems.join("\n"))
+  process.exit(1)
+}
+
+const old = [...filesIn(`${skill}/references`), ...filesIn(`${skill}/assets`)].filter((path) => !(path in out))
+const changed = Object.keys(out).filter((path) => !existsSync(join(root, path)) || read(path) !== out[path])
+if (process.argv.includes("--check")) {
+  if (old.length + changed.length === 0) {
+    console.log("The skill is up to date.")
+    process.exit()
+  }
+  console.error(`Out of date. Run: bun scripts/skill.ts\n${[...changed, ...old].map((path) => `  ${path}`).join("\n")}`)
+  process.exit(1)
+}
+for (const path of old) rmSync(join(root, path))
+for (const path of changed) {
+  mkdirSync(dirname(join(root, path)), { recursive: true })
+  writeFileSync(join(root, path), out[path]!)
+}
+console.log(`${Object.keys(out).length} files, ${changed.length} written, ${old.length} removed`)
