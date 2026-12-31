@@ -1,0 +1,66 @@
+-- Authism, PostgreSQL. All times are whole unix seconds (UTC): no time zones to get wrong.
+
+CREATE TABLE auth_user (
+  id            TEXT   PRIMARY KEY,
+  email         TEXT   NOT NULL UNIQUE,      -- normalised, always proven (SPEC.md, "Emails")
+  name          TEXT,                        -- typed by the person or a provider: escape it
+  password_hash TEXT,                        -- Argon2id, or NULL when there is no password
+  created_at    BIGINT NOT NULL,
+  updated_at    BIGINT NOT NULL
+);
+
+-- A Google or GitHub account that may sign in as this user.
+CREATE TABLE auth_identity (
+  provider         TEXT   NOT NULL,          -- 'google' or 'github'
+  provider_user_id TEXT   NOT NULL,          -- Google's sub, GitHub's numeric id
+  user_id          TEXT   NOT NULL REFERENCES auth_user (id) ON DELETE CASCADE,
+  created_at       BIGINT NOT NULL,
+  PRIMARY KEY (provider, provider_user_id),
+  UNIQUE (user_id, provider)
+);
+
+CREATE TABLE auth_session (
+  id               TEXT   PRIMARY KEY,       -- safe to show: names a session, never opens it
+  token_hash       TEXT   NOT NULL UNIQUE,
+  user_id          TEXT   NOT NULL REFERENCES auth_user (id) ON DELETE CASCADE,
+  created_at       BIGINT NOT NULL,
+  last_used_at     BIGINT NOT NULL,
+  expires_at       BIGINT NOT NULL,
+  ip               TEXT,
+  user_agent       TEXT
+);
+CREATE INDEX auth_session_user ON auth_session (user_id);
+CREATE INDEX auth_session_expires ON auth_session (expires_at);
+
+-- Links sent by email.
+CREATE TABLE auth_token (
+  token_hash TEXT   PRIMARY KEY,
+  purpose    TEXT   NOT NULL,                -- 'sign_up', 'reset_password' or 'change_email'
+  email      TEXT   NOT NULL,                -- where the link was sent
+  user_id    TEXT   REFERENCES auth_user (id) ON DELETE CASCADE,  -- NULL for 'sign_up'
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX auth_token_user ON auth_token (user_id);
+CREATE INDEX auth_token_expires ON auth_token (expires_at);
+
+-- Browsers that are at Google or GitHub right now.
+CREATE TABLE auth_flow (
+  state_hash   TEXT   PRIMARY KEY,
+  browser_hash TEXT   NOT NULL,              -- the cookie of the browser that started it
+  provider     TEXT   NOT NULL,
+  verifier     TEXT   NOT NULL,              -- PKCE
+  nonce        TEXT   NOT NULL,
+  return_to    TEXT   NOT NULL,
+  user_id      TEXT   REFERENCES auth_user (id) ON DELETE CASCADE,  -- who is linking, or NULL
+  expires_at   BIGINT NOT NULL
+);
+CREATE INDEX auth_flow_expires ON auth_flow (expires_at);
+
+-- Attempts, counted per key in fixed windows.
+CREATE TABLE auth_limit (
+  key       TEXT   PRIMARY KEY,
+  count     BIGINT NOT NULL,
+  resets_at BIGINT NOT NULL
+);
+CREATE INDEX auth_limit_resets ON auth_limit (resets_at);
