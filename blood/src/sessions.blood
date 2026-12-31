@@ -4,9 +4,13 @@ namespace authism
 @derive(sql.Row)
 pub struct User {
     id: str,
-    email: str,
+    /// `None` when a provider made the account and nobody proved an address.
+    email: Option<str>,
     email_confirmed_at: Option<i64>,
+    /// 1 once a mailed link made the account, or took it back.
+    from_mail: i64,
     name: Option<str>,
+    picture: Option<str>,
     password_hash: Option<str>,
     created_at: i64,
 }
@@ -27,7 +31,7 @@ pub struct Current { user: User, session: Session }
 pub struct NewSession { session: Session, token: str }
 
 @derive(std.Json)
-pub struct UserView { id: str, email: str, email_confirmed: bool, name: Option<str>, created_at: i64, has_password: bool, providers: Vec<str> }
+pub struct UserView { id: str, email: Option<str>, email_confirmed: bool, name: Option<str>, picture: Option<str>, created_at: i64, has_password: bool, providers: Vec<str> }
 @derive(std.Json)
 pub struct SessionView { id: str, created_at: i64, last_used_at: i64, expires_at: i64, ip: Option<str>, user_agent: Option<str>, current: bool }
 @derive(std.Json)
@@ -37,10 +41,16 @@ priv const IDLE: i64 = 7 * DAY
 priv const LONGEST: i64 = 30 * DAY
 priv const FRESH: i64 = 10 * MINUTE
 
+/// The address someone typed and nobody proved, while this app asks for proof. An account without an
+/// email has nothing to prove.
+pub fn User.must_prove(user: User, s: Settings) -> Option<str> {
+    if s.must_confirm() && user.email_confirmed_at is .None { user.email.clone() } else { .None }
+}
+
 pub fn view_user(user: User) -> UserView needs { sql.Db } fails { sql.Error } {
     UserView {
         id: user.id.clone(), email: user.email.clone(), email_confirmed: user.email_confirmed_at is .Some(_),
-        name: user.name.clone(), created_at: user.created_at, has_password: user.password_hash is .Some(_),
+        name: user.name.clone(), picture: user.picture.clone(), created_at: user.created_at, has_password: user.password_hash is .Some(_),
         providers: linked_to(user.id)?,
     }
 }
@@ -127,11 +137,11 @@ pub fn end_this(v: Visit) needs { sql.Db, Native } fails { sql.Error } {
     if v.session is .Some(token) { let _ = sql"DELETE FROM auth_session WHERE token_hash = ${hash_secret(token)}".exec()? }
 }
 
-/// Every session of theirs but `keep`, and their links. While nobody has proven the address, links
-/// that would prove it stay: whoever took it could otherwise kill each before the owner opens it.
+/// Every session of theirs but `keep`, and their links. Until a mailed link made the account or took it
+/// back, its reset links stay: whoever came first could otherwise kill each before the inbox's owner opens it.
 pub fn end_everything(user: User, keep: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM auth_session WHERE user_id = ${user.id} AND id <> $keep".exec()?
-    if user.email_confirmed_at is .Some(_) {
+    if user.from_mail != 0 {
         let _ = sql"DELETE FROM auth_token WHERE user_id = ${user.id}".exec()?
     } else {
         let _ = sql"DELETE FROM auth_token WHERE user_id = ${user.id} AND purpose <> 'reset_password'".exec()?

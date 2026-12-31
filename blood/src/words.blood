@@ -57,6 +57,14 @@ pub fn as_name(given: str) -> Option<str> {
     if name.is_empty() { .None } else { .Some(name) }
 }
 
+/// A picture's address, only when it is safe to put in an `<img>`.
+pub fn as_picture(given: str) -> Option<str> {
+    if given.len() > 2048 { return .None }
+    let .Ok(url) = (try std.url.parse(given)) else { return .None }
+    if url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty() { return .None }
+    .Some(url.text.clone())
+}
+
 /// Whether `path` stays in this app: one `/`, then anything printable that no browser reads as
 /// another host.
 pub fn is_path_here(path: str) -> bool {
