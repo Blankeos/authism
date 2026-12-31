@@ -25,7 +25,7 @@ const BREAKS: Break[] = [
   b("sign-up", "tokens are stored as they are", "secrets.ts", `createHash("sha256").update(secret).digest("hex")`, "secret"),
   b("sign-up", "a weak password hash", "password.ts", "memoryCost: 19456, timeCost: 2", "memoryCost: 4096, timeCost: 1"),
   b("sign-in", "an unknown address answers at once", "password.ts", "const right =", "if (!stored) return false\n  const right ="),
-  b("sign-in", "weak hashes stay weak", "routes-email.ts", "isWeaker(verified) ?", "false ?"),
+  b("sign-in", "hashes with old settings stay", "routes-email.ts", "isOutdated(verified) ?", "false ?"),
   b("sign-up", "short passwords", "words.ts", "characters.length < 15", "characters.length < 8"),
   b("sign-up", "length counted in UTF-16 units", "words.ts", "characters.length < 15", "password.length < 15"),
   b("sign-up", "no list of common passwords", "words.ts", "common.has(lower) || ", ""),
@@ -64,7 +64,7 @@ const BREAKS: Break[] = [
   b("account", "big changes need no fresh sign-in", "sessions.ts", "current.session.created_at <= now() - FRESH", "false"),
   b("account", "using a session makes it fresh", "sessions.ts", "current.session.created_at <= now() - FRESH", "current.session.last_used_at <= now() - FRESH"),
 
-  b("reset account", "a reset leaves sessions alone", "sessions.ts", `await tx.deleteFrom("auth_session").where("user_id", "=", userId).execute()`, ""),
+  b("reset account", "a reset leaves sessions alone", "sessions.ts", `await tx.deleteFrom("auth_session").where("user_id", "=", userId).where("id", "!=", except).execute()`, ""),
   b("reset account", "a reset leaves other links alone", "sessions.ts", `await tx.deleteFrom("auth_token").where("user_id", "=", userId).execute()`, ""),
   b("reset account", "the old password slips in during a reset", "routes-email.ts", `.where("id", "=", found.id).where("password_hash", "=", verified)`, `.where("id", "=", found.id)`),
   b("reset account", "a reset link opens an address that moved", "routes-email.ts", `.where("email", "=", link.email).returning("id")`, `.returning("id")`),
@@ -108,8 +108,18 @@ const BREAKS: Break[] = [
   b("limits", "limits never end", "limits.ts", "auth_limit.resets_at <= ${time}", "1 = 0"),
   b("limits", "a correct password doesn't clear the count", "limits.ts", /await db\.deleteFrom\("auth_limit"\).*\n/, "\n"),
   b("limits", "no limit per account from everywhere", "limits.ts", "if (email) await count({ key: `sign_in_email:", "if (false) await count({ key: `sign_in_email:"),
-  b("limits", "no limit per address", "limits.ts", "  await count({ key: `sign_in_address:${network}`, most: 100, seconds: 15 * MINUTE })\n", ""),
-  b("limits", "no limit on mail to one inbox", "limits.ts", "  await count({ key: `mail:${email}`, most: 5, seconds: HOUR })\n", ""),
+  b("limits", "no limit per address", "limits.ts", "  await count({ key: `sign_in_address:${network}`, most: 100, seconds: 15 * MINUTE })\n", "", undefined,
+    ["limits.ts", "if (address) throw", "if (false) throw"]),
+  b("limits", "a blocked address still writes a row per email", "limits.ts", "if (address) throw tooMany(address.resets_at)", ""),
+  b("limits", "sign-up mails use up the resets", "limits.ts", "`mail:${purpose}:${email}`", "`mail:${email}`"),
+  b("sign-in", "a second sign-in loses to a new hash", "routes-email.ts", "(await tryPassword(c, email, password)) ?? (await tryPassword(c, email, password))", "await tryPassword(c, email, password)"),
+  b("requests", "no body rules where no field is asked for", "index.ts", "auth.use(readBody)\n", `auth.use((c, next) => /sign-out|user/.test(c.req.path) ? next() : readBody(c, next))\n`),
+  b("providers", "unlinking leaves the others signed in", "routes-account.ts", "await endEverything(tx, user.id, current.session.id)", ""),
+  b("account", "a notice sends people to a reset that can't help", "routes-account.ts", `account was changed.", "contact")`, `account was changed.", "reset")`),
+  b("settings", "a database address nobody can read", "settings.ts", "databaseUrl: databaseUrl()", `databaseUrl: needed("DATABASE_URL")`),
+  b("reset", "two reset links wait for each other forever", "routes-email.ts", "    // The address must still be the account's: a link to an old inbox opens nothing.\n", `    await useLink(tx, token, "reset_password")\n`, "postgres",
+    ["routes-email.ts", `    if (!user) throw invalidToken()\n    await useLink(tx, token, "reset_password")\n`, "    if (!user) throw invalidToken()\n"]),
+  b("limits", "no limit on mail to one inbox", "limits.ts", "  await count({ key: `mail:${purpose}:${email}`, most: 5, seconds: HOUR })\n", ""),
   b("limits", "only known addresses are limited", "routes-email.ts", "await countSignIn(network, email)", `await countSignIn(network, email && (await db.selectFrom("auth_user").select("id").where("email", "=", email).executeTakeFirst()) ? email : null)`),
 
   b("sign-in reset", "a password in the log", "routes-email.ts", "await countSignIn(network, email)", "console.log(typed, password)\n  await countSignIn(network, email)"),
@@ -141,20 +151,26 @@ async function mustPass(when: string) {
   if (failed.length || !passed) throw new Error(`The unbroken code fails ${when}, so nothing below means anything:\n${output}`)
 }
 
-async function tryOne({ tests, flaw, file, from, to, also }: Break): Promise<boolean> {
+/** The files as they are with this flaw. */
+function broken({ flaw, file, from, to, also }: Break) {
+  const files: Record<string, string> = {}
+  for (const [name, find, put] of [[file, from, to] as const, ...(also ? [also] : [])]) {
+    const before = files[name] ?? readFileSync(join(here, "src/auth", name), "utf8")
+    files[name] = typeof find === "string" ? before.replace(find, () => put) : before.replace(find, put)
+    if (files[name] === before) throw new Error(`"${flaw}" no longer matches ${name}: bring it up to date`)
+  }
+  return files
+}
+
+async function tryOne(one: Break): Promise<boolean> {
+  const { tests, flaw } = one
   const root = mkdtempSync(join(tmpdir(), "authism-break-"))
   try {
     mkdirSync(join(root, "javascript"))
     cpSync(join(here, "src"), join(root, "javascript/src"), { recursive: true })
     symlinkSync(join(here, "node_modules"), join(root, "javascript/node_modules"))
     for (const shared of ["data", "schema", "example"]) symlinkSync(resolve(here, "..", shared), join(root, shared))
-    for (const [name, find, put] of [[file, from, to] as const, ...(also ? [also] : [])]) {
-      const path = join(root, "javascript/src/auth", name)
-      const before = readFileSync(path, "utf8")
-      const after = typeof find === "string" ? before.replace(find, () => put) : before.replace(find, put)
-      if (after === before) throw new Error(`"${flaw}" no longer matches ${name}`)
-      writeFileSync(path, after)
-    }
+    for (const [name, text] of Object.entries(broken(one))) writeFileSync(join(root, "javascript/src/auth", name), text)
     // Caught means a named test failed, while others show that the server still works.
     const { failed, passed } = await runSuite(join(root, "javascript"), tests.split(" "))
     const caught = failed.length > 0 && (passed > 0 || tests === "token")
@@ -165,6 +181,7 @@ async function tryOne({ tests, flaw, file, from, to, also }: Break): Promise<boo
   }
 }
 
+for (const one of BREAKS) broken(one)
 await mustPass("before")
 const queue = [...chosen]
 let caught = 0
