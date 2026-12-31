@@ -6,6 +6,10 @@ namespace authism
 priv const AT_ONCE: u64 = 64
 priv const AT_PROVIDERS: u64 = 32
 priv const MAILS_AT_ONCE: u64 = 4
+/// How many may stand in line for those places. Beyond it the web server answers 503.
+priv const IN_LINE: u64 = 1024
+/// When stopping: a little longer than the slowest provider may take, at 10 seconds a request.
+priv const LAST_ANSWERS_MS: u64 = 32_000
 
 /// Hands every request to a worker, so a slow one never holds up the rest.
 priv layer Site: http.App {
@@ -46,7 +50,7 @@ priv fn serve(s: Settings) needs { sql.Db, Native, std.tasks.Tasks, std.sys.Host
     let port: u16 = match s.listen { .V4 { port, .. } => port, .V6 { port, .. } => port }
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
-    let pool = http.WorkerPool.new(http.WorkerConfig { workers: std.num.min(AT_ONCE, http.WorkerPool.max_workers()) })?
+    let pool = http.WorkerPool.new(http.WorkerConfig { workers: std.num.min(AT_ONCE, http.WorkerPool.max_workers()), offload: http.OffloadOptions { max_in_flight: IN_LINE } })?
     defer http.WorkerPool.release(move pool)
     let stop = std.sync.WaitFlag.new()
     defer std.sync.WaitFlag.close(move stop)
@@ -55,7 +59,7 @@ priv fn serve(s: Settings) needs { sql.Db, Native, std.tasks.Tasks, std.sys.Host
     provide { Passwords.Live(std.tasks.Tasks.width()), Web.Live(AT_PROVIDERS), Later.Queue, Peers.Live, Desk.Live, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
         if s.confirm == .Off { std.sys.Stdio.eprintln("AUTH_CONFIRM_EMAIL is off: anyone can sign up with an address that isn't theirs.") }
         let listener = std.sys.Net.listen(s.listen, std.sys.ListenOptions { backlog: 512 })?
-        let config = http.ServerConfig { port, config: http.Config {} }
+        let config = http.ServerConfig { port, config: http.Config {}, drain_ms: LAST_ANSWERS_MS }
         let (server, handle) = http.BoundServer.from_listener(move listener, http.BoundAddr.Tcp { addr: http.LOOPBACK, port }, config)
         defer http.ServerHandle.release(move handle)
         std.sys.Stdio.eprintln("Authism is at ${s.url}, listening on port $port")
