@@ -102,9 +102,11 @@ test("only the browser that started can finish, and only once", async () => {
   // The attacker's own link, opened by a victim: with no cookie, and in the middle of a sign-in.
   const victim = app.browser()
   expect(errorOf(await victim.visit(callback))).toBe("sign_in_expired")
-  await victim.leave(ANY)
+  const own = await victim.leave(ANY)
   expect(errorOf(await victim.visit(callback))).toBe("sign_in_expired")
   expect(await victim.user()).toBeNull()
+  // Their own visit goes on.
+  expect(errorOf(await victim.visit(app.providers.approve(own.url, { id: newId(), email: newEmail() })))).toBeNull()
 
   const flow = mine.jar.get("auth_flow")!
   const copies = Array.from({ length: 5 }, () => {

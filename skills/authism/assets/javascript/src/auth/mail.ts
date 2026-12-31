@@ -20,6 +20,7 @@ const connect = (smtp: NonNullable<typeof settings.smtp>, maxConnections: number
   pool: true,
   maxConnections,
   maxMessages,
+  maxRequeues: 0, // `send` decides that.
   host: smtp.host,
   port: smtp.port,
   secure: smtp.tls === "tls",
@@ -36,6 +37,8 @@ const connect = (smtp: NonNullable<typeof settings.smtp>, maxConnections: number
 // again. The fifth is new for each mail: some servers want that after a number of mails, and say "not now".
 const transport = smtp && connect(smtp, 4, Infinity)
 const newConnection = smtp && connect(smtp, 1, 1)
+/** It broke, or went silent. One that waited for work may have been closed without a word. */
+const BROKEN = ["ECONNECTION", "ESOCKET", "ETIMEDOUT"]
 
 type Template<P> = { default: (props: P) => string; subject: (props: P) => string; text: (props: P) => string }
 
@@ -49,6 +52,8 @@ async function send<P>(to: string, template: Template<P>, props: P) {
     } catch (error) {
       const { code, responseCode = 0 } = error as { code?: string; responseCode?: number }
       if (!last && responseCode >= 400 && responseCode < 500) continue
+      // At worst it comes twice.
+      if (connection === transport && !responseCode && BROKEN.includes(code ?? "")) continue
       // Its own words often repeat the address, so only the codes go into the log.
       throw new Error(`the mail server: ${[code, responseCode].filter(Boolean).join(" ")}`)
     }

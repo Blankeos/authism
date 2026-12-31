@@ -128,8 +128,9 @@ providerRoutes.get("/sign-in/:provider/callback", async (c, next) => {
   let flow: Flow | undefined
   try {
     flow = await useFlow(c, name)
-    clearFlow(c, flow?.code_challenge != null)
+    // Any site can send someone here. Another visit of theirs, still under way, must not end with it.
     if (!flow) throw new Failed("sign_in_expired")
+    clearFlow(c, flow.code_challenge !== null)
     const person = await askWho(c, name, flow)
     const { redirect_url, code_challenge, user_id } = flow
     if (user_id) await linkTo(c, name, person, user_id)

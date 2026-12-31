@@ -69,6 +69,9 @@ describe("signing in through the phone's browser", () => {
     const query = { redirect_url: APP_LINK, code_challenge: phone.secret().challenge }
     expect((await phone.open(ANY, query, false, { "sec-fetch-site": "cross-site" })).headers.get("location")).toStartWith(app.providers.url)
     expect((await phone.open(ANY, query, false, { "sec-purpose": "prefetch" })).status).toBe(404)
+    // Only for an address on the list. With any other it is a link like all others.
+    const unknown = await phone.open(ANY, { ...query, redirect_url: "https://evil.example/a" }, false, { "sec-fetch-site": "cross-site" })
+    expect(new URL(unknown.headers.get("location")!, app.origin).href).toBe(`${app.origin}/sign-in`)
   })
 
   test("the code is nothing without its verifier, and a wrong one uses nothing up", async () => {
@@ -280,6 +283,9 @@ describe("linking from an app", () => {
     const { phone } = await signedIn(undefined, TWO)
     const known = { id: newId(), email: newEmail() }
     const other = await signedIn(undefined, TWO)
+    // It opens an account already, so whoever looks only at the provider's account would let them in.
+    const before = await other.phone.through(ONE, known, { link: true })
+    expect(codeOf(await link(other.phone, before.code, before.verifier))).toBe(200)
     const first = await other.phone.through(ONE, known, { link: true })
     expect(codeOf(await trade(app.phone(), first.code, first.verifier))).toBe("invalid_code")
     expect(codeOf(await link(other.phone, first.code, first.verifier, TWO))).toBe("invalid_code")
@@ -304,7 +310,12 @@ test("a visit for an app leaves a page's own visit alone, and only a browser mak
   const { url } = await phone.browser.leave(ANY)
   // Any site could make this happen in the meantime.
   const theirs = await phone.open(ANY, { redirect_url: APP_LINK, code_challenge: phone.secret().challenge }, false, { "sec-fetch-site": "cross-site" })
-  expect((await phone.browser.visit(app.providers.approve(theirs.headers.get("location")!, { id: newId(), email: newEmail() }))).headers.get("location")).toStartWith(`${APP_LINK}?code=`)
+  const back = app.providers.approve(theirs.headers.get("location")!, { id: newId(), email: newEmail() })
+  expect((await phone.browser.visit(back)).headers.get("location")).toStartWith(`${APP_LINK}?code=`)
+  // One that is over ends neither the page's visit nor the app's next one.
+  const next = await phone.open(ANY, { redirect_url: APP_LINK, code_challenge: phone.secret().challenge })
+  expect((await phone.browser.visit(back)).headers.get("location")).toEndWith("/sign-in?error=sign_in_expired")
+  expect((await phone.browser.visit(app.providers.approve(next.headers.get("location")!, { id: newId(), email: newEmail() }))).headers.get("location")).toStartWith(`${APP_LINK}?code=`)
   const email = newEmail()
   await phone.browser.visit(app.providers.approve(url, { id: newId(), email }))
   expect((await phone.browser.user()).email).toBe(email)
