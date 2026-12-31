@@ -126,7 +126,7 @@ func (a *Auth) link(page, token string) string { return a.settings.URL + page + 
 
 func (a *Auth) send(ctx context.Context, to, subject, text, html string) error {
 	s := a.settings.smtp
-	if s == nil {
+	if a.settings.confirm == "terminal" {
 		fmt.Printf("\n--- mail to %s: %s\n%s---\n\n", to, subject, text)
 		return nil
 	}
@@ -203,6 +203,11 @@ func (s *smtpSettings) deliver(ctx context.Context, to string, message []byte) e
 
 	client, err := smtp.NewClient(conn, s.host)
 	if err != nil {
+		return err
+	}
+	// Some servers turn away the "localhost" that net/smtp says by itself.
+	_, domain, _ := strings.Cut(s.from.Address, "@")
+	if err := client.Hello(domain); err != nil {
 		return err
 	}
 	if s.tls == "starttls" {

@@ -98,8 +98,12 @@ func readHash(stored string) (with argonCost, salt, key []byte, err error) {
 	}
 	salt, err1 := base64.RawStdEncoding.DecodeString(parts[4])
 	key, err2 := base64.RawStdEncoding.DecodeString(parts[5])
+	// A bad row must not take all the memory, or hold a turn for hours.
+	if with.memory > 1<<20 || with.time > 20 || parts[3] != fmt.Sprintf("m=%d,t=%d,p=%d", with.memory, with.time, with.threads) {
+		return with, nil, nil, errHash
+	}
 	// argon2 panics on zero, and an empty key would match every password.
-	if err1 != nil || err2 != nil || with.time < 1 || with.threads < 1 || len(key) < 16 {
+	if err1 != nil || err2 != nil || with.time < 1 || with.threads < 1 || len(key) < 16 || len(salt) < 8 {
 		return with, nil, nil, errHash
 	}
 	return with, salt, key, nil

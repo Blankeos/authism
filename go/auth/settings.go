@@ -145,7 +145,7 @@ func readSMTP(env func(string) string) (*smtpSettings, error) {
 	if err != nil || host == "" {
 		return nil, err
 	}
-	s := &smtpSettings{host: host, tls: or(env("SMTP_TLS"), "starttls")}
+	s := &smtpSettings{host: strings.Trim(host, "[]"), tls: or(env("SMTP_TLS"), "starttls")}
 	switch s.tls {
 	case "starttls", "none":
 		s.port = "587"
