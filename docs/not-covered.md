@@ -13,7 +13,7 @@ The rules around linking accounts and taking one back were revised on 1 January 
 
 **Go**, on 1 January 2027, passed all 284 tests on PostgreSQL 18, and the 282 that apply on SQLite. The [one command](/testing) passed too, twice on each, first without a config and then with two providers, organizations and a phone app. An AI agent reviewed the new parts afresh. What it found is fixed or settled in the spec. The fixes were tested, but not reviewed afresh.
 
-**Rust and Blood** passed the 144 tests there were before on PostgreSQL, and the 143 that apply on SQLite. All three were then broken on purpose too, Go with the rules as they are now:
+**Rust and Blood** passed the 144 tests there were before on PostgreSQL, and the 143 that apply on SQLite. All three were then broken on purpose too, Go with the rules as they are now, before the last changes to the tests:
 
 | | PostgreSQL | SQLite |
 |---|---|---|
