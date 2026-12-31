@@ -3,7 +3,7 @@ title: Rust
 description: Rust with axum and sqlx, for PostgreSQL and SQLite.
 ---
 
-**You can build this with the web framework and the database library you like. We just chose axum and sqlx.** The recipe is what matters. In an app that uses others, copy the folder, change only the lines that touch them, and [run the tests](/testing).
+**You can build this with the web framework and the database library you like. We just chose axum and sqlx.** The spec is what matters. In an app that uses others, copy the folder, change only the lines that touch them, and [run the tests](/testing).
 
 [axum](https://docs.rs/axum) for the routes and [sqlx](https://docs.rs/sqlx) for the database. Works with PostgreSQL and SQLite, on Linux and macOS. No auth or session crate.
 

@@ -3,7 +3,7 @@ title: JavaScript
 description: TypeScript on Bun, with Hono and Kysely, for PostgreSQL and SQLite.
 ---
 
-**You can build this with the web framework and the ORM or query builder you like, or none at all. We just chose Hono, Bun, Kysely and PostgreSQL.** The recipe is what matters. [Use your own](/javascript#with-your-own-framework-or-orm).
+**You can build this with the web framework and the ORM or query builder you like, or none at all. We just chose Hono, Bun, Kysely and PostgreSQL.** The spec is what matters. [Use your own](/javascript#with-your-own-framework-or-orm).
 
 TypeScript on [Bun](https://bun.sh), with Hono for the routes and Kysely for the database. Works with PostgreSQL and SQLite. No build step, and no frontend framework.
 

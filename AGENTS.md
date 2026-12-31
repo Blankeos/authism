@@ -1,6 +1,7 @@
 # For agents
 
 - **Adding auth to someone's app?** Follow the next part, from top to bottom.
+- **Adding a provider to an app that has Authism already?** Do only [that part](#adding-a-provider-later).
 - **Changing Authism itself?** Skip to [the last part](#changing-authism-itself).
 
 ## Adding auth to an app
@@ -24,38 +25,44 @@ cd "$(mktemp -d)" && git clone --depth 1 https://github.com/Blankeos/authism && 
 | A sign-in already | Ask before you replace it. Its users need a plan |
 | A language that isn't in step 1 | Say so before you start: writing a [port](docs/porting.md) is a big job. Ask whether they want it. If nobody can answer, begin the port, and say plainly how far it got |
 
-**Email and password, unless they asked for more.** The provider list is a set of recipes to pick from. [Which providers](#which-providers) says when to add one.
+**Email and password, and Google, unless they said otherwise.** [Which providers](#which-providers) has the rule. Don't ask about it before you start.
 
 Never fill a gap with an auth library, or with a smaller auth of your own.
 
 ### The steps
 
 <!-- from the docs: add -->
-1. **Pick the version** in the app's language, and read its page: [JavaScript and TypeScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) or [Blood](docs/blood.md). If there is none, [port it](docs/porting.md).
+1. **Pick the example** in the app's language, and read its page: [JavaScript and TypeScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) or [Blood](docs/blood.md). If there is none, [port it](docs/porting.md).
 2. **Copy the auth folder**, whole: [`javascript/src/auth`](javascript/src/auth) or [`rust/src/auth`](rust/src/auth) to `src/auth`, [`go/auth`](go/auth) to `auth`, or [`blood/src`](blood/src) and [`blood/native`](blood/native). Install what it uses; the language page lists it. Its `providers.json` still holds every provider: the last step cuts it down.
-3. **Use what the app already has:** its framework, its database library and its database. The libraries in our examples are only our picks. Don't add Hono or Kysely, say, to an app that uses something else: change just the lines that touch them, file by file, with the original beside you. Everything else stays as it is, such as the order of the checks, the transactions and the answers. The tests show whether it still follows the recipe. Where the app has nothing yet, take our picks.
+3. **Use what the app already has:** its framework, its database library and its database. The libraries in our examples are only our picks. Don't add Hono or Kysely, say, to an app that uses something else: change just the lines that touch them, file by file, with the original beside you. Everything else stays as it is, such as the order of the checks, the transactions and the answers. The tests show whether it still follows the spec. Where the app has nothing yet, take our picks.
 4. **Make the tables** from [`schema`](schema), in the app's own database and with its own migrations. Don't rename anything. An app that makes its tables when it starts makes these only if `auth_user` isn't there. The app's columns go in its own tables, pointing at `auth_user.id`.
 5. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
 6. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Tell the app's owner it is off, and [what that costs](docs/spec/unconfirmed.md). Put them in a `.env` that the app reads by itself, so it starts with the same command as before; what is already set wins over the file, even when it is empty. On any port but 3000, set `PORT` or `AUTH_URL` there too. Keep `.env` and the database file out of git, and add a `.env.example`.
 7. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
 8. **Bring the pages** in [Your frontend](docs/frontend.md), with buttons only for the providers that `/auth/methods` names, made with whatever the app uses and in its look. [`demo/site/app.js`](demo/site/app.js) shows every call.
 9. **Run the tests** [against the app](docs/testing.md), while `providers.json` is still whole: they sign in with every provider.
-10. **Keep only the providers that were asked for.** Cut the app's `providers.json` down to [the chosen ones](docs/add.md#which-providers), their entries unchanged. None chosen: the file is `{}`. Build again if the app is built.
-11. **Start it and sign up once**, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused. `/auth/methods` must name only chosen providers.
+10. **Keep only the chosen providers.** Cut the app's `providers.json` down to [the chosen ones](docs/add.md#which-providers), their entries unchanged. With none, the file is `{}`. Build again if the app is built.
+11. **Start it and sign up once**, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused. `/auth/methods` must name only chosen providers, and only those with keys.
 <!-- end -->
 
 ### Which providers
 
 <!-- from the docs: which -->
-Email and password are the default, with no provider. Add one only when:
+This is for the first setup, when the app gets its auth.
 
-- the person named it, or
-- the app signs people in with it already, or
-- the app's settings hold its OAuth client id and secret. An API key, such as one for Google Maps, is not that.
+| They said | Build |
+|---|---|
+| Nothing about providers | Email and password, and Google. Also any provider the app signs people in with already, or whose OAuth client id and secret are in its settings |
+| Some providers by name | Email and password, and exactly those |
+| "Just email" | Email and password alone |
 
-For the others, add nothing: no entry in `providers.json`, no button, no setting, no line in `.env` or `.env.example`. Don't stop to ask which ones. Finish, then say in one line that Google, GitHub and others can be added by asking.
+Don't ask which ones before you start. An API key, such as one for Google Maps, is not an OAuth key.
 
-For a chosen one without keys, put its two names in `.env` and `.env.example`, empty. It stays off, without a button, until both are filled in. `AUTH_URL` is needed from then on: leave its line beside them, commented out, and say so. Say where to get them, and which callback to register. If the app has the keys under other names, use the names from [the list](docs/provider-list.md#the-list). Never print them.
+Add nothing for the others: no entry in `providers.json`, no button, no setting, no line in `.env` or `.env.example`.
+
+One without keys stays off, and shows no button. [Turn one on](docs/provider-list.md#turn-one-on) says how to leave it ready. If the app has its keys under other names, use the names from [the list](docs/provider-list.md#the-list). Never print them.
+
+When everything is done, end with one short offer that names a few they don't have, such as "Want any other providers, like GitHub or Apple? Just ask." Don't wait for the answer. Make this offer once, at the end of this first setup, and never in later work.
 <!-- end -->
 
 ### Rows from before
@@ -72,17 +79,41 @@ Keep it short, in this order:
 2. What the tests said: how many passed, on which database, what failed, and what was not run. Say that they ran with the whole provider list, and what you checked after cutting it down. If one failed only sometimes, say that too. Never call it "secure".
 3. That email confirmation is off, and what that costs. [How to turn it on](docs/start.md#turn-on-email-confirmation).
 4. What works differently now: what needs a sign-in, and what happened to old rows.
-5. Which providers you added, if any, and what they still need. Then one line: Google, GitHub and [others](docs/provider-list.md) can be added by asking.
+5. Which providers you added, if any, and for each: which keys turn it on, where to get them, and the callback to register.
 6. That Authism is an early version, not ready for a live app: fixes to account linking and recovery are on their way.
+7. Last, the one-line offer of other providers from [Which providers](#which-providers). Only now, at the first setup.
 
 ### Never
 
 - Never loosen or skip a test to get a pass. When code and spec disagree, the spec is right.
 - Never rewrite the copied code from memory. Change only what touches a library the app doesn't use.
-- Never add a provider nobody asked for, not even as a comment or an empty setting.
+- Never add a provider that wasn't chosen, not even as a comment or an empty setting.
 - Never log or print a token, password, code, cookie or mail body, and never commit a real key.
 
 Optional: `npx skills add Blankeos/authism` gives your agent all of this as a skill, for next time.
+
+## Adding a provider later
+
+The app has Authism, and the person wants one more way in. Clone this repo as above, and change nothing else.
+
+<!-- from the docs: providers -->
+1. **Paste its entry**, unchanged, from [`data/providers.json`](data/providers.json) into the `providers.json` in the app's auth folder. Leave the others there alone. Settings for a provider that isn't in there do nothing.
+2. **Add its button** to the sign-in, sign-up and account pages. Pages that draw a button for each one that `/auth/methods` names have it already.
+3. **Name its keys**, `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`, in `.env` and `.env.example`, empty until the person has them. A few providers need more: [the list](docs/provider-list.md#the-list) says which. `AUTH_URL` is needed once they are filled in: until then its line can stay commented out.
+4. **Say which callback to register** at the provider: `AUTH_URL/auth/<id>/callback`, such as `https://app.example.com/auth/google/callback`.
+5. **Run the tests** [with the whole list](docs/testing.md#when-your-app-has-only-some-providers), then start the app. `/auth/methods` names the provider once its keys are set, and not before.
+6. **Sign in with it once.** The entries were checked against the providers' docs, not with real keys.
+
+```sh title=".env"
+AUTH_URL=https://app.example.com
+GOOGLE_CLIENT_ID=…
+GOOGLE_CLIENT_SECRET=…
+```
+
+Someone whose account has the same email comes into that account, when the provider [proves the address](docs/provider-list.md#the-list). Several don't: their people start without an email. `AUTH_LINK_BY_EMAIL=off` turns that off: then they sign in first and link it themselves.
+<!-- end -->
+
+Then tell them, in a few lines: which keys to set, where to get them, which callback to register, and what the tests said.
 
 ## Changing Authism itself
 

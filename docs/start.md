@@ -11,11 +11,13 @@ Open your app in any coding agent that can run commands, and say:
 Add auth to this app using https://github.com/Blankeos/authism
 ```
 
-You get sign-up and sign-in with email and password. Want Google? Say so:
+You get email, password and Google. Name others to get those instead, or say "just email":
 
 ```text
-Add auth with Google and GitHub to this app using https://github.com/Blankeos/authism
+Add auth with GitHub to this app using https://github.com/Blankeos/authism
 ```
+
+Google stays off, without a button, until you put its two keys in the settings. Your agent says which.
 
 ## What it does
 
@@ -55,12 +57,12 @@ Turn it on before real people depend on their accounts:
 
 Accounts made before then confirm their address the next time they sign in. To try it without a mail server, set `AUTH_CONFIRM_EMAIL=terminal`: on your own machine only, each mail is printed where the server runs.
 
-### Add Google, GitHub or another
+### Add another provider
 
-Nothing is added that you didn't ask for. Ask your agent, by name:
+Adding one later is just asking your agent:
 
 ```text
-Add sign-in with Google, using https://github.com/Blankeos/authism
+Add Discord sign-in using https://github.com/Blankeos/authism
 ```
 
-You make the keys at the provider, and put them in two settings. [Providers](/provider-list) has the recipes to pick from.
+You make the keys at the provider, and put them in two settings. [Providers](/provider-list) has all 34 to pick from.

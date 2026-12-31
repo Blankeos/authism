@@ -12,10 +12,12 @@ Add auth to this app using https://github.com/Blankeos/authism
 
 The agent adds the code, the tables and the pages to your project, then runs the test. Look it over like any other change. [What happens next](https://authism.pages.dev/start).
 
-You get email and password. **Want Google? Say so:**
+You get email, password and Google. Name others to get those instead, such as "with GitHub", or say "just email".
+
+**Adding another later is just asking your agent:**
 
 ```text
-Add auth with Google and GitHub to this app using https://github.com/Blankeos/authism
+Add Discord sign-in using https://github.com/Blankeos/authism
 ```
 
 > 🤖 **Are you that agent?** Clone this repo outside the app, `git clone --depth 1 https://github.com/Blankeos/authism`, and follow [`AGENTS.md`](AGENTS.md) in it.
@@ -28,9 +30,9 @@ Add auth with Google and GitHub to this app using https://github.com/Blankeos/au
 | 🍰 **Examples**<br />(cakes) | [JavaScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) and [Blood](docs/blood.md), ready-made. Copy one and own it |
 | 😋 **Test**<br />(taster) | [Checks your app](docs/testing.md) against the recipe, whatever it's written in |
 
-The libraries in the examples are only our picks. Use the framework and database library you like: the recipe is what matters.
+The libraries in the examples are only our picks. Use the framework and database library you like: the spec is what matters.
 
-Your app gets sign-up and sign-in with email and password, password reset, and an account page. For anything more, there are [recipes to pick from](docs/provider-list.md): Google, GitHub, Apple and 31 others. You get only the ones you ask for.
+Your app gets sign-up and sign-in, password reset, and an account page. Besides Google, there are [33 more providers](docs/provider-list.md) to pick from, such as GitHub, Apple and Discord. You get only the ones you pick.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/%5Bimages%5D/cake-dark.svg">
