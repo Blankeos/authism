@@ -39,7 +39,7 @@ Show a button for each entry of `providers` in `/auth/methods`: its `name`, and 
 
 ## Accounts without an email
 
-Some providers tell no email, or one they never checked. `user.email` is `null` then. Offer to add one on the account page, with the same `/auth/email` as changing it: once the link in the mail is opened, they can also set a password, and get mails about their account. Ask right after the first sign-in only if your app can't do without.
+Most providers tell no email, or their word for it isn't [good enough](/provider-list). `user.email` is `null` then. Offer to add one on the account page, with the same `/auth/email` as changing it: once the link in the mail is opened, they can also set a password, and get mails about their account. Ask right after the first sign-in only if your app can't do without.
 
 ## Headers
 

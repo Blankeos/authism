@@ -29,23 +29,22 @@ const filesIn = (folder: string): string[] =>
   }).sort()
 
 type Entry = {
-  name: string; settings?: Record<string, { default?: string }>; email?: string; verified?: unknown
-  about: { links: string; why: string; setup?: string; docs: string[]; checked: string; tried: boolean | string }
+  name: string; settings?: Record<string, { default?: string }>;
+  about: { proves_email: string; why: string; setup?: string; docs: string[]; checked: string; tried: boolean | string }
 }
 /** The page with one row for each provider. */
 function withTable() {
   const providers: Record<string, Entry> = JSON.parse(read("data/providers.json"))
-  const rows = Object.entries(providers).filter(([id]) => id !== "oidc").map(([id, { name, settings = {}, about, ...one }]) => {
+  const rows = Object.entries(providers).filter(([id]) => id !== "oidc").map(([id, { name, settings = {}, about }]) => {
     const say = (what: string, parts: string[]) => parts.length && `${what} ${parts.map((part) => `\`${`${id}_${part}`.toUpperCase()}\``).join(", ")}.`
     const parts = Object.keys(settings)
     const optional = (part: string) => settings[part]!.default !== undefined
     const know = [about.why, say("Also needs", parts.filter((part) => !optional(part))), say("May have", parts.filter(optional)), about.setup]
-    const email = !one.email ? "none" : one.verified ? "proven, or none" : "not proven"
     const code = (text: string) => text.replace(/(?<!`)\b([a-z]+(_[a-z]+)+|[A-Z]+(_[A-Z]+)+)\b/g, "`$1`")
     const docs = about.docs.find((url) => !url.includes("/.well-known/")) ?? about.docs[0]
-    return `| [${name}](${docs}) | \`${id}\` | ${email} | ${code(about.links)} | ${code(know.filter(Boolean).join(" "))} | ${about.checked} | ${about.tried || "no"} |`
+    return `| [${name}](${docs}) | \`${id}\` | ${code(about.proves_email)} | ${code(know.filter(Boolean).join(" "))} | ${about.checked} | ${about.tried || "no"} |`
   })
-  const table = ["| Provider | Id | Email | Links by itself | Good to know | Checked | Tried |", "|---|---|---|---|---|---|---|", ...rows].join("\n")
+  const table = ["| Provider | Id | Proves the email | Good to know | Checked | Tried |", "|---|---|---|---|---|---|", ...rows].join("\n")
   return read(PROVIDER_PAGE).replace(/(\[\/\/\]: # \(providers\)\n)[\s\S]*?(\[\/\/\]: # \(end\))/, (_, start: string, end: string) => `${start}\n${table}\n\n${end}`)
 }
 

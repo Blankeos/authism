@@ -33,7 +33,7 @@ Accounts made before then confirm their address the next time they sign in. To t
 2. Set `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`. A few need more: the list says which.
 3. Sign in with it once. The entries were checked against the providers' docs, not with real keys.
 
-Your page shows a button for each one that `/auth/methods` names. Someone whose account has the same email comes into that account, when the provider is sure of the address. `AUTH_LINK_BY_EMAIL=off` turns that off: then they sign in first and link it themselves.
+Your page shows a button for each one that `/auth/methods` names. Someone whose account has the same email comes into that account, when the provider [proves the address](/provider-list). Several don't: their people start without an email. `AUTH_LINK_BY_EMAIL=off` turns that off: then they sign in first and link it themselves.
 
 ## Behind a proxy
 
