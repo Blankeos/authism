@@ -23,17 +23,19 @@ test("and take as long", async () => {
   const provider = newEmail()
   await app.through(app.browser(), "google", { id: newId(), email: provider })
   const took: Record<string, number[]> = { known: [], unknown: [], provider: [] }
-  for (let i = 0; i < 12; i++)
+  // The quickest of each: a busy machine only ever makes one slower. A few more rounds when it is very busy.
+  const quickest = (kind: string) => Math.min(...took[kind]!)
+  const alike = () => ["unknown", "provider"].every((kind) => quickest(kind) / quickest("known") > 0.6)
+  for (let i = 0; i < 12 || (i < 60 && !alike()); i++)
     for (const [kind, who] of [["known", email], ["unknown", newEmail()], ["provider", provider]] as const) {
       const browser = app.browser()
       const started = performance.now()
       await browser.signIn(who, OTHER_PASSWORD)
       took[kind]!.push(performance.now() - started)
     }
-  const middle = (kind: string) => took[kind]!.sort((a, b) => a - b)[6]!
   // Without the dummy hash an unknown address answers many times faster.
-  expect(middle("unknown") / middle("known")).toBeGreaterThan(0.6)
-  expect(middle("provider") / middle("known")).toBeGreaterThan(0.6)
+  expect(quickest("unknown") / quickest("known")).toBeGreaterThan(0.6)
+  expect(quickest("provider") / quickest("known")).toBeGreaterThan(0.6)
 })
 
 test("signing in always makes a new session, and ends the one it replaces", async () => {

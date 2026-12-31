@@ -114,16 +114,30 @@ export class App {
     return [...this.secrets, ...this.providers.secrets].filter((s) => this.output.includes(s))
   }
 
+  /** Every change of this kind to this table fails while `work` runs, as when the database is in trouble. */
+  async failing(change: "INSERT" | "UPDATE" | "DELETE", table: string, work: () => Promise<void>) {
+    const sqlite = this.db.options.adapter === "sqlite"
+    if (!sqlite) await this.db.unsafe("CREATE OR REPLACE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'pretend trouble'; END $$")
+    await this.db.unsafe(`CREATE TRIGGER trouble BEFORE ${change} ON ${table} ${sqlite ? "BEGIN SELECT RAISE(ABORT, 'pretend trouble'); END" : "FOR EACH ROW EXECUTE FUNCTION refuse()"}`)
+    await work().finally(() => this.db.unsafe(`DROP TRIGGER trouble${sqlite ? "" : ` ON ${table}`}`))
+  }
+
+  /** Asks it to stop, as a new version taking its place does, and waits until it has. */
+  async leave() {
+    this.process?.kill("SIGTERM")
+    return this.process?.exited
+  }
+
   /** The same database, started again with other settings. */
   async restart(changes: Env) {
-    this.process?.kill()
+    this.process?.kill("SIGKILL")
     await this.process?.exited
     this.run({ ...this.env, ...changes })
     return this.ready()
   }
 
   async stop() {
-    this.process?.kill()
+    this.process?.kill("SIGKILL")
     await this.process?.exited
     await this.db.close()
     await this.dropDatabase()

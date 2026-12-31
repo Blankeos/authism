@@ -89,6 +89,41 @@ test("only the browser that started can finish, and only once", async () => {
   expect(errors.filter((e) => e === "sign_in_expired")).toHaveLength(4)
 })
 
+test("saying no is a cancel, also in the provider's own words", async () => {
+  const words = Object.entries(PROVIDERS).flatMap(([name, { cancelled = [] }]) => cancelled.map((word) => [name, word] as const))
+  expect(words).toContainEqual(["apple", "user_cancelled_authorize"])
+  expect(words).toContainEqual(["linkedin", "user_cancelled_login"])
+  for (const [name, word] of words) {
+    const browser = app.browser()
+    const { state } = Object.fromEntries(new URL((await browser.post(`/auth/${name}/start`)).body.url).searchParams)
+    expect([name, word, errorOf(await browser.visit(`/auth/${name}/callback?error=${word}&state=${state}`))]).toEqual([name, word, "sign_in_cancelled"])
+  }
+})
+
+test("an error takes the place of the one in return_to, and leaves the rest alone", async () => {
+  const { browser } = await app.member()
+  const start = await browser.post("/auth/google/start", { link: true, return_to: "/a%20b?q=x%20y&error=old&%65rror=older&z=1+2#here" })
+  const url = new URL(app.providers.approve(start.body.url))
+  url.searchParams.set("error", "access_denied")
+  const to = (await browser.visit(url.toString())).headers.get("location")!
+  expect(to.replace(app.origin, "")).toBe("/a%20b?q=x%20y&z=1+2&error=sign_in_cancelled#here")
+})
+
+test("a provider that is off has no callback, and only a real visit uses one up", async () => {
+  const browser = app.browser()
+  expect((await browser.visit("/auth/myspace/callback?code=x&state=y")).body.error.code).toBe("not_found")
+  const start = await browser.post("/auth/google/start")
+  const url = app.providers.approve(start.body.url, { email: newEmail() })
+  expect((await browser.send("HEAD", url)).status).toBe(404)
+  expect(errorOf(await browser.visit(url))).toBeNull()
+})
+
+test("trouble of our own while someone comes back still ends on a page", async () => {
+  await app.failing("INSERT", "auth_identity", async () => {
+    expect(errorOf(await app.through(app.browser(), "github", { id: newId(), email: newEmail() }))).toBe("sign_in_failed")
+  })
+})
+
 test("an old, invented or misplaced callback is refused", async () => {
   const browser = app.browser()
   const go = async (change: (url: URL) => void) => {
@@ -103,6 +138,7 @@ test("an old, invented or misplaced callback is refused", async () => {
   expect(await go((u) => u.searchParams.delete("code"))).toBe("sign_in_failed")
   expect(await go((u) => u.searchParams.set("code", "invented"))).toBe("sign_in_failed")
   expect(await go((u) => u.searchParams.set("error", "access_denied"))).toBe("sign_in_cancelled")
+  expect(await go((u) => u.searchParams.set("error", "user_cancelled_login"))).toBe("sign_in_failed")
   expect(await go((u) => u.searchParams.set("error", "<script>alert(1)</script>"))).toBe("sign_in_failed")
   const start = await browser.post("/auth/google/start")
   const late = app.providers.approve(start.body.url, { id: newId(), email: newEmail() })
@@ -179,8 +215,48 @@ test("an answer without a permanent id signs nobody in", async () => {
 })
 
 test("an id made of two parts can't be split another way", async () => {
-  const set = { "user.https://slack.com/team_id": "T1:U1", "user.https://slack.com/user_id": "U2" }
-  expect(errorOf(await app.through(app.browser(), "slack", { set }))).toBe("sign_in_failed")
+  const seen = new Set<string>()
+  for (const [team, user] of [["T1:U1", "U2"], ["T1", "U1:U2"], ["T1%3AU1", "U2"]]) {
+    const browser = app.browser()
+    expect(errorOf(await app.through(browser, "slack", { set: { "user.https://slack.com/team_id": team, "user.https://slack.com/user_id": user } }))).toBeNull()
+    seen.add((await browser.user()).id)
+  }
+  expect(seen.size).toBe(3)
+})
+
+test("ids that only a rounded number would mix up stay apart", async () => {
+  const pairs = [["9007199254740992", "9007199254740993"].map((id) => (JSON as any).rawJSON(id)), ["9007199254740992", "9007199254740993"], ["\ud83d", "\ud83e"]]
+  for (const ids of pairs) {
+    const who = []
+    for (const id of ids) {
+      const browser = app.browser()
+      // Refusing such a number is fine too. Taking one for the other is not.
+      const error = errorOf(await app.through(browser, "github", { email: null, set: { "user.id": id } }))
+      expect([null, "sign_in_failed"]).toContain(error)
+      if (!error) who.push((await browser.user()).id)
+    }
+    expect(new Set(who).size).toBe(who.length)
+  }
+})
+
+test("a long name is cut between characters, and half of one locks nobody out", async () => {
+  for (const [name, wanted] of [["👩".repeat(150), "👩".repeat(100)], ["Ana \ud83d", "Ana \ufffd"]] as const) {
+    const [browser, person] = [app.browser(), { id: newId(), email: newEmail(), name }]
+    for (let visit = 0; visit < 2; visit++) expect(errorOf(await app.through(browser, "google", person))).toBeNull()
+    expect((await browser.user()).name).toBe(wanted)
+  }
+})
+
+test("a provider nobody can reach is a failed sign-in, and the log keeps quiet about secrets", async () => {
+  const waiting = await Promise.all(["wechat", "tiktok", "github", "slack"].map(async (name) => {
+    const browser = app.browser()
+    const start = await browser.post(`/auth/${name}/start`)
+    return { browser, url: app.providers.approve(start.body.url) }
+  }))
+  await app.providers.gone(async () => {
+    for (const { browser, url } of waiting) expect(errorOf(await browser.visit(url))).toBe("sign_in_failed")
+  })
+  expect(app.leaked()).toEqual([])
 })
 
 test("Apple's form brings no cookies, and only leads to the usual visit", async () => {
@@ -198,6 +274,8 @@ test("Apple's form brings no cookies, and only leads to the usual visit", async 
   expect(errorOf(await app.browser().visit(next))).toBe("sign_in_expired")
   expect(errorOf(await browser.visit(next))).toBeNull()
   expect((await browser.user()).name).toBe("Ana Cole")
+  const huge = await send("/auth/apple/callback", { code: "x".repeat(20_000), state: "y" })
+  expect([huge.status, huge.body.error.code]).toEqual([413, "too_large"])
   // Nobody else may post there.
   expect((await send("/auth/google/callback", { code: "x", state: "y" })).status).toBe(403)
 })
@@ -209,10 +287,24 @@ test("an OpenID provider's discovery document has to be its own", async () => {
     ANSWERS.oidc!.discovery = { ...discovery, ...changes }
     const answer = await fresh.browser().post("/auth/oidc/start").catch((error) => error)
     ANSWERS.oidc!.discovery = discovery
+    // It is asked again next time, so that trouble there is not for good.
+    expect((await fresh.browser().post("/auth/oidc/start")).status).toBe(200)
     return answer
   }
   for (const changes of [{ issuer: "https://evil.example" }, { token_endpoint: "http://evil.example/token" }, { authorization_endpoint: "javascript:alert(1)" }])
     expect(String(await start(changes))).toContain("answered 500")
+})
+
+test.skipIf(onlyRunning)("a discovery document without a user address, or with questions in it, works", async () => {
+  const discovery = ANSWERS.oidc!.discovery
+  const fresh = await startApp()
+  ANSWERS.oidc!.discovery = { ...discovery, userinfo_endpoint: undefined, authorization_endpoint: `${discovery.authorization_endpoint}?team=a%20b`, token_endpoint: `${discovery.token_endpoint}?team=1` }
+  const browser = fresh.browser()
+  const start = await browser.post("/auth/oidc/start")
+  ANSWERS.oidc!.discovery = discovery
+  expect(new URL(start.body.url).searchParams.get("team")).toBe("a b")
+  await browser.visit(fresh.providers.approve(start.body.url, { set: { "claims.name": "Ana Cole" } }))
+  expect((await browser.user()).name).toBe("Ana Cole")
 })
 
 test("two answers about two people sign nobody in", async () => {

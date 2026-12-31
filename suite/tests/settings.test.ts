@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { NO_PROVIDERS, PASSWORD, linkIn, newEmail, onlyRunning, startApp, tryToStart } from "../lib/harness"
+import { PROVIDERS, clientOf } from "../lib/providers"
 
 /** An app on https, where pretend providers are not allowed. */
 const HTTPS = { AUTH_URL: "https://app.example.com", AUTH_TEST_PROVIDERS: undefined }
@@ -14,6 +15,8 @@ describe.skipIf(onlyRunning)("settings", () => {
       ["AUTH_URL", { AUTH_URL: "http://app.example.com" }],
       ["AUTH_URL", { AUTH_URL: "https://app.example.com/app" }],
       ["AUTH_URL", { AUTH_URL: "app.example.com" }],
+      ["AUTH_URL", { ...HTTPS, AUTH_URL: "https://App.example.com" }],
+      ["AUTH_URL", { ...HTTPS, AUTH_URL: "https://app.example.com:443" }],
       ["GOOGLE_CLIENT_SECRET", { GOOGLE_CLIENT_SECRET: "" }],
       ["GITHUB_CLIENT_ID", { GITHUB_CLIENT_ID: undefined }],
       ["SMTP_FROM", { SMTP_FROM: undefined }],
@@ -37,13 +40,21 @@ describe.skipIf(onlyRunning)("settings", () => {
       ["AUTH_TOKEN_KEY", { AUTH_TOKEN_KEY: "c2hvcnQ=" }],
       ["AUTH_TOKEN_AUDIENCE", { AUTH_TOKEN_AUDIENCE: undefined }],
     ]
+    const secrets = Object.keys(PROVIDERS).map((name) => clientOf(name).secret)
     const results = await inTurns(wrong, 4, async ([name, changes]) => ({ name, changes, ...(await tryToStart(changes)) }))
     for (const { name, changes, code, output } of results) {
       expect([changes, code === null ? "kept running" : code === 0 ? "ended quietly" : "refused"]).toEqual([changes, "refused"])
       expect(output).toContain(name)
-      expect(output).not.toContain("google-secret-0123456789")
+      expect(secrets.filter((secret) => output.includes(secret))).toEqual([])
       expect(output).not.toContain("c2hvcnQ=")
     }
+  })
+
+  test("spaces around a value are not part of it", async () => {
+    const app = await startApp({ AUTH_CONFIRM_EMAIL: " on ", GITHUB_CLIENT_SECRET: ` ${clientOf("github").secret}\t`, AUTH_LINK_BY_EMAIL: " " })
+    const browser = app.browser()
+    await app.through(browser, "github", { email: newEmail() })
+    expect(await browser.user()).not.toBeNull()
   })
 
   test("over https the cookies are locked to this one address", async () => {
@@ -80,6 +91,7 @@ describe.skipIf(onlyRunning)("settings", () => {
     for (const provider of ["google", "github"]) {
       const answer = await browser.post(`/auth/${provider}/start`)
       expect([answer.status, answer.body.error.code]).toEqual([404, "method_off"])
+      expect((await browser.visit(`/auth/${provider}/callback?code=x&state=y`)).body.error.code).toBe("method_off")
     }
     expect((await browser.get("/auth/keys")).status).toBe(404)
     expect((await browser.post("/auth/token")).status).toBe(404)

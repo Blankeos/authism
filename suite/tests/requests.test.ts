@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { PASSWORD, newEmail, startApp } from "../lib/harness"
+import { PASSWORD, newEmail, newId, now, startApp } from "../lib/harness"
 import { PROVIDERS } from "../lib/providers"
 
 const app = await startApp()
@@ -122,6 +122,27 @@ test("odd bodies are refused, never a crash", async () => {
   }
   const nul = await browser.post("/auth/sign-up/finish", { token: "x", password: `${PASSWORD}\u0000` })
   expect(nul.body.error.code).toBe("invalid_request")
+})
+
+test("a field nobody asked for may hold anything, and half an emoji is no crash", async () => {
+  const { email } = await app.member()
+  const headers = { "content-type": "application/json" }
+  const fine = await app.browser().send("POST", "/auth/sign-in", { body: JSON.stringify({ email, password: PASSWORD, more: "\0" }), headers })
+  expect(fine.status).toBe(200)
+  const { token } = await app.link(app.browser(), "/auth/sign-up", newEmail())
+  expect([200, 400]).toContain((await app.browser().post("/auth/sign-up/finish", { token, password: PASSWORD, name: "Ana \ud83d" })).status)
+})
+
+test("when several things are wrong, everyone hears the same one", async () => {
+  const [stranger, { browser }] = [app.browser(), await app.member()]
+  await app.through(browser, "google", { id: newId(), email: newEmail() })
+  const of = async (who: typeof browser, path: string, json: object) => (await who.post(path, json)).body.error.code
+  await app.db`INSERT INTO auth_limit (key, count, resets_at) VALUES (${`start_address:${stranger.address}`}, 60, ${now() + 600})`
+  expect(await of(stranger, "/auth/google/start", { link: true })).toBe("signed_out")
+  expect(await of(stranger, "/auth/google/start", { link: 1 })).toBe("invalid_request")
+  expect(await of(stranger, "/auth/email", { email: "ana" })).toBe("signed_out")
+  expect(await of(stranger, "/auth/sign-up/finish", { token: "x", password: "x" })).toBe("invalid_token")
+  expect(await of(browser, "/auth/password", { password: "x" })).toBe("confirm_email")
 })
 
 test("odd cookies and paths are refused, never a crash", async () => {
