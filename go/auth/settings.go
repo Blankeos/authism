@@ -17,11 +17,10 @@ type Settings struct {
 	URL            string // where people open the app: an origin
 	TrustedProxies int
 
-	confirm string // "on", "off" or "terminal"
-	google  *provider
-	github  *provider
-	smtp    *smtpSettings
-	token   *tokenSettings
+	confirm   string               // "on", "off" or "terminal"
+	providers map[string]*provider // the ones that are on
+	smtp      *smtpSettings
+	token     *tokenSettings
 }
 
 type smtpSettings struct {
@@ -62,14 +61,11 @@ func ReadSettings(env func(string) string) (*Settings, error) {
 		return nil, errors.New("SMTP_HOST is not set, so nobody could confirm their email. " +
 			"Set up mail, or set AUTH_CONFIRM_EMAIL=off to let people in without confirming")
 	}
-	if s.google, err = readProvider(env, "GOOGLE", newGoogle); err != nil {
-		return nil, err
-	}
-	if s.github, err = readProvider(env, "GITHUB", newGitHub); err != nil {
+	if s.providers, err = readProviders(env); err != nil {
 		return nil, err
 	}
 
-	if s.URL, err = readURL(env, s.smtp != nil || s.google != nil || s.github != nil); err != nil {
+	if s.URL, err = readURL(env, s.smtp != nil || len(s.providers) > 0); err != nil {
 		return nil, err
 	}
 	if s.confirm == "terminal" && (s.https() || s.smtp != nil) {
