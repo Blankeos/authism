@@ -7,8 +7,8 @@ import * as notice from "./emails/notice"
 import * as resetPassword from "./emails/reset-password"
 import * as signUp from "./emails/sign-up"
 import { afterAnswering } from "./http"
-import { mayReset } from "./limits"
-import { makeLink } from "./links"
+import { hasRoom } from "./limits"
+import { makeCountedLink, makeLink } from "./links"
 import { mailIsOn, settings } from "./settings"
 
 const { smtp, url } = settings
@@ -44,6 +44,8 @@ const link = (page: string, token: string) => `${url}${page}#token=${token}`
 
 const findUser = (email: string) => db.selectFrom("auth_user").selectAll().where("email", "=", email).executeTakeFirst()
 
+const sendExists = async (email: string) => (await hasRoom("account_exists", email)) && send(email, accountExists, { url: `${url}/sign-in` })
+
 type Proving = { id: string; email: string }
 
 // The answer goes out before anyone looks the address up, so it can't tell whether there is an account.
@@ -51,19 +53,21 @@ type Proving = { id: string; email: string }
 export const mailSignUp = (email: string) =>
   afterAnswering("the sign-up mail was not sent", async () => {
     const user = await findUser(email)
-    if (user) return user.email_confirmed_at ? send(email, accountExists, { url: `${url}/sign-in` }) : sendConfirm({ id: user.id, email })
-    await send(email, signUp, { url: link("/sign-up/finish", await makeLink("sign_up", email, null)) })
+    if (user) return user.email_confirmed_at ? sendExists(email) : sendConfirm({ id: user.id, email })
+    const token = await makeCountedLink("sign_up", email, null)
+    if (token) await send(email, signUp, { url: link("/sign-up/finish", token) })
   })
 
 export const mailReset = (email: string) =>
   afterAnswering("the reset mail was not sent", async () => {
     const user = await findUser(email)
-    if (user && (await mayReset(email))) await send(email, resetPassword, { url: link("/reset-password/finish", await makeLink("reset_password", email, user.id)) })
+    const token = user && (await makeCountedLink("reset_password", email, user.id))
+    if (token) await send(email, resetPassword, { url: link("/reset-password/finish", token) })
   })
 
 export const mailChangeEmail = (email: string, userId: string) =>
   afterAnswering("the change-email mail was not sent", async () => {
-    if (await findUser(email)) return send(email, accountExists, { url: `${url}/sign-in` })
+    if (await findUser(email)) return sendExists(email)
     await send(email, changeEmail, { url: link("/change-email/finish", await makeLink("change_email", email, userId)) })
   })
 
@@ -71,8 +75,10 @@ export const mailChangeEmail = (email: string, userId: string) =>
  * For an account whose address nobody proved. The link is a reset: whoever holds the inbox chooses the
  * password, and whoever made the account with someone else's address is out.
  */
-const sendConfirm = async ({ id, email }: Proving) =>
-  send(email, confirmEmail, { url: link("/reset-password/finish", await makeLink("reset_password", email, id)) })
+async function sendConfirm({ id, email }: Proving) {
+  const token = await makeCountedLink("reset_password", email, id)
+  if (token) await send(email, confirmEmail, { url: link("/reset-password/finish", token) })
+}
 
 export const mailConfirm = (user: Proving) => afterAnswering("the confirm mail was not sent", () => sendConfirm(user))
 

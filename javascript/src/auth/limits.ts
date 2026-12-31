@@ -1,8 +1,7 @@
 // Attempts are counted before the work, in one statement, so asking many times at once doesn't help.
 import { sql } from "kysely"
-import { db, now } from "./db"
+import { type Tx, db, now } from "./db"
 import { Refusal, quietly } from "./http"
-import type { Purpose } from "./links"
 
 const MINUTE = 60
 const HOUR = 60 * MINUTE
@@ -28,20 +27,22 @@ const forgive = (...keys: string[]) => quietly("a limit was not cleared", db.del
 /** A correct password clears this address only: otherwise the owner's sign-ins would hand a guesser a new hundred each time. */
 export const forgiveSignIn = (network: string, email: string) => forgive(`sign_in:${email}:${network}`)
 
-export const forgiveReset = (network: string, email: string) => forgive(`sign_in:${email}:${network}`, `sign_in_email:${email}`)
+/** Its other links are gone too, so they no longer count. */
+export const forgiveReset = (network: string, email: string) =>
+  forgive(`sign_in:${email}:${network}`, `sign_in_email:${email}`, `mail:reset_password:${email}`)
 
 export const countAsker = (network: string) => count({ key: `mail_address:${network}`, most: 20, seconds: HOUR })
 
-/** `who` it is about: an address, or for a new address the user who asks and the address. */
-export const countMail = (purpose: Purpose, who: string) => count({ key: `mail:${purpose}:${who}`, most: 5, seconds: HOUR })
+/** Change-email mails count for who asks: anyone could keep others from adding their address otherwise. */
+export const countChange = (userId: string, email: string) => count({ key: `mail:change_email:${userId}:${email}`, most: 5, seconds: HOUR })
 
 /**
- * Whether one more reset may go to this address. Asked only when a mail would really go out: counted earlier,
- * a stranger could use them up while there is no account, and the owner would get none.
+ * Whether one more mail of this kind may go to this inbox. Ask only when it would really go out: counted
+ * earlier, a stranger could use up mails that nobody gets, and the owner would get no link.
  */
-export async function mayReset(email: string) {
+export async function hasRoom(kind: "sign_up" | "reset_password" | "account_exists", email: string, on: Tx | typeof db = db) {
   try {
-    await countMail("reset_password", email)
+    await count({ key: `mail:${kind}:${email}`, most: 5, seconds: HOUR }, on)
     return true
   } catch (error) {
     if (error instanceof Refusal) return false
@@ -57,10 +58,10 @@ export const countPassword = (who: string) => count({ key: `set_password:${who}`
 
 export const countStart = (network: string) => count({ key: `start_address:${network}`, most: 60, seconds: 15 * MINUTE })
 
-async function count({ key, most, seconds }: Limit) {
+async function count({ key, most, seconds }: Limit, on: Tx | typeof db = db) {
   const time = now()
   const over = sql<boolean>`auth_limit.resets_at <= ${time}`
-  const row = await db
+  const row = await on
     .insertInto("auth_limit")
     .values({ key, count: 1, resets_at: time + seconds })
     .onConflict((clash) =>

@@ -2,7 +2,7 @@
 import { Hono } from "hono"
 import { type UserRow, db, now } from "./db"
 import { type Ctx, type Env, Refusal, addressOf, networkOf, readFields } from "./http"
-import { countAsker, countMail, countPassword, countSignIn, countSignUp, forgiveReset, forgiveSignIn, mayReset } from "./limits"
+import { countAsker, countPassword, countSignIn, countSignUp, forgiveReset, forgiveSignIn } from "./limits"
 import { invalidToken, readLink, useLink } from "./links"
 import { mailConfirm, mailNotice, mailReset, mailSignUp } from "./mail"
 import { checkPassword, hashPassword, isOutdated } from "./password"
@@ -23,7 +23,6 @@ emailRoutes.post("/sign-up", async (c) => {
   const fields = readFields(c, "email")
   const email = needEmail(fields.email)
   await countAsker(networkOf(addressOf(c)))
-  await countMail("sign_up", email)
   mailSignUp(email)
   return c.json({ ok: true })
 })
@@ -94,7 +93,7 @@ export async function askToConfirm(c: Ctx, user: UserRow & { email: string }) {
     if (error instanceof Refusal) return
     throw error
   }
-  if (await mayReset(user.email)) mailConfirm(user)
+  mailConfirm(user)
 }
 
 emailRoutes.post("/sign-in", async (c) => {

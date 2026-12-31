@@ -96,11 +96,17 @@ function readId(told: Told, paths: string | string[]): string {
 
 const asPart = (text: string) => text.replaceAll("%", "%25").replaceAll(":", "%3A")
 
-/** Whether this identity can still sign in: its provider is on, and still the server that the id is from. */
+/** Whether this identity can still sign in: its provider is on, and the id is from the server or tenant that is set now. */
 export function opens(name: string, id: string) {
   const client = clients.get(name)
-  const first = client && [client.user_id].flat()[0]!
-  return first !== undefined && (!first.startsWith("settings.") || id.startsWith(`${asPart(String(look({ settings: client!.values }, first)))}:`))
+  if (!client) return false
+  const paths = [client.user_id].flat()
+  const parts = id.split(":")
+  return Object.entries(client.settings ?? {}).every(([setting, { claim, any = [] }]) => {
+    const place = paths.findIndex((path) => path === `settings.${setting}` || path === claim)
+    const value = client.values[setting]!
+    return paths.length < 2 || place < 0 || any.includes(value) || parts[place] === asPart(value)
+  })
 }
 
 /** One check of the data file. */
