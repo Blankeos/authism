@@ -20,10 +20,44 @@ It is only a backend. Pages are the app's own, in whatever it already uses.
 2. **Copy the auth folder**: [`javascript/src/auth`](assets/javascript/src/auth), whole, to `src/auth`. Don't rewrite it. Install the packages it uses; the [language page](references/javascript.md) lists them.
 3. **Make the tables** from [`schema`](assets/schema), with the app's own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
 4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
-5. **Set the environment**: [Settings](references/settings.md) has every name. No mail server yet? The server refuses to start until someone chooses `AUTH_CONFIRM_EMAIL=off`. Tell them [what that costs](references/unconfirmed.md) and let them choose; never set it quietly. Behind a proxy, set `AUTH_TRUSTED_PROXIES` to how many there are. Too low and everyone shares one limit; too high and anyone can pretend to be anyone.
+5. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Say so to the app's owner, with [what that costs](references/unconfirmed.md). The next section turns confirmation on.
 6. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
 7. **Bring the pages** in [Your frontend](references/frontend.md), made with whatever the app uses. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
 8. **Run the tests** [against the app](references/testing.md). Say what passed, what failed, and what was not run.
+<!-- end -->
+
+### Turn on email confirmation
+
+<!-- from the docs: confirm -->
+While it is off, anyone can register an address that isn't theirs, and without a mail server nobody can reset a password. Turn it on before real people depend on their accounts:
+
+1. Set `AUTH_URL` to where people open the app, and `SMTP_HOST` and `SMTP_FROM` to your mail server. [Settings](references/settings.md) has the rest.
+2. Remove `AUTH_CONFIRM_EMAIL`.
+
+Accounts made before then confirm their address the next time they sign in. To try it without a mail server, set `AUTH_CONFIRM_EMAIL=terminal`: on your own machine only, each mail is printed where the server runs.
+<!-- end -->
+
+### Google and GitHub
+
+<!-- from the docs: providers -->
+Make an OAuth client at each and register these callbacks:
+
+- `AUTH_URL/auth/google/callback`
+- `AUTH_URL/auth/github/callback`
+
+Set the id and the secret, and it is on. Without them, `/auth/methods` says it is off and your page hides the button.
+<!-- end -->
+
+### Behind a proxy
+
+<!-- from the docs: proxy -->
+Set `AUTH_TRUSTED_PROXIES` to how many there are. Too low and everyone shares one limit; too high and anyone can pretend to be anyone.
+<!-- end -->
+
+### Rows from before
+
+<!-- from the docs: rows -->
+An app that already has data gets a `user_id` that may be empty. Empty means nobody's yet: show it to no one. Hand old rows to an account by its email only once that email is confirmed. Otherwise whoever registers the address first gets them.
 <!-- end -->
 
 ## Port it
@@ -56,6 +90,7 @@ If the server doesn't start, or a test fails for no clear reason, read [what the
 - **Never rewrite the copied code from memory** or swap parts of it for an auth library.
 - **Never link accounts because the emails match**, and never sign anyone in from an unverified email.
 - **Never log or print** a token, password, code, cookie or mail body, and never commit a real key.
+- **Never leave email confirmation off quietly.** Tell the owner, and what it costs.
 - **Never say it is "secure".** Say which tests passed, on which database, and what was not run.
 
 ## References
@@ -63,7 +98,6 @@ If the server doesn't start, or a test fails for no clear reason, read [what the
 Load only what the step needs.
 
 <!-- from the docs: references -->
-- [Add it to your app](references/add.md): The steps from an empty app to a working sign-in, checked by the tests.
 - [The beliefs](references/beliefs.md): The thirteen rules every version holds to, and never breaks.
 - [Your frontend](references/frontend.md): The pages you bring, what they send, and what to do with each answer.
 - [JavaScript](references/javascript.md): TypeScript on Bun, with Hono and Kysely, for PostgreSQL and SQLite.
