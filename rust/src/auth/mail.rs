@@ -104,8 +104,18 @@ impl Smtp {
     async fn send(&self, envelope: &Envelope, message: &[u8]) -> Result<(), String> {
         let _turn = self.turns.acquire().await.map_err(|error| error.to_string())?;
         let sending = async {
-            let mut connection = self.connection().await?;
-            connection.send(envelope, message).await?;
+            let (mut connection, is_used) = match self.idle_connection().await {
+                Some(connection) => (connection, true),
+                None => (self.connect().await?, false),
+            };
+            match connection.send(envelope, message).await {
+                // "Not now", and so not taken: some servers want a new connection after a number of mails.
+                Err(error) if is_used && error.is_transient() => {
+                    connection = self.connect().await?;
+                    connection.send(envelope, message).await?;
+                }
+                sent => drop(sent?),
+            }
             self.idle.lock().unwrap_or_else(PoisonError::into_inner).push((Instant::now(), connection));
             Ok(())
         };
@@ -119,19 +129,21 @@ impl Smtp {
         })
     }
 
-    /// One that is open already, or a new one.
-    async fn connection(&self) -> Result<AsyncSmtpConnection, smtp::Error> {
+    async fn idle_connection(&self) -> Option<AsyncSmtpConnection> {
         let next = || self.idle.lock().unwrap_or_else(PoisonError::into_inner).pop();
         while let Some((since, mut connection)) = next() {
             if since.elapsed() < LONGEST_IDLE && connection.test_connected().await {
-                return Ok(connection);
+                return Some(connection);
             }
         }
+        None
+    }
 
+    async fn connect(&self) -> Result<AsyncSmtpConnection, smtp::Error> {
         let settings::Smtp { host, port, tls, login, .. } = &self.server;
         let name = ClientId::default();
         let from_the_start = self.encryption.clone().filter(|_| *tls == SmtpTls::Tls);
-        let address = (host.trim_matches(['[', ']']), *port);
+        let address = (host.as_str(), *port);
         let mut connection =
             AsyncSmtpConnection::connect_tokio1(address, Some(LONGEST_CONNECT), &name, from_the_start, None).await?;
         if let (SmtpTls::StartTls, Some(encryption)) = (tls, &self.encryption) {
