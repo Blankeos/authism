@@ -1,0 +1,91 @@
+/// The providers, as data. One engine (`providers.blood`) speaks to all of them, so another one is
+/// another entry here and nothing else.
+namespace authism
+
+/// How a provider says who someone is.
+pub enum Tells {
+    /// OpenID Connect: an ID token beside the access token, from one of these issuers.
+    IdToken { issuers: Vec<str> },
+    /// Plain OAuth: ask `url`, and read the permanent id and the name from these fields.
+    /// `emails` is the address of a list of `{email, primary, verified}`. An email found anywhere
+    /// else is only what someone typed.
+    Profile { url: str, id: str, name: str, emails: str },
+}
+
+/// For tests: when `setting` is there, `address` becomes its value followed by `path`.
+pub struct Move { setting: str, address: str, path: str = "" }
+
+pub struct Provider {
+    /// In paths and in the database. Its settings are this in capitals, and `_CLIENT_ID` or `_CLIENT_SECRET`.
+    id: str,
+    label: str,
+    authorize: str,
+    token: str,
+    scope: str,
+    tells: Tells,
+    moves: Vec<Move> = [],
+    client_id: str = "",
+    client_secret: str = "",
+}
+
+pub fn catalog() -> Vec<Provider> {
+    [
+        Provider {
+            id: "google", label: "Google", scope: "openid email profile",
+            authorize: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token",
+            tells: .IdToken { issuers: ["https://accounts.google.com", "accounts.google.com"] },
+            moves: [
+                Move { setting: "GOOGLE_ISSUER", address: "https://accounts.google.com/o/oauth2/v2/auth", path: "/authorize" },
+                Move { setting: "GOOGLE_ISSUER", address: "https://oauth2.googleapis.com/token", path: "/token" },
+                Move { setting: "GOOGLE_ISSUER", address: "https://accounts.google.com" },
+            ],
+        },
+        Provider {
+            id: "github", label: "GitHub", scope: "user:email",
+            authorize: "https://github.com/login/oauth/authorize", token: "https://github.com/login/oauth/access_token",
+            tells: .Profile { url: "https://api.github.com/user", id: "id", name: "name", emails: "https://api.github.com/user/emails" },
+            moves: [Move { setting: "GITHUB_URL", address: "https://github.com" }, Move { setting: "GITHUB_API_URL", address: "https://api.github.com" }],
+        },
+    ]
+}
+
+pub fn is_known(id: str) -> bool {
+    for p in catalog() { if p.id == id { return true } }
+    false
+}
+
+/// How people know it.
+pub fn label(id: str) -> str {
+    for p in catalog() { if p.id == id { return p.label.clone() } }
+    id.clone()
+}
+
+/// The providers whose settings are there.
+pub fn read_providers() -> Vec<Provider> needs { std.sys.Env } fails { BadSetting } {
+    let on: Vec<Provider> = []
+    for p in move catalog() {
+        for m in p.moves.clone() { if pretend(m.setting)? is .Some(at) { p.go_to(m, at) } }
+        let name = std.text.ascii_upper_str(p.id)
+        if pair("${name}_CLIENT_ID", "${name}_CLIENT_SECRET")? is .Some((id, secret)) {
+            p.client_id = id
+            p.client_secret = secret
+            on.push(move p)
+        }
+    }
+    on
+}
+
+/// An address that is `m.address`, or a path under it, goes to `at` instead.
+priv fn moved(address: str, m: Move, at: str) -> str {
+    if address == m.address || address.starts_with("${m.address}/") { "$at${m.path}${address[m.address.len()..address.len()]}" } else { address.clone() }
+}
+
+priv fn Provider.go_to(mut p: Provider, m: Move, at: str) {
+    p.authorize = moved(p.authorize, m, at)
+    p.token = moved(p.token, m, at)
+    p.tells = match p.tells {
+        // The pretend one speaks for itself alone.
+        .IdToken { issuers } => .IdToken { issuers: if issuers.contains(m.address) { [moved(m.address, m, at)] } else { issuers.clone() } },
+        .Profile { url, id, name, emails } => .Profile { url: moved(url, m, at), id: id.clone(), name: name.clone(), emails: moved(emails, m, at) },
+    }
+}
