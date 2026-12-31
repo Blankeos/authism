@@ -4,9 +4,11 @@ Passing the tests means these checks pass, not that nothing can go wrong.
 
 ## What was checked
 
-On 31 December 2026 the JavaScript version passed all 144 tests on PostgreSQL 17, and the 143 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 161 of 161 on PostgreSQL and 155 of 155 on SQLite.
+On 1 January 2027 the JavaScript version passed all 186 tests on PostgreSQL 17, and the 185 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 210 of 210 on PostgreSQL and 203 of 203 on SQLite.
 
-Two reviews by AI agents found 18 problems. 17 are fixed, and one is [written down](../references/unconfirmed.md) as a cost of leaving emails unconfirmed. A third attacked signing in with providers, and then the fixes. What it found is fixed, except for two things that are written down: [what linking by email costs](../references/providers.md#what-this-costs), and a Microsoft setting in [the list](../references/provider-list.md).
+AI agents reviewed it several times. The last rounds only attacked linking and getting an account back, each time after the fixes of the one before. The last of them found three ways in or ways to keep an owner out, now closed and tested, and none for someone who only knows an address. Nobody has reviewed those last fixes afresh: the same attacks were run again, and failed.
+
+What was left as it is, is written down where it belongs: [what linking by email costs](../references/providers.md#what-this-costs), [what unconfirmed emails cost](../references/unconfirmed.md), what a full [limit](../references/limits.md) does to an account that has only a password, and a Microsoft setting in [the list](../references/provider-list.md).
 
 No person has audited it yet. Pretend servers play the providers and the mail: [no provider has been tried for real](../references/provider-list.md).
 
