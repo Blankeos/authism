@@ -128,7 +128,7 @@ const BREAKS: Break[] = [
   b("unconfirmed", "a squatter's Google outlives the proof", "routes-email.ts", "const unlinked = user.auto_link ? []", "const unlinked = true ? []"),
   b("linking", "the slower of two first visits is sent away", "routes-providers.ts", `error.code !== "account_exists" ||`, "true ||", "postgres"),
   b("linking", "nobody hears what a reset unlinked", "routes-email.ts", "gone ? `Your password", "false ? `Your password"),
-  b("linking", "anyone's own GitLab is as good as gitlab.com", "providers.json", `"path": "settings.domain",\n          "is": [\n            "gitlab.com"\n          ]`, `"path": "settings.domain"`),
+  b("linking", "anyone's own GitLab is as good as gitlab.com", "providers.json", `"gitlab.com"\n        ]`, `"gitlab.com", "git.example.com"\n        ]`),
   b("linking", "Google is sure of every address", "providers.json", `"ends": "@gmail.com"`, `"ends": ""`),
   b("providers", "half an address is a picture", "providers.ts", "  } catch {\n    return null\n  }\n}\n\nasync function tradeCode", "  } catch {\n    return text\n  }\n}\n\nasync function tradeCode"),
   b("unconfirmed", "a reset proves nothing", "routes-email.ts", "set({ email_confirmed_at: now(), auto_link: 1 })", "set({ updated_at: now() })"),

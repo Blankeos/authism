@@ -128,7 +128,7 @@ export class Providers {
     const code = crypto.randomUUID()
     this.codes.set(code, { provider, person, query })
     const back = new URL(query.redirect_uri ?? "")
-    for (const [name, value] of Object.entries({ ...ANSWERS[provider]?.callback, code, state: query.state ?? "" })) back.searchParams.set(name, value)
+    for (const [name, value] of Object.entries({ ...ANSWERS[provider]?.callback, ...(PROVIDERS[provider]!.callback?.includes("name") && person.name && { name: person.name }), code, state: query.state ?? "" })) back.searchParams.set(name, value)
     return back.toString()
   }
 

@@ -224,7 +224,7 @@ const finishReset = () => openLink("reset_password", "/reset-password", (token, 
 const finishChangeEmail = () => openLink("change_email", ACCOUNT, async (token, email) => {
   const confirm = () => show("Use this email?", el("p.lead", {}, email), form("Use this email", [], async () => {
     await call("POST", "/email/finish", { token })
-    await account("Email changed. Other devices are signed out.")
+    await account("Email saved. Other devices are signed out.")
     history.replaceState(null, "", ACCOUNT)
   }))
   const { user } = await call("GET", "/session")
