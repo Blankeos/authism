@@ -3,7 +3,7 @@ title: Mail
 description: Which mails go out, to whom, and what they may hold.
 ---
 
-Sent after the answer, in the background. A failure is logged and never shown. Log only the mail server's code, such as 550: its words often repeat the address. **At most 5 connections to the mail server at once**; other mails wait their turn, and their time starts when it comes. *Why: mail servers turn away someone who opens many, and those mails would be lost.* **A mail that is refused with a code from 400 to 499 on a connection that was used before is tried once more, on a new one.** *Why: some servers take only a number of mails per connection.* Every mail has a plain text part. Build links only from `AUTH_URL`.
+Sent after the answer, in the background. A failure is logged and never shown. Log only the mail server's code, such as 550: its words often repeat the address. **At most 5 connections to the mail server at once**; other mails wait their turn, and their time starts when it comes. *Why: mail servers turn away someone who opens many, and those mails would be lost.* **A mail that is refused with a code from 400 to 499 is tried once more, on a new connection.** *Why: some servers take only a number of mails per connection.* Every mail has a plain text part. Build links only from `AUTH_URL`.
 
 | Mail | To | Holds |
 |---|---|---|

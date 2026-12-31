@@ -47,7 +47,7 @@ An email is **proven** when every check in `verified` holds, and that is asked o
 
 `AUTH_LINK_BY_EMAIL=off` skips the second row.
 
-**`auto_link`** starts as 1. It becomes 0 when an identity is taken out of the account, by unlinking or by a reset, and stays 0: what was taken out must not come back by itself. Linking by hand still works.
+**`auto_link`** starts as 1. It becomes 0 when an identity is taken out of the account, by unlinking, by a reset or by a first [code](/spec/codes#whose-account-it-opens), and stays 0: what was taken out must not come back by itself. Linking by hand still works.
 
 **The inbox wins.** `from_mail` is 1 once a mail made the account or took it back: a finished sign-up, a finished reset, a changed email, or a [code](/spec/codes) that made the account or was the first proof. While it is 0:
 

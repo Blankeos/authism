@@ -20,7 +20,7 @@ Someone types their email, gets eight digits, and types them on the same page. I
 1. No cookie: `400 invalid_code`.
 2. Count the try. A code has five, right or wrong; after that every answer is `invalid_code`. Tries count for the address too, also with a cookie nobody gave out.
 3. Find the row by its hash, live and with this purpose. None: `invalid_code`, and nothing else in the answer says why.
-4. In one transaction: update the row of the user with that email, or make the user (`email_confirmed_at` now, `from_mail` 1, no name), delete the row of the code (none came back: `invalid_code`, and undo everything), and make a session. When somebody else made the same user at that moment, do it once more.
+4. In one transaction: update the row of the user with that email, or make the user (`email_confirmed_at` now, `from_mail` 1, no name), delete the row of the code (none came back: `invalid_code`, and undo everything), for a new user also the `sign_up` links to that address, and make a session. When somebody else made the same user at that moment, do it once more.
 5. Clear the cookie, and answer `{"user": …, "session": …}`.
 
 So a code is a sign-up too, for an address that has no account yet. Such an account has no password until its owner sets one.
@@ -31,7 +31,7 @@ The code shows that this person has the inbox right now. What happens to what wa
 
 | The account's email | |
 |---|---|
-| Nobody proved it (`email_confirmed_at` is `NULL`) | [Whoever typed it may be someone else](/spec/unconfirmed). As in a first reset, everything that opened the account goes: the password, its providers [except perhaps one](/spec/providers#who-comes-in), all sessions, and the links but the resets. `email_confirmed_at` and `from_mail` are set. A notice says what was taken out. |
+| Nobody proved it (`email_confirmed_at` is `NULL`) | [Whoever typed it may be someone else](/spec/unconfirmed). As in a first reset, everything that opened the account goes: the password, its providers [except perhaps one](/spec/providers#who-comes-in), all sessions, and the links but the resets. `email_confirmed_at` and `from_mail` are set, and `auto_link` becomes 0 when a provider went. A notice says what was taken out. |
 | Only a provider proved it (`from_mail` is 0) | Sign in, and take nothing out. `from_mail` stays 0, so a password or another email still needs [the link](/spec/providers#who-comes-in). A notice names what else opens the account. |
 | Proven from the inbox | Sign in. |
 
