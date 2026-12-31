@@ -25,6 +25,7 @@
       "items": [
         { "label": "Add it to your app", "path": "/add" },
         { "label": "JavaScript", "path": "/javascript" },
+        { "label": "Rust", "path": "/rust" },
         { "label": "Your frontend", "path": "/frontend" },
         { "label": "JWT add-on", "path": "/tokens" },
         { "label": "Test your app", "path": "/testing" }

@@ -7,8 +7,8 @@ Authism is code to copy, not a package to install. The code and its rules are yo
 
 ## Steps
 
-1. **Pick the version** in the app's language: [JavaScript](/javascript). If there is none, [port it](/porting).
-2. **Copy the auth folder**: [`javascript/src/auth`](https://github.com/Blankeos/authism/tree/main/javascript/src/auth), whole, to `src/auth`. Don't rewrite it. Install the packages it uses; the [language page](/javascript) lists them.
+1. **Pick the version** in the app's language: [JavaScript](/javascript) or [Rust](/rust). If there is none, [port it](/porting).
+2. **Copy the auth folder**: [`javascript/src/auth`](https://github.com/Blankeos/authism/tree/main/javascript/src/auth) or [`rust/src/auth`](https://github.com/Blankeos/authism/tree/main/rust/src/auth), whole, to `src/auth`. Don't rewrite it. Install the packages it uses; the language page lists them.
 3. **Make the tables** from [`schema`](https://github.com/Blankeos/authism/tree/main/schema), with the app's own migrations. Don't rename anything. The app's columns go in its own tables, pointing at `auth_user.id`.
 4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
 5. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Say so to the app's owner, with [what that costs](/spec/unconfirmed). The next section turns confirmation on.

@@ -13,6 +13,7 @@ A small auth backend you copy into your app and keep, instead of a library you d
 | [schema](schema) | The tables, for PostgreSQL and SQLite |
 | [suite](suite) | The shared tests: they attack a running server over HTTP |
 | [javascript](javascript) | TypeScript on Bun, with Hono and Kysely |
+| [rust](rust) | Rust, with axum and sqlx |
 | [demo](demo) | Every page an app needs, in plain files, with a live view of what happens |
 
 <picture>
@@ -44,4 +45,4 @@ Then ask: "Add Authism to this app". Or [add it yourself](docs/add.md).
 
 ## What has been checked
 
-The JavaScript version passes every test in the suite, on SQLite and PostgreSQL. That means those checks pass, not that nothing can go wrong. No person has audited it yet: [what was checked, and what wasn't](docs/not-covered.md).
+The JavaScript and Rust versions pass every test in the suite, on SQLite and PostgreSQL. That means those checks pass, not that nothing can go wrong. No person has audited it yet: [what was checked, and what wasn't](docs/not-covered.md).
