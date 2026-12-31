@@ -96,3 +96,5 @@ async function fetchJson(url: string, init: RequestInit): Promise<any> {
   if (!bytes) throw new Error("answered too much")
   return JSON.parse(new TextDecoder().decode(bytes))
 }
+
+export const nameOf = (provider: string) => (provider === "google" ? "Google" : "GitHub")

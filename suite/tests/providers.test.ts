@@ -233,3 +233,31 @@ test("coming in with Google replaces the session that was there", async () => {
   expect((await browser.user()).id).not.toBe(id)
   expect(await app.sessions(id)).toHaveLength(0)
 })
+
+// SQLite writes one at a time, so nothing can come in between there.
+test.skipIf(app.db.options.adapter === "sqlite")("a link removed while its Google is coming back opens nothing", async () => {
+  const person = { id: newId(), email: newEmail() }
+  const { browser, id } = await app.member()
+  await app.through(browser, "google", person, { link: true })
+  const other = app.browser()
+  const start = await other.post("/auth/google/start", {})
+  const url = app.providers.approve(start.body.url, person)
+  let coming!: ReturnType<typeof other.visit>
+  await app.db.begin(async (tx) => {
+    await tx`UPDATE auth_user SET updated_at = updated_at WHERE id = ${id}`
+    coming = other.visit(url)
+    for (let i = 0; ; i++) {
+      const [{ n }] = await app.db`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`
+      if (Number(n) > 0) break
+      if (i === 300) throw new Error("The callback does not update the user's row first")
+      await Bun.sleep(10)
+    }
+    await tx`DELETE FROM auth_identity WHERE user_id = ${id}`
+  })
+  expect(new URL((await coming).headers.get("location")!).searchParams.get("error")).toBe("sign_in_failed")
+  expect(await other.user()).toBeNull()
+})
+
+test("null in a field that may be left out is as good as leaving it out", async () => {
+  expect((await app.browser().post("/auth/google/start", { return_to: null, link: null })).status).toBe(200)
+})

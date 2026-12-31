@@ -83,7 +83,8 @@ export async function holdUser(tx: Tx, { user, session }: Current): Promise<User
   return held
 }
 
-const cut = (text: string | undefined, most: number) => (text ? [...text].slice(0, most).join("") : null)
+/** Headers arrive as one character per byte. What is not UTF-8 becomes U+FFFD. */
+const readUserAgent = (raw: string | undefined) => (raw ? [...Buffer.from(raw, "latin1").toString("utf8")].slice(0, 400).join("") : null)
 
 /** Undefined when the email has an account already: the unique column decides between two at once. */
 export function addUser(tx: Tx, user: Omit<UserRow, "id" | "created_at" | "updated_at">) {
@@ -108,7 +109,7 @@ export async function makeSession(tx: Tx, c: Ctx, userId: string): Promise<NewSe
     last_used_at: time,
     expires_at: time + IDLE,
     ip: addressOf(c),
-    user_agent: cut(c.req.header("user-agent"), 400),
+    user_agent: readUserAgent(c.req.header("user-agent")),
   }
   await tx.insertInto("auth_session").values(session).execute()
   return { token, session }
@@ -130,10 +131,16 @@ async function deleteSession(c: Ctx) {
   if (token) await db.deleteFrom("auth_session").where("token_hash", "=", hashSecret(token)).execute()
 }
 
-/** Every session, except perhaps this one, and every link: whoever held one is out. */
+/**
+ * Every session, except perhaps this one, and every link: whoever held one is out. While nobody has
+ * proven the address its reset links stay: they are how the real owner of the inbox gets in.
+ */
 export async function endEverything(tx: Tx, userId: string, except = "") {
   await tx.deleteFrom("auth_session").where("user_id", "=", userId).where("id", "!=", except).execute()
-  await tx.deleteFrom("auth_token").where("user_id", "=", userId).execute()
+  const { email_confirmed_at } = await tx.selectFrom("auth_user").select("email_confirmed_at").where("id", "=", userId).executeTakeFirstOrThrow()
+  let links = tx.deleteFrom("auth_token").where("user_id", "=", userId)
+  if (!email_confirmed_at) links = links.where("purpose", "!=", "reset_password")
+  await links.execute()
 }
 
 export const showSession = (session: SessionRow, currentId: string) => ({

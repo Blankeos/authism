@@ -68,8 +68,8 @@ const sendConfirm = async ({ id, email }: UserRow) =>
 export const mailConfirm = (user: UserRow) => afterAnswering("the confirm mail was not sent", () => sendConfirm(user))
 
 /** Tells the owner what changed, in case it wasn't them. */
-export const mailNotice = (user: Pick<UserRow, "email" | "email_confirmed_at">, what: string, advice: notice.Props["advice"]) =>
+export const mailNotice = (user: Pick<UserRow, "email" | "email_confirmed_at">, what: string, advice: notice.Props["advice"], linked: string[] = []) =>
   afterAnswering("a notice was not sent", async () => {
     // An unproven address may be a stranger's.
-    if (mailIsOn && user.email_confirmed_at) await send(user.email, notice, { what, advice, app: url })
+    if (mailIsOn && user.email_confirmed_at) await send(user.email, notice, { what, advice, linked, app: url })
   })
