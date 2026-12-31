@@ -18,21 +18,18 @@ TypeScript needs `"module": "esnext"` and `"moduleResolution": "bundler"`.
 
 ## Make the tables
 
-If the app has migrations, add the [`schema`](https://github.com/Blankeos/authism/tree/main/schema) file for its database as one. If not, copy that folder to `schema` and [`setup.ts`](https://github.com/Blankeos/authism/blob/main/javascript/src/setup.ts) to `src/setup.ts`, then:
+First the settings, in a `.env` that stays out of git. These two are enough to start, and [what you lose with `off`](/spec/unconfirmed) is worth knowing:
+
+```sh title=".env"
+DATABASE_URL=file:app.db
+AUTH_CONFIRM_EMAIL=off
+```
+
+If the app has migrations, add the [`schema`](https://github.com/Blankeos/authism/tree/main/schema) file for its database as one. If not, copy that file to `schema/` and [`setup.ts`](https://github.com/Blankeos/authism/blob/main/javascript/src/setup.ts) to `src/setup.ts`, then:
 
 ```sh
 bun src/setup.ts schema
 ```
-
-On your machine, a `.env` like this is enough. Keep it out of git.
-
-```sh title=".env"
-AUTH_URL=http://localhost:3000
-DATABASE_URL=file:app.db
-AUTH_CONFIRM_EMAIL=terminal
-```
-
-`terminal` prints each mail where the server runs, links included.
 
 ## Mount it
 
@@ -58,7 +55,7 @@ Bun.serve({
 })
 ```
 
-Keep the `address` line. It is how the limits tell people apart.
+`Bun.serve` replaces an `export default { fetch }` you may have. Keep the `address` line: it is how the limits tell people apart.
 
 **An app that isn't Hono** keeps its own server and puts the code above in a small Hono app beside it. Hand it every request whose path starts with `/auth/`, and the endpoints that need a signed-in user: `needUser` and `sameSiteOnly` only work inside Hono. `app.fetch(request, { address })` takes a standard `Request` and returns a `Response`.
 
@@ -81,6 +78,10 @@ export const notesOf = (userId: string) =>
 ```
 
 Take the user's id from `needUser`, never from the request. An app with its own connection can keep it, to the same database. On SQLite, run `PRAGMA foreign_keys = ON` and `PRAGMA busy_timeout = 5000` on that one too: without the first, deleting an account leaves its rows behind.
+
+`user` is the row of `auth_user`. Never send it to the browser whole, because it holds `password_hash`. Its email is proven when `email_confirmed_at` is not `null`.
+
+`sameSiteOnly` doesn't look at the body. Check what your own endpoints get.
 
 ## What it gives you
 

@@ -13,7 +13,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 | `/sign-up`, `/reset-password` | Ask for the email, then say "check your inbox", whatever happens. When `/auth/methods` says `"confirm_email": false`, sign-up asks for a password too and the person is in. |
 | `/sign-up/finish`, `/reset-password/finish` | Read `token` after the `#`, then remove it from the address bar. Ask `/auth/link` which address it is for and show it. Act only when the person presses the button. |
 | `/change-email/finish` | The same, signed in. When signed out, send them to sign in and come back with the token. |
-| `/account`, or any path you like | Password, email, linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `return_to` set to this page: without it the person lands on `/`. |
+| `/account`, or any path you like | Password, email, linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `return_to` set to this page: without it the person lands on `/`. When you copy the demo's pages, change every `/` that means the account. |
 
 ## Calling
 
@@ -46,7 +46,7 @@ Referrer-Policy: no-referrer
 X-Content-Type-Options: nosniff
 ```
 
-Loosen the first only for what the app really loads.
+The first also stops inline scripts and styles: move them into files. Loosen it only for what the app really loads.
 
 ## Passwords
 
