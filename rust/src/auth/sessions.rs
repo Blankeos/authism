@@ -183,17 +183,18 @@ pub async fn live(visit: &Visit, user_id: &str) -> Result<Vec<Session>, sqlx::Er
 }
 
 /// Holds the user's row like every other change. In the middle of an unlink it would take away the session that
-/// is about to get another token.
+/// is about to get another token. By its id, since that one may have come first.
 pub async fn sign_out(visit: &Visit) -> Result<(), Refusal> {
     let Some(token) = visit.session_token() else { return Ok(()) };
-    let mut tx = visit.auth().db.begin().await?;
-    let user_id: Option<String> = sqlx::query_scalar("SELECT user_id FROM auth_session WHERE token_hash = $1")
+    // Before the wait: afterwards this token may be the old one.
+    let found: Option<(String, String)> = sqlx::query_as("SELECT id, user_id FROM auth_session WHERE token_hash = $1")
         .bind(secrets::hash(token))
-        .fetch_optional(&mut *tx)
+        .fetch_optional(visit.auth().db.pool())
         .await?;
-    let Some(user_id) = user_id else { return Ok(()) };
+    let Some((id, user_id)) = found else { return Ok(()) };
+    let mut tx = visit.auth().db.begin().await?;
     db::lock_user(&mut tx, &user_id).await?;
-    sqlx::query("DELETE FROM auth_session WHERE token_hash = $1").bind(secrets::hash(token)).execute(&mut *tx).await?;
+    end_one(&mut tx, &user_id, &id).await?;
     Ok(tx.commit().await?)
 }
 
