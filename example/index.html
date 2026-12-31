@@ -69,6 +69,7 @@ const comingBack = {
   sign_in_failed: "That didn't work. Try again.",
   email_not_verified: "Verify your email there first, or sign up with your email.",
   account_exists: "That email already has an account. Sign in the way you usually do, then link this one in your account.",
+  confirm_email: "Confirm your email first. We sent you a link.",
   already_linked: "That account is already linked, here or to someone else.",
 }
 const errorInAddress = () => {
@@ -132,7 +133,7 @@ async function askToSignIn(title, then, returnTo = "/") {
       await then()
     }),
     providerButtons(methods, returnTo),
-    methods.email && el("p", {}, el("a", { href: "/sign-up" }, "Sign up"), " · ", el("a", { href: "/reset-password" }, "Forgot password")),
+    el("p", {}, el("a", { href: "/sign-up" }, "Sign up"), ...(methods.mail ? [" · ", el("a", { href: "/reset-password" }, "Forgot password")] : [])),
   )
 }
 
@@ -179,8 +180,8 @@ async function account(message) {
     errorInAddress(),
     status,
     el("section", {},
-      el("h2", {}, "Email"), el("p", {}, user.email),
-      methods.email && form("Change email", [emailField("New email")], (typed) => doFresh(async () => {
+      el("h2", {}, "Email"), el("p", {}, user.email), user.email_confirmed ? null : el("p.quiet", {}, "Not confirmed"),
+      methods.mail && form("Change email", [emailField("New email")], (typed) => doFresh(async () => {
         await call("POST", "/email", typed)
         await account("Open the link we sent to the new address.")
       }))),
@@ -213,8 +214,17 @@ const pages = {
   "/": () => account(),
   "/sign-in": () => askToSignIn("Sign in", () => go("/")),
   "/sign-up": async () => {
-    askForEmail("Sign up", "Send me a link", "/sign-up")
-    const buttons = providerButtons(await call("GET", "/methods"), "/")
+    const methods = await call("GET", "/methods")
+    if (methods.confirm_email) askForEmail("Sign up", "Send me a link", "/sign-up")
+    else show(el("h1", {}, "Sign up"), form("Create account", [
+      emailField(),
+      field("Name (optional)", { name: "name", autocomplete: "name", required: false, maxLength: 100 }),
+      passwordField("Password", "new-password"),
+    ], async ({ email, name, password }) => {
+      await call("POST", "/sign-up", { email, password, name: name.trim() || null })
+      go("/")
+    }))
+    const buttons = providerButtons(methods, "/")
     if (buttons) main.append(buttons)
     main.append(el("p", {}, el("a", { href: "/sign-in" }, "I have an account")))
   },

@@ -26,15 +26,17 @@ Sponge is your stack. Jam is auth. The picture has [its own folder](cake), and n
 
 ## Try it
 
-You need [Bun](https://bun.sh). Mail is printed in the terminal.
+You need [Bun](https://bun.sh).
 
 ```sh
 cd javascript && bun install
-export AUTH_URL=http://localhost:3000 DATABASE_URL=file:app.db
+export DATABASE_URL=file:app.db AUTH_CONFIRM_EMAIL=off
 bun run setup && bun run dev
 ```
 
 Open http://localhost:3000/sign-up.
+
+`AUTH_CONFIRM_EMAIL=off` lets people in without proving their email, so you need no mail server yet. [What you lose](SPEC.md#unconfirmed-emails) until you remove it: password reset, and knowing that an address is really theirs. To see the whole thing on your own machine, set it to `terminal` instead: mails are printed there.
 
 ## Use it
 
