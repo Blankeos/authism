@@ -39,24 +39,25 @@ accountRoutes.get("/sessions", async (c) => {
 })
 
 accountRoutes.delete("/sessions", async (c) => {
-  const { user } = await needUser(c)
+  const current = await needUser(c)
   await db.transaction().execute(async (tx) => {
-    await tx.updateTable("auth_user").set({ updated_at: now() }).where("id", "=", user.id).execute()
-    await tx.deleteFrom("auth_session").where("user_id", "=", user.id).execute()
+    const { id } = await holdUser(tx, current)
+    await tx.deleteFrom("auth_session").where("user_id", "=", id).execute()
   })
   clearSession(c)
   return c.json({ ok: true })
 })
 
 accountRoutes.delete("/sessions/:id", async (c) => {
-  const { user, session } = await needUser(c)
+  const current = await needUser(c)
   const id = c.req.param("id")
   if (!/^[a-z0-9]{1,64}$/.test(id)) throw notFound()
-  const ended = await db
-    .deleteFrom("auth_session").where("id", "=", id).where("user_id", "=", user.id).returning("id")
-    .executeTakeFirst()
-  if (!ended) throw notFound()
-  if (id === session.id) clearSession(c)
+  await db.transaction().execute(async (tx) => {
+    const user = await holdUser(tx, current)
+    const ended = await tx.deleteFrom("auth_session").where("id", "=", id).where("user_id", "=", user.id).returning("id").executeTakeFirst()
+    if (!ended) throw notFound()
+  })
+  if (id === current.session.id) clearSession(c)
   return c.json({ ok: true })
 })
 
@@ -76,10 +77,10 @@ accountRoutes.post("/password", async (c) => {
   const password_hash = await hashPassword(password)
 
   const { user, made } = await db.transaction().execute(async (tx) => {
-    const { id, cameWith } = await holdUser(tx, current)
+    const { id } = await holdUser(tx, current)
     const user = await tx.updateTable("auth_user").set({ password_hash }).where("id", "=", id).returningAll().executeTakeFirstOrThrow()
     await endEverything(tx, id)
-    return { user, made: await makeSession(tx, c, id, cameWith) }
+    return { user, made: await makeSession(tx, c, id, current.session.provider) }
   })
   await signIn(c, made)
   mailNotice(user, "Your password was changed.", "reset")
@@ -119,7 +120,7 @@ accountRoutes.post("/email/finish", async (c) => {
         .where("id", "=", old.id).returningAll()
         .executeTakeFirstOrThrow()
       await endEverything(tx, user.id)
-      return { old, user, made: await makeSession(tx, c, user.id, old.cameWith) }
+      return { old, user, made: await makeSession(tx, c, user.id, current.session.provider) }
     })
     .catch((error) => {
       throw isTaken(error) ? emailTaken() : error

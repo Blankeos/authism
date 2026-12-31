@@ -42,11 +42,11 @@ export async function currentUser(c: Ctx): Promise<Current | null> {
     .executeTakeFirst()
   if (!session) return null
   if (session.last_used_at <= time - HOUR) {
-    // No row back: it was ended a moment ago.
+    // No row back: it was ended, or got another token, a moment ago.
     session = await db
       .updateTable("auth_session")
       .set({ last_used_at: time, expires_at: Math.min(time + IDLE, session.created_at + LONGEST) })
-      .where("id", "=", session.id).returningAll()
+      .where("id", "=", session.id).where("token_hash", "=", session.token_hash).returningAll()
       .executeTakeFirst()
     if (!session) return null
     sendSession(c, token, session)
@@ -72,16 +72,16 @@ export async function needFreshUser(c: Ctx): Promise<Current> {
 
 /**
  * The first step of every transaction that changes an account for someone who is signed in. Updating the
- * user's row makes such transactions wait for each other; then the session must still be there. The provider
- * that opened it is read only now: it may have been unlinked since.
+ * user's row makes such transactions wait for each other; then this very cookie must still open the session.
+ * An unlink keeps the session and changes its token, so the row alone says too little.
  */
-export async function holdUser(tx: Tx, { user, session }: Current): Promise<UserRow & { cameWith: string | null }> {
+export async function holdUser(tx: Tx, { user, session }: Current): Promise<UserRow> {
   const held = await tx
     .updateTable("auth_user").set({ updated_at: now() }).where("id", "=", user.id).returningAll()
     .executeTakeFirst()
-  const alive = await tx.selectFrom("auth_session").select("provider").where("id", "=", session.id).executeTakeFirst()
+  const alive = await tx.selectFrom("auth_session").select("id").where("id", "=", session.id).where("token_hash", "=", session.token_hash).executeTakeFirst()
   if (!held || !alive) throw signedOut()
-  return { ...held, cameWith: alive.provider }
+  return held
 }
 
 /** Headers arrive as one character per byte. What is not UTF-8 becomes U+FFFD. */
