@@ -15,6 +15,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -97,10 +98,19 @@ func (a *Auth) later(what string, work func(ctx context.Context) error) {
 
 func (a *Auth) doJobs() {
 	for job := range a.jobs {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		report(job.what, job.work(ctx))
-		cancel()
+		a.doJob(job)
 	}
+}
+
+func (a *Auth) doJob(job job) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	defer func() {
+		if v := recover(); v != nil { // one bad mail must not end the server
+			log.Printf("auth: %s: panic: %T\n%s", job.what, v, debug.Stack())
+		}
+	}()
+	report(job.what, job.work(ctx))
 }
 
 // Handler answers everything under /auth. Mount it at "/auth/".
