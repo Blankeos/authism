@@ -33,6 +33,7 @@ describe.skipIf(onlyRunning)("settings", () => {
       ["APPLE_PRIVATE_KEY", { APPLE_PRIVATE_KEY: "google-secret-0123456789" }],
       ["MICROSOFT_TENANT", { MICROSOFT_TENANT: "acme.example.com" }],
       ["OIDC_ISSUER", { OIDC_ISSUER: "http://id.example.com" }],
+      ["OIDC_NAME", { OIDC_NAME: "Example\r\nBcc: x@evil.example" }],
       ["AUTH_TEST_PROVIDERS", { AUTH_TEST_PROVIDERS: "https://evil.example" }],
       ["AUTH_TEST_PROVIDERS", { AUTH_TEST_PROVIDERS: "http://127.0.0.1.evil.example" }],
       ["AUTH_TEST_PROVIDERS", { ...HTTPS, AUTH_TEST_PROVIDERS: "http://127.0.0.1:1" }],

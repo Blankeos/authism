@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { DAY, OTHER_PASSWORD, PASSWORD, newEmail, now, startApp } from "../lib/harness"
+import { DAY, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp } from "../lib/harness"
 
 const app = await startApp()
 const count = (key: string, n: number, until = now() + 600) =>
@@ -139,11 +139,25 @@ test("an inbox gets at most five mails an hour of each kind, whoever asks", asyn
     expect([await ask("/auth/sign-up"), await ask("/auth/sign-up"), await ask("/auth/sign-up"), await ask("/auth/sign-up")]).toEqual([200, 200, 200, 200])
     expect(await ask("/auth/sign-up", email.toUpperCase())).toBe(429)
     // Someone else used the sign-ups up; the owner's way back in must stay open.
-    for (let i = 0; i < 5; i++) expect(await ask("/auth/reset-password")).toBe(200)
-    expect(await ask("/auth/reset-password")).toBe(429)
+    const since = app.mail.mails.length
+    for (let i = 0; i < 7; i++) expect(await ask("/auth/reset-password")).toBe(200)
     for (let i = 0; i < 5; i++) expect((await browser.post("/auth/email", { email })).status).toBe(200)
     expect((await browser.post("/auth/email", { email })).status).toBe(429)
+    await Bun.sleep(300)
+    const resets = app.mail.mails.slice(since).filter((mail) => mail.to === email && linkIn(mail)?.page.includes("reset"))
+    expect(resets).toHaveLength(email === known ? 5 : 0)
   }
+})
+
+test("nobody can use up someone's resets before there is an account, nor their change of email", async () => {
+  const email = newEmail()
+  for (let i = 0; i < 6; i++) await app.browser().post("/auth/reset-password", { email })
+  const [stranger, owner] = [(await app.member()).browser, app.browser()]
+  for (let i = 0; i < 6; i++) await stranger.post("/auth/email", { email })
+  await app.through(owner, "github", { id: newId(), email: null })
+  const { token } = await app.link(owner, "/auth/email", email)
+  expect((await owner.post("/auth/email/finish", { token })).status).toBe(200)
+  await app.link(app.browser(), "/auth/reset-password", email)
 })
 
 test("a blocked address leaves nothing behind for each email it tries", async () => {
