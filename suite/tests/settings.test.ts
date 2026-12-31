@@ -22,7 +22,7 @@ describe.skipIf(onlyRunning)("settings", () => {
       ["SMTP_FROM", { SMTP_FROM: undefined }],
       ["SMTP_HOST", { SMTP_HOST: undefined }],
       ["AUTH_CONFIRM_EMAIL=off", { SMTP_HOST: undefined, SMTP_FROM: undefined }],
-      ["SMTP_HOST", { AUTH_CONFIRM_EMAIL: "off", SMTP_HOST: undefined, SMTP_FROM: undefined }],
+      ["SMTP_HOST", { AUTH_CONFIRM_EMAIL: "off", SMTP_HOST: undefined, SMTP_FROM: undefined, AUTH_CODE_KEY: undefined }],
       ["AUTH_CONFIRM_EMAIL", { AUTH_CONFIRM_EMAIL: "no" }],
       ["AUTH_CONFIRM_EMAIL", { AUTH_CONFIRM_EMAIL: "terminal", ...HTTPS, SMTP_HOST: undefined, SMTP_FROM: undefined }],
       ["SMTP_PASSWORD", { SMTP_USER: "someone" }],
@@ -71,8 +71,10 @@ describe.skipIf(onlyRunning)("settings", () => {
     const planted = app.browser()
     planted.jar.set("auth_session", browser.token!)
     expect(await planted.user()).toBeNull()
-    const start = await browser.post("/auth/google/start")
+    const start = await browser.leave("google")
     expect(start.cookies[0]).toMatchObject({ name: "__Host-auth_flow", attributes: { path: "/", secure: "", httponly: "" } })
+    const asked = await browser.post("/auth/sign-in/code", { email })
+    expect(asked.cookies[0]).toMatchObject({ name: "__Host-auth_code", attributes: { path: "/", secure: "", httponly: "", samesite: "Lax" } })
     const out = await browser.post("/auth/sign-out")
     expect(out.cookies[0]).toMatchObject({ name: "__Host-auth_session", attributes: { secure: "", path: "/" } })
   })
@@ -80,7 +82,7 @@ describe.skipIf(onlyRunning)("settings", () => {
   test("without proxies X-Forwarded-For is ignored", async () => {
     const app = await startApp({ AUTH_TRUSTED_PROXIES: undefined })
     const { email, browser } = await app.member()
-    expect((await browser.get("/auth/session")).body.session.ip).toBe("127.0.0.1")
+    expect((await browser.get("/auth")).body.session.ip).toBe("127.0.0.1")
     const statuses = []
     for (let i = 0; i < 6; i++) statuses.push((await app.browser().signIn(email, "not the right password")).status)
     expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
@@ -91,9 +93,11 @@ describe.skipIf(onlyRunning)("settings", () => {
     const browser = app.browser()
     expect((await browser.get("/auth/methods")).body).toMatchObject({ providers: [] })
     for (const provider of ["google", "github"]) {
-      const answer = await browser.post(`/auth/${provider}/start`)
-      expect([answer.status, answer.body.error.code]).toEqual([404, "method_off"])
-      expect((await browser.visit(`/auth/${provider}/callback?code=x&state=y`)).body.error.code).toBe("method_off")
+      for (const link of [false, true]) {
+        const answer = await browser.leave(provider, { link })
+        expect([answer.status, answer.body.error.code]).toEqual([404, "method_off"])
+      }
+      expect((await browser.visit(`/auth/sign-in/${provider}/callback?code=x&state=y`)).body.error.code).toBe("method_off")
     }
     expect((await browser.get("/auth/keys")).status).toBe(404)
     expect((await browser.post("/auth/token")).status).toBe(404)

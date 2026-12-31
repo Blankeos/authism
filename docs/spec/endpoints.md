@@ -3,19 +3,27 @@ title: Endpoints
 description: Every path under /auth, and what each one does, step by step.
 ---
 
-Anyone may call these, unless one says *signed in* or *[fresh](/spec/sessions)*.
+Two levels, like [the tables](/spec/schema). Anyone may call these, unless one says *signed in* or *[fresh](/spec/sessions)*. A [phone app](/spec/apps) calls the same ones, with a token in place of the cookie.
+
+## Level 1: sign-in
 
 | Endpoint | What it does |
 |---|---|
-| `GET /auth/methods` | `{"confirm_email": true, "mail": true, "providers": [{"id": "google", "name": "Google"}]}`. `providers`: the ones that are on, in the order of [the file](/spec/provider-data). `mail`: reset and changing an email work. `confirm_email`: which kind of sign-up to show. |
-| `GET /auth/session` | `{"user": …, "session": …}`, or `{"user": null, "session": null}` when signed out. |
+| `GET /auth/methods` | `{"confirm_email": true, "mail": true, "code": true, "organizations": false, "providers": [{"id": "google", "name": "Google"}]}`. `providers`: the ones that are on, in the order of [the file](/spec/provider-data). `mail`: reset and changing an email work. `code`: signing in with a code works. `confirm_email`: which kind of sign-up to show. |
+| `GET /auth` | Who is signed in: `{"user": …, "session": …}`, or `{"user": null, "session": null}` when signed out. |
 | `POST /auth/sign-up` | `{"email"}` → sends a link. With [confirmation off](/spec/unconfirmed): `{"email", "password", "name"?}` → makes the account, signs in. |
 | `POST /auth/sign-up/finish` | `{"token", "password", "name"?}` → makes the account, signs in. |
 | `POST /auth/sign-in` | `{"email", "password"}` → signs in. |
+| `POST /auth/sign-in/code` | `{"email"}` → sends a [code](/spec/codes). |
+| `POST /auth/sign-in/code/finish` | *The browser that asked.* `{"code"}` → signs in, or makes the account. |
+| `GET /auth/sign-in/:provider` | A plain link, `?redirect_url=/path` if you like → `302` to the provider. An app adds its own address and a `code_challenge`. |
+| `GET /auth/sign-in/:provider/callback` | *The browser that started.* Comes back from the provider. |
+| `POST /auth/sign-in/:provider/callback` | *Only a provider that [posts a form](/spec/providers).* Leads to the line above. |
+| `POST /auth/sign-in/token` | *[Only an app](/spec/apps).* `{"code", "code_verifier"}` → signs in. |
 | `POST /auth/sign-out` | Ends this session and clears the cookie. Always succeeds. |
 | `POST /auth/reset-password` | `{"email"}` → sends a link. |
 | `POST /auth/reset-password/finish` | `{"token", "password"}` → sets the password. |
-| `POST /auth/link` | `{"token"}` → `{"purpose", "email"}` of a link that still works. Uses nothing up. |
+| `POST /auth/link` | `{"token"}` → `{"purpose", "email"}` of a link that still works. Uses nothing up. A reset link that opens no account any more is `400 invalid_token` here already, before anyone thinks of a password. |
 | `GET /auth/sessions` | *Signed in.* `{"sessions": […]}`: live ones, newest first. |
 | `DELETE /auth/sessions/:id` | *Signed in.* Ends one of your own. |
 | `DELETE /auth/sessions` | *Signed in.* Signs out everywhere, here too. |
@@ -23,10 +31,34 @@ Anyone may call these, unless one says *signed in* or *[fresh](/spec/sessions)*.
 | `POST /auth/email` | *Fresh.* `{"email"}` → sends a link to the new address. |
 | `POST /auth/email/finish` | *Signed in.* `{"token"}` → changes the email. |
 | `DELETE /auth/user` | *Fresh.* Deletes the account. |
-| `POST /auth/:provider/start` | *Fresh, only to link.* `{"return_to"?, "link"?}` → `{"url"}` to go to. |
-| `GET /auth/:provider/callback` | *The browser that started.* Comes back from the provider. |
-| `POST /auth/:provider/callback` | *Only a provider that [posts a form](/spec/providers).* Leads to the line above. |
-| `DELETE /auth/identities/:provider` | *Fresh.* Unlinks a provider. |
+| `POST /auth/providers/:provider` | *Fresh.* `{"redirect_url"?}` → `{"url"}` to go to, which links the provider. |
+| `GET /auth/providers/:provider` | *[Only for an app](/spec/apps#linking-a-provider).* `302` to the provider, to find out who the person is there. |
+| `POST /auth/providers/:provider/finish` | *Only an app, fresh.* `{"code", "code_verifier"}` → links it. |
+| `DELETE /auth/providers/:provider` | *Fresh.* Unlinks it. The password is no provider: `not_found`. |
+
+## Level 2: organizations
+
+Only with `AUTH_ORGANIZATIONS=on`, otherwise `404 method_off`. All need someone *signed in*, except the one that says so. What each role may do, and which changes need a *fresh* sign-in, is in [Organizations](/spec/organizations).
+
+| Endpoint | What it does |
+|---|---|
+| `GET /auth/organizations` | `{"organizations": [{"id", "name", "role", "created_at"}]}`: the ones you are in, oldest first. `role` is yours. |
+| `POST /auth/organizations` | `{"name"}` → makes one, and you own it. Answers `{"organization": …}`. |
+| `GET /auth/organizations/:id` | `{"organization": …}` |
+| `POST /auth/organizations/:id` | *Admin.* `{"name"}` → renames it. Answers `{"organization": …}`. |
+| `DELETE /auth/organizations/:id` | *Owner, fresh.* Deletes it, with its members and invitations. |
+| `GET /auth/organizations/:id/members` | `{"members": [{"id", "email", "email_confirmed", "name", "picture", "role", "created_at"}]}`, oldest first. `id` is the user's. |
+| `POST /auth/organizations/:id/members/:user` | *Admin.* `{"role"}` → changes it. |
+| `DELETE /auth/organizations/:id/members/:user` | *Admin, or yourself.* Takes them out. |
+| `GET /auth/organizations/:id/invitations` | *Admin.* `{"invitations": [{"id", "email", "role", "invited_by", "created_at", "expires_at"}]}`: live ones, newest first. |
+| `POST /auth/organizations/:id/invitations` | *Admin.* `{"email", "role"}` → sends one. Answers `{"invitation": …}`. |
+| `DELETE /auth/organizations/:id/invitations/:invitation` | *Admin.* Takes it back. |
+| `POST /auth/invitation` | *Anyone who has the link.* `{"token"}` → `{"email", "role", "organization": {"name"}}`. Uses nothing up. |
+| `POST /auth/invitation/finish` | `{"token"}` → takes you in. Answers `{"organization": …}`. |
+
+A name has 1 to 100 characters, like [a person's](/spec/requests).
+
+## In every level
 
 Without a session, *signed in* and *fresh* answer `401 signed_out`. Anything else under `/auth` is `404 not_found`.
 
@@ -51,13 +83,13 @@ Count the attempt ([limits](/spec/limits)), then look up the user, then verify. 
 
 `POST /auth/reset-password` works like sign-up: answer first. Only a known address gets mail, with a `reset_password` token good for 1 hour. An account without a password gets one too: this is how it adds one.
 
-`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction, in this order, set the password of the account that has the token's address, if it is [the right one](/spec/unconfirmed#what-proves-it) (otherwise `invalid_token`), use the token up, delete **all** of the user's sessions and `change_email` tokens, and their reset links to this address, but not those to [an address they left](/spec/unconfirmed#what-proves-it). If `from_mail` was 0, the account also [loses its identities](/spec/providers#who-comes-in) here. Send the notice. It does **not** sign in, and leaves the cookie alone: it may be another account's. Answers `{"ok": true}`.
+`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction, in this order, set the password of the account that has the token's address, if it is [the right one](/spec/unconfirmed#what-proves-it) (otherwise `invalid_token`), use the token up, delete **all** of the user's sessions and `change_email` tokens, their reset links to this address, and the codes sent to it, but not those to [an address they left](/spec/unconfirmed#what-proves-it). If `from_mail` was 0, the account also [loses its providers](/spec/providers#who-comes-in) here. Send the notice. It does **not** sign in, and leaves the cookie alone: it may be another account's. Answers `{"ok": true}`.
 
 ## Change the password or email
 
-`POST /auth/password`: `409 no_email` when the account has none, since nobody could sign in with the password. `403 confirm_email`, and the confirm mail, while nobody has [shown the inbox](/spec/providers#who-comes-in) of an address that a provider confirmed, or that [nobody did](/spec/unconfirmed#turning-it-on-later) while confirmation is on. Without mail that is `404 method_off`. Otherwise in one transaction set the hash, delete every session including this one, delete the user's `change_email` tokens, and make a new session for this browser. Answers `{"user": …, "session": …}`. Send the notice.
+`POST /auth/password`: `409 no_email` when the account has none, since nobody could sign in with the password. `403 confirm_email`, and the confirm mail, while nobody has [shown the inbox](/spec/providers#who-comes-in) of an address that a provider confirmed, or that [nobody did](/spec/unconfirmed#turning-it-on-later) while confirmation is on. Without mail that is `404 method_off`. Otherwise in one transaction set the hash (the first one is a new `auth_account` row), delete every session including this one, delete the user's `change_email` tokens, and make a new session for this browser. Answers `{"user": …, "session": …}`. Send the notice.
 
-`POST /auth/email`: `403 confirm_email` and the confirm mail while nobody has [shown the inbox](/spec/providers#who-comes-in) of an address that a provider confirmed. Otherwise answers `{"ok": true}` first, like sign-up. A free address gets a `change_email` token (1 hour, with `user_id`). A taken one gets the mail that a sign-up would send there.
+`POST /auth/email`: `403 confirm_email` and the confirm mail while nobody has [shown the inbox](/spec/providers#who-comes-in) of an address that a provider confirmed. Otherwise answers `{"ok": true}` first, like sign-up. A free address gets a `change_email` token (1 hour, with `user_id`), if [the session is still there](/spec/races). A taken one gets the mail that a sign-up would send there.
 
 `POST /auth/email/finish`: the token must belong to the signed-in user, otherwise `400 invalid_token`, and it stays usable for its owner. *Why signed in: when the new address was mistyped, a stranger holds the link, and could take the account with it.* In one transaction, in this order, update the user's row, use the token up, change the email, set `from_mail` to 1, delete every session and `change_email` token of the user, and make a new session. `409 email_taken` if the address got an account meanwhile. The notice goes to the **old** address, if there was one. Answers `{"user": …, "session": …}`.
 
@@ -67,4 +99,4 @@ Count the attempt ([limits](/spec/limits)), then look up the user, then verify. 
 
 ## Delete the account
 
-Deletes the user row; everything else goes with it, except [links that were mailed](/spec/unconfirmed#what-proves-it). Clear the cookie, send the notice. Your own tables decide for themselves (`ON DELETE CASCADE`, or not).
+`409 last_owner` while they are the last owner of an [organization](/spec/organizations). Otherwise deletes the user row; everything else goes with it, except [links that were mailed](/spec/unconfirmed#what-proves-it). Clear the cookie, send the notice. Your own tables decide for themselves (`ON DELETE CASCADE`, or not).

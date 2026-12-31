@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { type App, type Browser, NO_PROVIDERS, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp } from "../lib/harness"
 
-const NO_MAIL = { SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_TLS: undefined, SMTP_FROM: undefined }
+const NO_MAIL = { SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_TLS: undefined, SMTP_FROM: undefined, AUTH_CODE_KEY: undefined }
 const NOTHING = {
   ...NO_MAIL, AUTH_URL: undefined, AUTH_TRUSTED_PROXIES: undefined, AUTH_TOKEN_KEY: undefined, AUTH_TOKEN_AUDIENCE: undefined,
   ...NO_PROVIDERS,
@@ -28,7 +28,7 @@ describe.skipIf(onlyRunning)("with email confirmation off", () => {
     expect(await browser.user()).toMatchObject({ email, email_confirmed: false })
     expect((await app.browser().signIn(email)).body.user.email_confirmed).toBe(false)
 
-    expect((await browser.get("/auth/methods")).body).toEqual({ confirm_email: false, mail: false, providers: [] })
+    expect((await browser.get("/auth/methods")).body).toEqual({ confirm_email: false, mail: false, code: false, organizations: false, providers: [] })
     expect(codeOf(await browser.post("/auth/reset-password", { email }))).toEqual([404, "method_off"])
     expect(codeOf(await browser.post("/auth/email", { email: newEmail() }))).toEqual([404, "method_off"])
   })
@@ -80,7 +80,7 @@ describe.skipIf(onlyRunning)("with email confirmation off", () => {
     const owner = app.browser()
     const { token } = await app.link(owner, "/auth/reset-password", email)
     expect((await squatter.post("/auth/password", { password: "a stone in the soup" })).status).toBe(200)
-    expect((await squatter.delete("/auth/identities/google")).status).toBe(200)
+    expect((await squatter.delete("/auth/providers/google")).status).toBe(200)
     expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
     expect(await squatter.user()).toBeNull()
   })
@@ -187,7 +187,7 @@ describe.skipIf(onlyRunning).each(["off", "on"])("a provider with an address som
       expect(errorIn(await app.through(owner, provider, { id: newId(), email, ...more }))).toBe("account_exists")
       expect(await owner.user()).toBeNull()
     }
-    expect(await app.db`SELECT * FROM auth_identity WHERE user_id = ${id}`).toHaveLength(0)
+    expect(await app.db`SELECT * FROM auth_account WHERE provider <> 'password' AND user_id = ${id}`).toHaveLength(0)
     expect(await squatter.user()).toMatchObject({ id, email_confirmed: false })
   })
 })

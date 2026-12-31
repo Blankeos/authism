@@ -1,10 +1,20 @@
 # Test your app
 
+Your agent runs these when it adds Authism. To run them again, say:
+
+```text
+Run the Authism tests against this app
+```
+
+A single command for it is on its way. Until then, this is what the agent does.
+
+## How it works
+
 One set of tests for every language. It starts your server with an empty database, plays the browser, every provider and the mail server, attacks it over HTTP, and looks into the database. It knows nothing about your code.
 
 ## Run it
 
-From the [`suite`](../assets/suite) folder. It needs [Bun](https://bun.sh) and nothing to install.
+From the [`suite`](../assets/suite) folder. It needs [Bun](https://bun.sh) and nothing to install. Without Bun, `npx -y bun run.ts` does the same.
 
 ```sh
 AUTHISM_CMD="bun src/server.ts" AUTHISM_DIR=/path/to/your/app bun run.ts
@@ -18,7 +28,22 @@ Add part of a file name to run less: `bun run.ts reset`.
 | `AUTHISM_DIR` | Where to run that. Default: here. |
 | `AUTHISM_DATABASE` | `sqlite` (default), or a PostgreSQL address where databases may be made and dropped, such as `postgres://postgres:pretend@127.0.0.1:5432/postgres`. |
 | `AUTHISM_AT_ONCE` | How many files run side by side. Default 4. |
+| `AUTHISM_ORGANIZATIONS` | `on` when your server has [organizations](../references/organizations.md). Otherwise those tests are skipped. |
+| `AUTHISM_PROVIDERS` | The app's own `providers.json`, for the `chosen` file. [More](../references/testing.md#when-your-app-has-only-some-providers) |
 | `AUTHISM_LIST` | Set it to see every test, not only failures. |
+
+## When your app has only some providers
+
+The tests sign in with every provider, so they need the whole [`providers.json`](../assets/javascript/src/auth/providers.json). An app keeps only the ones it uses. So run them on a throwaway copy of the app with the whole file put back, and built again: the code is the same, only that list differs.
+
+Run on the app as it is, the tests for missing providers fail, and so do those that use one along the way. With none, that is most of the tests; with Google and GitHub, about a third. It doesn't mean your app is broken, and it isn't a pass.
+
+One file is for the app as it is. It checks that the app starts and works with just its own list, and offers nothing else:
+
+```sh
+AUTHISM_CMD="bun src/server.ts" AUTHISM_DIR=/path/to/your/app AUTHISM_PROVIDERS=/path/to/your/app/src/auth/providers.json bun run.ts chosen
+```
+
 
 ## What your app must do
 
@@ -40,8 +65,8 @@ Tests that need other settings are skipped, and output isn't searched for secret
 
 ## Read the result
 
-A pass means these checks pass, no more: see [what it does not cover](../references/not-covered.md). When one fails, the [spec](../references/spec.md) is right and the code is wrong. Never loosen a test to get past it.
+A pass means these checks pass, no more: see [what it does not cover](../references/not-covered.md). When one fails, the [spec](../references/spec.md) is right and the code is wrong. Never loosen a test to get past it. A few measure time, and can fail on a busy machine: run that file again by itself before you believe it, or set `AUTHISM_AT_ONCE=1`.
 
 ## Do the tests notice?
 
-`bun breaks.ts` in [`javascript`](../assets/javascript), [`rust`](../assets/rust) or [`blood`](../assets/blood) breaks the code between 130 and 210 ways, one at a time, and checks that a test fails each time. `go run ./breaks` in [`go`](../assets/go) does the same.
+`bun breaks.ts` in [`javascript`](../assets/javascript), [`rust`](../assets/rust) or [`blood`](../assets/blood) breaks the code between 130 and 340 ways, one at a time, and checks that a test fails each time. `go run ./breaks` in [`go`](../assets/go) does the same.

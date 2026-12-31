@@ -53,7 +53,7 @@ const mail = await new MailServer().start()
 const scratch = mkdtempSync(join(tmpdir(), "authism-demo-"))
 const database = new Database(join(scratch, "demo.db"), { create: true })
 database.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000")
-database.exec(readFileSync(join(root, "schema/sqlite.sql"), "utf8"))
+for (const level of ["1-sign-in", "2-organizations"]) database.exec(readFileSync(join(root, `schema/sqlite/${level}.sql`), "utf8"))
 
 // ---- The backend, with its own settings: only AUTH_CONFIRM_EMAIL and AUTH_LINK_BY_EMAIL are yours ---------------------------------
 
@@ -70,6 +70,8 @@ const backend = Bun.spawn(["sh", "-c", `exec ${language.run}`], {
     AUTH_TRUSTED_PROXIES: "1",
     AUTH_CONFIRM_EMAIL: process.env.AUTH_CONFIRM_EMAIL || "on",
     AUTH_LINK_BY_EMAIL: process.env.AUTH_LINK_BY_EMAIL || "on",
+    AUTH_CODE_KEY: crypto.getRandomValues(Buffer.alloc(32)).toString("base64"),
+    AUTH_ORGANIZATIONS: "on",
     DATABASE_URL: `file:${join(scratch, "demo.db")}`,
     ...Object.fromEntries(Object.entries(providerSettings(providers.url)).filter(([name]) => name === "AUTH_TEST_PROVIDERS" || shown.some((one) => name.startsWith(`${one.toUpperCase()}_`)))),
     SMTP_HOST: "127.0.0.1", SMTP_PORT: String(mail.port), SMTP_TLS: "none", SMTP_FROM: "Authism demo <demo@example.com>",
@@ -152,7 +154,7 @@ async function passOn(req: Request, address: string): Promise<Response> {
   if (!fromAnotherSite(req)) tell({
     kind: "visit", id: ++count, at: Date.now(), by: browserOf(req), method: req.method, path: shortenText(pathname + search), status: res.status,
     sent: {
-      cookies: sentCookies.filter((one) => /^auth_(session|flow)=/.test(one)).map((one) => {
+      cookies: sentCookies.filter((one) => /^auth_(session|flow|code)=/.test(one)).map((one) => {
         const { name, value } = shortenCookie(one)
         return `${name}=${value}`
       }),
@@ -168,6 +170,7 @@ function skip(minutes: number) {
   const seconds = minutes * 60
   const columns = {
     auth_session: ["created_at", "last_used_at", "expires_at"], auth_token: ["created_at", "expires_at"], auth_flow: ["expires_at"], auth_limit: ["resets_at"],
+    auth_invitation: ["created_at", "expires_at"],
   }
   database.transaction(() => {
     for (const [table, names] of Object.entries(columns)) database.exec(`UPDATE ${table} SET ${names.map((name) => `${name} = ${name} - ${seconds}`).join(", ")}`)

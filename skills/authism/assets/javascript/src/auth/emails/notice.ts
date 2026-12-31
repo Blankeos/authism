@@ -15,7 +15,7 @@ export type Props = {
 }
 
 /** Among `linked`: whoever had the account before may know it. */
-export const PASSWORD = "A password"
+const PASSWORD = "A password"
 
 const ADVICE = {
   reset: "If not, reset your password now.",

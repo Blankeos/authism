@@ -3,11 +3,13 @@ title: Rust
 description: Rust with axum and sqlx, for PostgreSQL and SQLite.
 ---
 
+**You can build this with the web framework and the database library you like. We just chose axum and sqlx.** The spec is what matters. In an app that uses others, copy the folder, change only the lines that touch them, and [run the tests](/testing).
+
 [axum](https://docs.rs/axum) for the routes and [sqlx](https://docs.rs/sqlx) for the database. Works with PostgreSQL and SQLite, on Linux and macOS. No auth or session crate.
 
 ## Install
 
-Copy [`rust/src/auth`](https://github.com/Blankeos/authism/tree/main/rust/src/auth) to `src/auth`, then add the `[dependencies]` of its [`Cargo.toml`](https://github.com/Blankeos/authism/blob/main/rust/Cargo.toml) that you don't have, and its two `[profile.dev.package…]` parts: without them, each sign-in is slow in a debug build. The code is for edition 2024.
+Copy [`rust/src/auth`](https://github.com/Blankeos/authism/tree/main/rust/src/auth) to `src/auth`, then add the `[dependencies]` of its [`Cargo.toml`](https://github.com/Blankeos/authism/blob/main/rust/Cargo.toml) that you don't have, and its two `[profile.dev.package…]` parts: without them, each sign-in is slow in a debug build. The code is for edition 2024: set `edition = "2024"` in the app's `Cargo.toml` too.
 
 ## Make the tables
 
@@ -18,9 +20,9 @@ export DATABASE_URL=file:app.db
 export AUTH_CONFIRM_EMAIL=off
 ```
 
-The code reads only the environment, never a `.env` file by itself.
+The code reads only the environment. To keep the settings in a `.env`, load it first thing in `main`, before the setup below: `dotenvy::dotenv().ok();`, with the `dotenvy` crate.
 
-If the app has migrations, add the [`schema`](https://github.com/Blankeos/authism/tree/main/schema) file for its database as one. If not, copy both files to `schema/`: the program below makes the tables with `cargo run -- setup`.
+If the app has migrations, add the [`schema`](https://github.com/Blankeos/authism/tree/main/schema) file for its database as one. If not, copy both files to `schema/`: the program below makes the tables with `cargo run -- setup`. Call `make_tables` at every start instead, and `cargo run` stays the only command: it leaves tables that are there alone.
 
 ## Mount it
 
@@ -57,8 +59,6 @@ async fn hello(person: SignedIn) -> String {
 Keep `into_make_service_with_connect_info`: it is how the limits tell people apart. Without it every answer is a 500.
 
 Mails go out after the answer. To not lose the last ones when a new version replaces the old, stop as [`main.rs`](https://github.com/Blankeos/authism/blob/main/rust/src/main.rs) does and call `auth.finish()`.
-
-**An app that isn't axum** runs this one beside it, and hands it every request whose path starts with `/auth/`.
 
 ## Your own tables
 

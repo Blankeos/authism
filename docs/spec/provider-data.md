@@ -5,6 +5,12 @@ description: What each field of data/providers.json means, and how to add a prov
 
 [`data/providers.json`](https://github.com/Blankeos/authism/blob/main/data/providers.json) holds every provider, for every language. The code that follows it knows no provider by name. The suite's pretend providers read the same file.
 
+**An app keeps only the entries it chose, perhaps none.** The whole file is there to pick from. An app's own `providers.json` holds the chosen entries, unchanged, or just `{}`, and the app follows this spec with any of them. So with a short list or an empty one the server starts, and everything that isn't about a provider works as before. For a provider that is not on the list:
+
+- `/auth/methods` doesn't name it, and its paths answer `404 not_found`.
+- Its settings do nothing, and none of them stops the server.
+- Someone who linked it while it was there still sees it among their `providers` by its id, and can unlink it. It opens nothing any more.
+
 ## Going there
 
 | Field | |
@@ -54,7 +60,7 @@ A check is `{"path", "is": [...]}` (one of these, of the same type: `"true"` is 
 - Each address must be `https:`, without a user or a `#`. It may have a query. Keep it, and add yours.
 - `token_auth` is `body` when `token_endpoint_auth_methods_supported` lists `client_secret_post`, else `basic`.
 - Keep the document in memory, for a day. Then ask again on the side, and go on with the old one until there is a new one.
-- **When the issuer is down** and there is nothing kept, start answers `500 internal`, within 10 seconds and logged. Everyone waiting shares that one request, and nobody else waits. Don't keep a failure: the next visit asks again.
+- **When the issuer is down** and there is nothing kept, a link ends at `/sign-in?error=sign_in_failed` and linking answers `500 internal`, within 10 seconds and logged. Everyone waiting shares that one request, and nobody else waits. Don't keep a failure: the next visit asks again.
 
 ## Add one
 

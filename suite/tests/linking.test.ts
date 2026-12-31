@@ -4,7 +4,7 @@ import { PROVIDERS, moved } from "../lib/providers"
 
 const app = await startApp()
 const errorOf = (answer: Pick<Answer, "headers">) => new URL(answer.headers.get("location")!, app.origin).searchParams.get("error")
-const identities = (id: string) => app.db`SELECT provider FROM auth_identity WHERE user_id = ${id}`
+const identities = (id: string) => app.db`SELECT provider FROM auth_account WHERE provider <> 'password' AND user_id = ${id}`
 
 /** Whose word for an email is enough. Adding one here needs a source in the data file. */
 const SURE = ["apple", "discord", "github", "gitlab", "google", "linkedin", "microsoft", "twitch"]
@@ -112,7 +112,7 @@ describe("an email that has an account already", () => {
     const owner = app.browser()
     await app.through(owner, "github", { id: newId(), email })
     await squatter.post("/auth/password", { password: PASSWORD })
-    expect((await owner.delete("/auth/identities/discord")).status).toBe(200)
+    expect((await owner.delete("/auth/providers/discord")).status).toBe(200)
     expect(await squatter.user()).toBeNull()
     expect((await app.browser().signIn(email)).status).toBe(401)
     expect(errorOf(await app.through(squatter, "discord", squatting))).toBe("account_exists")
@@ -126,30 +126,53 @@ describe("an email that has an account already", () => {
     await app.through(thief, "github", theirs, { link: true })
     await app.db`UPDATE auth_session SET created_at = created_at - 300 WHERE user_id = ${id}`
     const [before] = await app.sessions(id)
-    expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+    expect((await browser.delete("/auth/providers/github")).status).toBe(200)
     expect((await browser.user()).id).toBe(id)
     expect(await thief.user()).toBeNull()
     const [after] = await app.sessions(id)
     expect([after.created_at, after.expires_at]).toEqual([before.created_at, before.expires_at])
   })
 
-  test("a provider taken out while a password is being hashed stays out of the new session", async () => {
-    let met = 0
-    for (let round = 0; round < 5; round++) {
-      const { browser, id } = await app.member()
-      const person = { id: newId() }
-      await app.through(browser, "github", person, { link: true })
-      await app.through(browser, "github", person)
-      const thief = app.browser()
-      for (const [name, value] of browser.jar) thief.jar.set(name, value)
-      const changing = browser.post("/auth/password", { password: OTHER_PASSWORD })
-      await Bun.sleep(round)
-      const unlinked = await thief.delete("/auth/identities/github")
-      if ((await changing).status !== 200 || unlinked.status !== 200) continue
-      met++
-      expect((await app.sessions(id)).map((one) => one.provider)).toEqual([null])
+  test("a copied cookie that was put out changes nothing, not even with a request that is under way", async () => {
+    for (let wait = 0; wait < 24; wait += 2) {
+      const { browser } = await app.member()
+      await app.through(browser, "github", { id: newId(), email: null }, { link: true })
+      const copy = app.browser()
+      copy.jar = new Map(browser.jar)
+      const changing = copy.post("/auth/password", { password: OTHER_PASSWORD })
+      await Bun.sleep(wait)
+      const unlinked = await browser.delete("/auth/providers/github")
+      expect([unlinked.status, (await changing).status].sort()).toEqual([200, 401])
     }
-    expect(met).toBeGreaterThan(0)
+  })
+
+  test("signing out while a provider is taken out fails neither", async () => {
+    const { browser, id } = await app.member()
+    await app.through(browser, "github", { id: newId(), email: null }, { link: true })
+    const same = app.browser()
+    same.jar = new Map(browser.jar)
+    const both = await app.during((tx) => tx`UPDATE auth_account SET created_at = created_at WHERE user_id = ${id}`, async () => {
+      const unlinked = browser.delete("/auth/providers/github")
+      await Bun.sleep(80)
+      return Promise.all([unlinked, same.post("/auth/sign-out")])
+    })
+    expect(both.map((one) => one.status)).toEqual([200, 200])
+    expect(await identities(id)).toHaveLength(0)
+  })
+
+  test("a link to another email, asked for during a reset, does not outlive it", async () => {
+    for (let i = 0; i < 30; i++) {
+      const { email, browser } = await app.member()
+      const { token } = await app.link(app.browser(), "/auth/reset-password", email)
+      const reset = app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
+      await Bun.sleep(8 + (i % 20) * 1.5)
+      const theirs = newEmail("theirs")
+      const asked = await browser.post("/auth/email", { email: theirs })
+      expect((await reset).status).toBe(200)
+      if (asked.status !== 200) continue
+      await Bun.sleep(50)
+      expect(await app.db`SELECT email FROM auth_token WHERE email = ${theirs}`).toHaveLength(0)
+    }
   })
 
   test("deleting the account and coming back does not end the owner's link", async () => {
@@ -174,7 +197,7 @@ describe("an email that has an account already", () => {
     const owner = app.browser()
     await app.through(owner, "github", { id: newId(), email })
     const { token } = await app.link(owner, "/auth/reset-password", email)
-    expect((await squatter.delete("/auth/identities/github")).status).toBe(200)
+    expect((await squatter.delete("/auth/providers/github")).status).toBe(200)
     expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
     expect(await squatter.user()).toBeNull()
     expect((await owner.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual([])
@@ -212,7 +235,7 @@ describe("an email that has an account already", () => {
     // Somebody who took the session puts their own GitHub in place of the owner's.
     const theirs = { id: newId(), email: newEmail("theirs") }
     await app.through(owner, "twitch", { id: newId(), email: newEmail() }, { link: true })
-    expect((await owner.delete("/auth/identities/github")).status).toBe(200)
+    expect((await owner.delete("/auth/providers/github")).status).toBe(200)
     expect(errorOf(await app.through(owner, "github", theirs, { link: true }))).toBeNull()
     const { token } = await app.link(owner, "/auth/reset-password", email)
     expect((await owner.post("/auth/reset-password/finish", { token, password: PASSWORD })).status).toBe(200)
@@ -223,7 +246,7 @@ describe("an email that has an account already", () => {
     const { email, id, browser } = await app.member()
     const thief = { id: newId(), email }
     await app.through(app.browser(), "github", thief)
-    expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+    expect((await browser.delete("/auth/providers/github")).status).toBe(200)
     const { token } = await app.link(browser, "/auth/reset-password", email)
     expect((await browser.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
     expect(errorOf(await app.through(app.browser(), "github", thief))).toBe("account_exists")
@@ -290,8 +313,8 @@ describe("an email that has an account already", () => {
     await own.through(browser, "github", { id: newId(), email: null })
     await own.through(browser, "gitlab", { id: newId(), email: null }, { link: true })
     await own.restart({ GITLAB_DOMAIN: "git.example.com" })
-    expect((await browser.delete("/auth/identities/github")).body.error?.code).toBe("last_way_in")
-    expect((await browser.delete("/auth/identities/gitlab")).status).toBe(200)
+    expect((await browser.delete("/auth/providers/github")).body.error?.code).toBe("last_way_in")
+    expect((await browser.delete("/auth/providers/gitlab")).status).toBe(200)
   })
 
   test.skipIf(onlyRunning)("nor is another company's Microsoft", async () => {
@@ -300,9 +323,23 @@ describe("an email that has an account already", () => {
     await own.through(browser, "github", { id: newId(), email: null })
     await own.through(browser, "microsoft", { id: newId(), email: null }, { link: true })
     await own.restart({ MICROSOFT_TENANT: "99999999-2222-3333-4444-555555555555" })
-    expect((await browser.delete("/auth/identities/github")).body.error?.code).toBe("last_way_in")
+    expect((await browser.delete("/auth/providers/github")).body.error?.code).toBe("last_way_in")
     await own.restart({ MICROSOFT_TENANT: "11111111-2222-3333-4444-555555555555" })
-    expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+    expect((await browser.delete("/auth/providers/github")).status).toBe(200)
+  })
+
+  test.skipIf(onlyRunning)("a notice names only what still opens the account", async () => {
+    const own = await startApp()
+    const { email, browser } = await own.member()
+    for (const name of ["github", "gitlab", "discord"]) await own.through(browser, name, { id: newId(), email: null }, { link: true })
+    await own.restart({ GITHUB_CLIENT_ID: undefined, GITHUB_CLIENT_SECRET: undefined, GITLAB_DOMAIN: "git.example.com" })
+    const { token } = await own.link(browser, "/auth/reset-password", email)
+    const since = own.mail.mails.length
+    await browser.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
+    expect((await own.mail.wait(email, since)).text).toContain("\nDiscord can still open this account")
+    // They can still be seen, and taken out.
+    expect((await browser.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual(["discord", "github", "gitlab"])
+    expect((await browser.delete("/auth/providers/github")).status).toBe(200)
   })
 
   test.skipIf(onlyRunning)("one setting turns it off", async () => {
@@ -313,6 +350,27 @@ describe("an email that has an account already", () => {
 })
 
 describe("a password for someone who came with a provider", () => {
+  test.skipIf(onlyRunning)("waits for no mail where none can come", async () => {
+    const own = await startApp({ AUTH_CONFIRM_EMAIL: "off", SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_TLS: undefined, SMTP_FROM: undefined, AUTH_CODE_KEY: undefined })
+    const browser = own.browser()
+    await own.through(browser, "github", { id: newId(), email: newEmail() })
+    const answer = await browser.post("/auth/password", { password: PASSWORD })
+    expect([answer.status, answer.body.error.code]).toEqual([404, "method_off"])
+  })
+
+  test("a new one keeps the provider that opened the session, and so does the first reset", async () => {
+    const { email, id, browser } = await app.member()
+    const person = { id: newId(), email: null }
+    await app.through(browser, "github", person, { link: true })
+    await app.through(browser, "github", person)
+    expect((await browser.post("/auth/password", { password: OTHER_PASSWORD })).status).toBe(200)
+    // As for an account from before anyone had to show the inbox.
+    await app.db`UPDATE auth_user SET from_mail = 0 WHERE id = ${id}`
+    const { token } = await app.link(browser, "/auth/reset-password", email)
+    expect((await browser.post("/auth/reset-password/finish", { token, password: PASSWORD })).status).toBe(200)
+    expect((await browser.signIn(email)).body.user.providers).toEqual(["github"])
+  })
+
   test("needs the inbox once, and keeps the provider this browser came in with", async () => {
     const [email, person] = [newEmail(), { id: newId() }]
     const browser = app.browser()
@@ -356,7 +414,7 @@ describe("a provider that proves no email", () => {
     const { id } = await browser.user()
     const early = await browser.post("/auth/password", { password: PASSWORD })
     expect([early.status, early.body.error.code]).toEqual([409, "no_email"])
-    expect((await browser.delete("/auth/identities/github")).body.error.code).toBe("last_way_in")
+    expect((await browser.delete("/auth/providers/github")).body.error.code).toBe("last_way_in")
 
     const email = newEmail()
     const { token } = await app.link(browser, "/auth/email", email)
@@ -374,18 +432,24 @@ describe("a provider that proves no email", () => {
     const person = { id: newId(), email: null }
     const errors = await Promise.all(Array.from({ length: 4 }, async () => errorOf(await app.through(app.browser(), "github", person))))
     expect(errors).toEqual([null, null, null, null])
-    expect(await app.db`SELECT u.id FROM auth_user u JOIN auth_identity i ON i.user_id = u.id WHERE i.provider_user_id = ${person.id}`).toHaveLength(1)
-    expect(await app.db`SELECT id FROM auth_user WHERE email IS NULL AND id NOT IN (SELECT user_id FROM auth_identity)`).toHaveLength(0)
+    expect(await app.db`SELECT u.id FROM auth_user u JOIN auth_account i ON i.user_id = u.id WHERE i.provider_user_id = ${person.id}`).toHaveLength(1)
+    expect(await app.db`SELECT id FROM auth_user WHERE email IS NULL AND id NOT IN (SELECT user_id FROM auth_account)`).toHaveLength(0)
   })
 })
 
 describe("linking from the account page", () => {
+  test("an account deleted while it starts is simply signed out", async () => {
+    const { browser, id } = await app.member()
+    const answer = await app.during((tx) => tx`DELETE FROM auth_user WHERE id = ${id}`, () => browser.post("/auth/providers/google"))
+    expect([answer.status, answer.body.error?.code]).toEqual([401, "signed_out"])
+  })
+
   test("takes another email too, signs in with it, and can be undone", async () => {
     const { browser, email, id } = await app.member()
     const person = { id: newId(), email: newEmail("work"), verified: false }
     const token = browser.token
     const since = app.mail.mails.length
-    expect(errorOf(await app.through(browser, "github", person, { link: true, return_to: "/settings" }))).toBeNull()
+    expect(errorOf(await app.through(browser, "github", person, { link: true, redirect_url: "/settings" }))).toBeNull()
     expect(browser.token).toBe(token!)
     await app.mail.wait(email, since)
     const again = app.browser()
@@ -394,23 +458,23 @@ describe("linking from the account page", () => {
 
     // Not twice, and not somebody else's.
     expect(errorOf(await app.through(browser, "github", person, { link: true }))).toBeNull()
-    expect(errorOf(await app.through(browser, "github", { id: newId(), email }, { link: true, return_to: "/settings?a=1" }))).toBe("already_linked")
+    expect(errorOf(await app.through(browser, "github", { id: newId(), email }, { link: true, redirect_url: "/settings?a=1" }))).toBe("already_linked")
     const stranger = (await app.member()).browser
-    const theirs = await app.through(stranger, "github", person, { link: true, return_to: "/settings?a=1" })
+    const theirs = await app.through(stranger, "github", person, { link: true, redirect_url: "/settings?a=1" })
     expect(theirs.headers.get("location")).toMatch(/\/settings\?a=1&error=already_linked$/)
 
     // Unlinking puts out whoever came in with it.
-    expect((await browser.delete("/auth/identities/github")).status).toBe(200)
+    expect((await browser.delete("/auth/providers/github")).status).toBe(200)
     expect(await again.user()).toBeNull()
     expect((await browser.user()).providers).toEqual([])
-    expect((await browser.delete("/auth/identities/github")).status).toBe(404)
+    expect((await browser.delete("/auth/providers/github")).status).toBe(404)
   })
 
   test("a link started by one account cannot end in another", async () => {
     const first = await app.member()
     const second = await app.member()
-    const start = await first.browser.post("/auth/google/start", { link: true })
-    const callback = app.providers.approve(start.body.url, { id: newId(), email: first.email })
+    const start = await first.browser.leave("google", { link: true })
+    const callback = app.providers.approve(start.url, { id: newId(), email: first.email })
     await first.browser.signIn(second.email)
     expect(errorOf(await first.browser.visit(callback))).toBe("sign_in_expired")
     expect((await first.browser.user()).providers).toEqual([])
@@ -423,8 +487,8 @@ test.skipIf(app.db.options.adapter === "sqlite")("a link removed while its Googl
   const { browser, id } = await app.member()
   await app.through(browser, "google", person, { link: true })
   const other = app.browser()
-  const start = await other.post("/auth/google/start", {})
-  const url = app.providers.approve(start.body.url, person)
+  const start = await other.leave("google", {})
+  const url = app.providers.approve(start.url, person)
   let coming!: ReturnType<typeof other.visit>
   await app.db.begin(async (tx) => {
     await tx`UPDATE auth_user SET updated_at = updated_at WHERE id = ${id}`
@@ -435,7 +499,7 @@ test.skipIf(app.db.options.adapter === "sqlite")("a link removed while its Googl
       if (i === 300) throw new Error("The callback does not update the user's row first")
       await Bun.sleep(10)
     }
-    await tx`DELETE FROM auth_identity WHERE user_id = ${id}`
+    await tx`DELETE FROM auth_account WHERE provider <> 'password' AND user_id = ${id}`
   })
   expect(new URL((await coming).headers.get("location")!).searchParams.get("error")).toBe("sign_in_failed")
   expect(await other.user()).toBeNull()

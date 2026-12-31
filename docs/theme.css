@@ -95,3 +95,18 @@
   overflow-wrap: normal;
   word-break: normal;
 }
+
+/* A single line to copy wraps instead of scrolling away. */
+.code-block:has(.line:only-child) :is(pre, code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The home page has one thing to copy: the sentence. */
+article:has(.cake) div:has(> button.w-\[110px\]) {
+  display: none;
+}
+
+.prose .table-scroll td:first-child strong {
+  white-space: nowrap;
+}

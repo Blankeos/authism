@@ -4,5 +4,5 @@
     "strict": true, "noUncheckedIndexedAccess": true, "noUnusedLocals": true,
     "noEmit": true, "skipLibCheck": true, "types": ["bun"]
   },
-  "include": ["src", "breaks.ts"]
+  "include": ["src", "breaks.ts", "chosen.ts"]
 }

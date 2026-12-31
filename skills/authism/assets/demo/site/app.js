@@ -4,8 +4,10 @@
 
 const app = document.querySelector("#app")
 
-/** Where the account page lives, and where signing in ends up. Move it here. */
+/** Where the account page lives. In an app with a home page of its own, such as "/account". */
 const ACCOUNT = "/"
+/** Where signing in ends up. It may be a page that isn't in this file. */
+const HOME = "/"
 
 /** el("button.main", { onclick }, "Save") */
 function el(kind, props = {}, ...children) {
@@ -57,6 +59,7 @@ const COMING_BACK = {
   sign_in_failed: "That didn't work. Try again.",
   account_exists: "That email already has an account. Sign in the way you usually do, then link this one from your account.",
   confirm_email: "Confirm your email first. We sent you a link.",
+  too_many_requests: "Too many tries. Wait a few minutes, then try again.",
   already_linked: "Can't link that one. It belongs to another account, or you have one linked already.",
 }
 
@@ -130,7 +133,7 @@ function form(button, fields, work, ...extra) {
       } catch (error) {
         if (error.code === "signed_out") return go("/sign-in")
         say(line, explain(error), true)
-        const wrong = { weak_password: "password", invalid_email: "email" }[error.code]
+        const wrong = { weak_password: "password", invalid_email: "email", invalid_code: "code" }[error.code]
         const input = inputs.find((one) => one.name === wrong)
         input?.setAttribute("aria-invalid", "true")
         input?.focus()
@@ -141,26 +144,20 @@ function form(button, fields, work, ...extra) {
   }, ...fields, extra.length ? el("div.pair", {}, submit, ...extra) : submit, line)
 }
 
-async function leaveFor(provider, body) {
-  const { url } = await call("POST", `/${provider}/start`, body)
-  location.assign(url)
-}
-
-function providerButtons(methods, returnTo = ACCOUNT) {
+function providerButtons(methods, returnTo = HOME) {
   if (!methods.providers.length) return null
-  const line = saidLine()
   return el("div.stack", {},
     el("div.or", {}, "or"),
-    ...methods.providers.map(({ id, name }) => el("button", { type: "button", onclick: () => leaveFor(id, { return_to: returnTo }).catch((error) => say(line, explain(error), true)) }, `Continue with ${name}`)),
-    line)
+    ...methods.providers.map(({ id, name }) => el("a.button", { href: `/auth/sign-in/${id}?redirect_url=${encodeURIComponent(returnTo)}` }, `Continue with ${name}`)))
 }
 
 // ---- Pages ---------------------------------------------------------------------------------
 
 /** Signs in, then does `then`: the page itself, and whenever something needs a fresh sign-in. */
-async function askToSignIn({ title, why, then, returnTo = ACCOUNT, links = null, email = "" }) {
+async function askToSignIn({ title, why, then, returnTo = HOME, links = null, email = "" }) {
   const error = takeError()
   const methods = await call("GET", "/methods")
+  const byCode = () => askForCode({ title, then, email, back: () => askToSignIn({ title, why, then, returnTo, links, email }) })
   show(title,
     why && el("p.lead", {}, why),
     error,
@@ -168,8 +165,24 @@ async function askToSignIn({ title, why, then, returnTo = ACCOUNT, links = null,
       await call("POST", "/sign-in", typed)
       await then()
     }),
+    methods.code && el("button", { type: "button", onclick: byCode }, "Email me a code"),
     providerButtons(methods, returnTo),
     el("p.links", {}, links, methods.mail && el("a", { href: "/reset-password" }, "Forgot password")))
+}
+
+/** Eight digits by mail. A new address gets an account this way too. */
+function askForCode({ title, then, email, back }) {
+  const other = (label, onclick) => el("p.links", {}, el("button.bare", { type: "button", onclick }, label))
+  show(title, form("Send me a code", [emailField("Email", email)], async (typed) => {
+    await call("POST", "/sign-in/code", { email: typed.email })
+    show("Type the code",
+      el("p.lead", {}, `We sent 8 digits to ${typed.email}. They work for 10 minutes, in this browser.`),
+      form("Sign in", [field("Code", { name: "code", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 12 })], async ({ code }) => {
+        await call("POST", "/sign-in/code/finish", { code })
+        await then()
+      }),
+      other("Send another", () => askForCode({ title, then, email: typed.email, back })))
+  }), other("Sign in another way", back))
 }
 
 function askForEmail(title, lead, path, sent) {
@@ -187,7 +200,7 @@ async function signUp() {
   if (methods.confirm_email) askForEmail("Sign up", "We send a link first. You choose a password after you open it.", "/sign-up", (email) => `We sent a mail to ${email}.`)
   else show("Sign up", form("Create account", [emailField(), nameField(), passwordField("Password", "new-password")], async ({ email, password, name }) => {
     await call("POST", "/sign-up", { email, password, name: name.trim() || null })
-    go(ACCOUNT)
+    go(HOME)
   }))
   const buttons = providerButtons(methods)
   if (buttons) app.append(buttons)
@@ -218,13 +231,13 @@ const finishSignUp = () => openLink("sign_up", "/sign-up", (token, email) =>
     passwordField("Password", "new-password"),
   ], async ({ name, password }) => {
     await call("POST", "/sign-up/finish", { token, password, name: name.trim() || null })
-    go(ACCOUNT)
+    go(HOME)
   })))
 
 const finishReset = () => openLink("reset_password", "/reset-password", (token, email) =>
   show("Choose a new password", form("Save password", [emailShown(email), passwordField("New password", "new-password")], async ({ password }) => {
     await call("POST", "/reset-password/finish", { token, password })
-    await askToSignIn({ title: "Password saved", why: "You're signed out everywhere. Sign in with the new one.", then: () => go(ACCOUNT) })
+    await askToSignIn({ title: "Password saved", why: "You're signed out everywhere. Sign in with the new one.", then: () => go(HOME) })
   })))
 
 const finishChangeEmail = () => openLink("change_email", ACCOUNT, async (token, email) => {
@@ -233,7 +246,7 @@ const finishChangeEmail = () => openLink("change_email", ACCOUNT, async (token, 
     await account("Email saved. Other devices are signed out.")
     history.replaceState(null, "", ACCOUNT)
   }))
-  const { user } = await call("GET", "/session")
+  const { user } = await call("GET", "")
   if (user) confirm()
   else await askToSignIn({ title: "Sign in to finish", why: "Then confirm your new email.", then: confirm, returnTo: `${ACCOUNT}?open-link` })
 })
@@ -256,9 +269,10 @@ function whenUsed(time) {
 
 async function account(message = "") {
   const error = takeError()
-  const { user } = await call("GET", "/session")
+  const { user } = await call("GET", "")
   if (!user) return go("/sign-in")
   const [methods, { sessions }] = await Promise.all([call("GET", "/methods"), call("GET", "/sessions")])
+  const organizations = methods.organizations ? (await call("GET", "/organizations")).organizations : null
   const showEmail = !user.email ? "None yet" : user.email_confirmed ? user.email : `${user.email} · Not confirmed`
   const line = saidLine()
   // Going to a provider and back forgets what they were doing, so say what is left to do.
@@ -277,7 +291,7 @@ async function account(message = "") {
       if (error.code !== "sign_in_again") throw error
       await askToSignIn({ title: "Sign in again", why: "It's been a while, and this is a big change.", returnTo: `${ACCOUNT}?again`, links: el("a", { href: ACCOUNT }, "Cancel"), email: user.email, then: async () => {
         // Signed in as someone else? Then it must not happen to their account.
-        const now = await call("GET", "/session")
+        const now = await call("GET", "")
         if (now.user?.id !== user.id) return account("That's another account, so nothing was changed.")
         await work()
       } })
@@ -322,8 +336,8 @@ async function account(message = "") {
         type: "button",
         ariaLabel: `${linked ? "Unlink" : "Link"} ${name}`,
         onclick: act(() => fresh(async () => {
-          if (!linked) return leaveFor(id, { link: true, return_to: ACCOUNT })
-          await call("DELETE", `/identities/${id}`)
+          if (!linked) return location.assign((await call("POST", `/providers/${id}`, { redirect_url: ACCOUNT })).url)
+          await call("DELETE", `/providers/${id}`)
           await account(`${name} unlinked. Other devices are signed out.`)
         })),
       }, linked ? "Unlink" : "Link"))
@@ -366,6 +380,15 @@ async function account(message = "") {
       sessions.length === 1
         ? el("p.quiet", {}, "Nowhere else.")
         : el("div", {}, el("button.small", { type: "button", onclick: act(async () => { await call("DELETE", "/sessions"); go("/sign-in") }) }, "Sign out everywhere"))),
+    organizations && el("section", {},
+      el("h2", {}, "Organizations"),
+      el("ul", {}, ...organizations.map((one) => el("li.row", {},
+        el("span", {}, el("b", {}, one.name), el("span.quiet", {}, ROLES[one.role])),
+        el("a.button.small", { href: `/organization?id=${one.id}`, ariaLabel: `Open ${one.name}` }, "Open")))),
+      editable("New organization", "", "Make", (cancel) => form("Make it", [field("Name", { name: "name", maxLength: 100 })], async ({ name }) => {
+        const { organization } = await call("POST", "/organizations", { name })
+        go(`/organization?id=${organization.id}`)
+      }, cancel))),
     el("section", {},
       editable("Account", "Deleting it can't be undone", "Delete", (cancel) => form("Delete it for good", [], () => fresh(async () => {
         await call("DELETE", "/user")
@@ -374,10 +397,117 @@ async function account(message = "") {
       }), cancel))))
 }
 
+// ---- Organizations -------------------------------------------------------------------------
+
+const ROLES = { owner: "Owner", admin: "Admin", member: "Member" }
+/** From the most to the least. Someone may hand out their own role, and those after it. */
+const mayGive = (mine) => Object.keys(ROLES).slice(Object.keys(ROLES).indexOf(mine))
+const roleField = (roles, value = "member") =>
+  el("label", {}, "Role", el("select", { name: "role" }, ...roles.map((role) => el("option", { value: role, selected: role === value }, ROLES[role]))))
+
+/** Which one is always in the address, so two tabs can show two of them. */
+async function organization(message = "") {
+  const id = new URLSearchParams(location.search).get("id") ?? ""
+  const place = `/organizations/${encodeURIComponent(id)}`
+  const [{ organization: it }, { members }, { user }, methods] = await Promise.all([call("GET", place), call("GET", `${place}/members`), call("GET", ""), call("GET", "/methods")])
+  const manages = it.role !== "member"
+  const invitations = manages ? (await call("GET", `${place}/invitations`)).invitations : []
+  const line = saidLine()
+  say(line, message)
+
+  /** Does it, after a fresh sign-in when it takes one. */
+  const change = async (work) => {
+    try {
+      await work()
+    } catch (error) {
+      if (error.code !== "sign_in_again") throw error
+      const here = location.pathname + location.search
+      await askToSignIn({ title: "Sign in again", why: "It's been a while, and this is a big change.", returnTo: here, links: el("a", { href: here }, "Cancel"), email: user.email ?? "", then: () => organization("Signed in again. Now make your change.") })
+    }
+  }
+  const act = (work) => async () => {
+    try {
+      await change(work)
+    } catch (error) {
+      say(line, explain(error), true)
+      line.scrollIntoView({ block: "nearest" })
+    }
+  }
+
+  const member = (one) => {
+    const mine = one.id === user.id
+    const name = one.name ?? one.email ?? "No name"
+    const may = manages && mayGive(it.role).includes(one.role)
+    return el("li.row", {},
+      el("span", {}, el("b", {}, mine ? `${name} (you)` : name), el("span.quiet", {}, [one.name && one.email, !may && ROLES[one.role]].filter(Boolean).join(" · "))),
+      may && el("select", {
+        ariaLabel: `Role of ${name}`,
+        async onchange(event) {
+          await act(async () => {
+            await call("POST", `${place}/members/${one.id}`, { role: event.target.value })
+            await organization("Role changed.")
+          })()
+          event.target.value = one.role
+        },
+      }, ...mayGive(it.role).map((role) => el("option", { value: role, selected: role === one.role }, ROLES[role]))),
+      (mine || may) && el("button.small", {
+        type: "button", ariaLabel: mine ? "Leave" : `Take out ${name}`,
+        onclick: act(async () => {
+          await call("DELETE", `${place}/members/${one.id}`)
+          await (mine ? go(ACCOUNT) : organization(`${name} is out.`))
+        }),
+      }, mine ? "Leave" : "Take out"))
+  }
+
+  show(it.name,
+    line,
+    el("section", {}, el("h2", {}, "Members"), el("ul", {}, ...members.map(member))),
+    manages && methods.mail && el("section", {},
+      el("h2", {}, "Invite someone"),
+      el("ul", {}, ...invitations.map((one) => el("li.row", {},
+        el("span", {}, el("b", {}, one.email), el("span.quiet", {}, `${ROLES[one.role]} · Waiting`)),
+        el("button.small", { type: "button", ariaLabel: `Take back the invitation for ${one.email}`, onclick: act(async () => {
+          await call("DELETE", `${place}/invitations/${one.id}`)
+          await organization("Taken back.")
+        }) }, "Take back")))),
+      form("Send an invitation", [emailField(), roleField(mayGive(it.role))], (typed) => change(async () => {
+        await call("POST", `${place}/invitations`, typed)
+        await organization(`Invitation sent to ${typed.email}.`)
+      }))),
+    it.role === "owner" && el("section", {}, el("div.row", {},
+      el("span", {}, el("b", {}, "Delete it"), el("span.quiet", {}, "For everyone in it. It can't be undone")),
+      el("button.small", { type: "button", onclick: act(async () => { await call("DELETE", place); go(ACCOUNT) }) }, "Delete"))),
+    el("p.links", {}, el("a", { href: ACCOUNT }, "Your account")))
+}
+
+/** The link in an invitation. It stays good while the person signs up or in. */
+async function invitation() {
+  const token = new URLSearchParams(location.hash.slice(1)).get("token") ?? ""
+  history.replaceState(null, "", location.pathname)
+  if (!token) return show("Open the link again", el("p.lead", {}, "It's in the mail we sent you."))
+  const ask = async () => {
+    const { email, role, organization: { name } } = await call("POST", "/invitation", { token })
+    const { user } = await call("GET", "")
+    const lead = el("p.lead", {}, `As ${ROLES[role].toLowerCase()}, with ${email}.`)
+    const signInFirst = () => askToSignIn({ title: "Sign in to join", why: `Use ${email}.`, email, links: el("a", { href: "/sign-up" }, "Sign up"), then: ask })
+    if (user?.email !== email) return show(`Join ${name}?`, lead, el("button.main", { type: "button", onclick: signInFirst }, user ? "Sign in with that email" : "Sign in to join"))
+    show(`Join ${name}?`, lead, form("Join", [], async () => {
+      const { organization } = await call("POST", "/invitation/finish", { token })
+      go(`/organization?id=${organization.id}`)
+    }))
+  }
+  try {
+    await ask()
+  } catch (error) {
+    if (error.code !== "invalid_token") throw error
+    show("This invitation doesn't work any more", el("p.lead", {}, "It's old, was used, or was taken back. Ask for a new one."))
+  }
+}
+
 async function signIn() {
-  const { user } = await call("GET", "/session")
-  if (user && !location.search) return go(ACCOUNT)
-  await askToSignIn({ title: "Sign in", links: el("a", { href: "/sign-up" }, "Sign up"), then: () => go(ACCOUNT) })
+  const { user } = await call("GET", "")
+  if (user && !location.search) return go(HOME)
+  await askToSignIn({ title: "Sign in", links: el("a", { href: "/sign-up" }, "Sign up"), then: () => go(HOME) })
 }
 
 // ---- Going from page to page ---------------------------------------------------------------
@@ -390,6 +520,8 @@ const PAGES = {
   "/reset-password": async () => askForEmail("Forgot your password?", "We send you a link to choose a new one.", "/reset-password", (email) => `If ${email} has an account, a mail is on its way.`),
   "/reset-password/finish": finishReset,
   "/change-email/finish": finishChangeEmail,
+  "/organization": () => organization(),
+  "/invitation": invitation,
 }
 
 async function open() {
@@ -404,13 +536,14 @@ async function open() {
 }
 
 function go(path) {
+  if (!PAGES[new URL(path, location.href).pathname]) return location.assign(path) // the app's own
   history.pushState(null, "", path)
   scrollTo(0, 0)
   return open()
 }
 
 document.addEventListener("click", (event) => {
-  const link = event.target.closest?.('a[href^="/"]')
+  const link = event.target.closest?.('a[href^="/"]:not([href^="/auth/"])')
   if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   event.preventDefault()
   go(link.getAttribute("href"))

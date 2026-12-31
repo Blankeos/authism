@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { MailServer, linkIn } from "./mail"
+import { MailServer, codeIn, linkIn } from "./mail"
 import { type Person, Providers, providerSettings } from "./providers"
 
 export { linkIn } from "./mail"
@@ -20,7 +20,7 @@ const HAS_ENV_FILE = existsSync(join(FOLDER, ".env"))
 const SETTINGS = [
   "DATABASE_URL", "AUTH_URL", "AUTH_CONFIRM_EMAIL", "AUTH_LINK_BY_EMAIL", ...Object.keys(providerSettings("")),
   "SMTP_HOST", "SMTP_FROM", "SMTP_PORT", "SMTP_TLS", "SMTP_USER", "SMTP_PASSWORD", "AUTH_TRUSTED_PROXIES",
-  "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE", "HOST",
+  "AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE", "AUTH_CODE_KEY", "AUTH_APP_URLS", "AUTH_ORGANIZATIONS", "HOST",
 ]
 /** Every provider off. */
 export const NO_PROVIDERS = Object.fromEntries(Object.keys(providerSettings("")).map((name) => [name, undefined]))
@@ -37,6 +37,10 @@ let count = Date.now() % 1e9
 export const newEmail = (name = "ana") => `${name}.${(count++).toString(36)}@example.com`
 export const newId = () => String(count++)
 const newAddress = () => `10.${crypto.getRandomValues(new Uint8Array(3)).join(".")}`
+
+/** Where the pretend phone app waits: a link that only it can open, and an address of its own making. */
+export const APP_LINK = "https://phone.example.com/signed-in"
+export const APP_SCHEME = "com.example.phone:/signed-in"
 
 type Env = Record<string, string | undefined>
 export type Answer = { status: number; headers: Headers; body: any; text: string; cookies: SetCookie[] }
@@ -56,6 +60,8 @@ function settings(port: number, database: string, mail: MailServer, providers: P
     SMTP_FROM: "Pretend App <app@example.com>",
     AUTH_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64"),
     AUTH_TOKEN_AUDIENCE: "pretend-service",
+    AUTH_CODE_KEY: Buffer.alloc(32, 9).toString("base64"),
+    AUTH_APP_URLS: `${APP_LINK}, ${APP_SCHEME}`,
   }
 }
 
@@ -68,6 +74,7 @@ export class App {
   private secrets = new Set<string>()
   private env: Env = {}
   private process?: Bun.Subprocess<"ignore", "pipe", "pipe">
+  private logs: ReadableStreamDefaultReader<Uint8Array>[] = []
 
   constructor(
     public db: SQL,
@@ -86,13 +93,19 @@ export class App {
     this.process = Bun.spawn(["sh", "-c", `exec ${COMMAND}`], {
       cwd: FOLDER, env: full, stdin: "ignore", stdout: "pipe", stderr: "pipe",
     })
-    for (const stream of [this.process.stdout, this.process.stderr]) void this.collect(stream)
+    this.logs = [this.process.stdout, this.process.stderr].map((stream) => stream.getReader())
+    for (const log of this.logs) void this.collect(log)
     return this.process
   }
 
-  private async collect(stream: ReadableStream<Uint8Array>) {
+  private async collect(log: ReadableStreamDefaultReader<Uint8Array>) {
     const decoder = new TextDecoder()
-    for await (const chunk of stream) this.output += decoder.decode(chunk, { stream: true })
+    for (let part = await log.read(); !part.done; part = await log.read()) this.output += decoder.decode(part.value, { stream: true })
+  }
+
+  /** Nobody reads what it prints any more, as when the program that kept its log ended. */
+  async deafen() {
+    await Promise.all(this.logs.map((log) => log.cancel()))
   }
 
   async ready() {
@@ -149,9 +162,26 @@ export class App {
     return new Browser(this, address)
   }
 
+  /** The app on someone's phone. `browser` is the phone's own, with its own cookies. */
+  phone(address = newAddress()) {
+    return new Phone(this, address)
+  }
+
+  /** Asks while a change to the same rows is under way: whoever asks sees the rows as they were, then waits. */
+  async during<T>(change: (tx: SQL) => Promise<unknown>, ask: () => Promise<T>) {
+    let asked: Promise<T>
+    await this.db.begin(async (tx) => {
+      await change(tx)
+      asked = ask()
+      asked.catch(() => {})
+      await Bun.sleep(200)
+    })
+    return asked!
+  }
+
   /** Every value in every table, to look for things that should not be there. */
   async everything() {
-    const tables = ["auth_user", "auth_identity", "auth_session", "auth_token", "auth_flow", "auth_limit"]
+    const tables = ["auth_user", "auth_account", "auth_session", "auth_token", "auth_flow", "auth_limit"]
     const rows = await Promise.all(tables.map((t) => this.db.unsafe(`SELECT * FROM ${t}`)))
     return JSON.stringify(rows)
   }
@@ -178,11 +208,20 @@ export class App {
     return link
   }
 
+  /** Asks for a code and reads it in the mail. */
+  async code(browser: Browser, email: string) {
+    const since = this.mail.mails.length
+    const asked = await browser.post("/auth/sign-in/code", { email })
+    if (asked.status !== 200) throw new Error(`The code was refused: ${asked.status} ${asked.text}`)
+    const mail = await this.mail.wait(email.trim().toLowerCase(), since, (mail) => codeIn(mail) !== null)
+    return codeIn(mail)!
+  }
+
   /** Goes through a provider as `person`, and returns the callback's answer. */
-  async through(browser: Browser, provider: string, person: Person = {}, body: object = {}) {
-    const start = await browser.post(`/auth/${provider}/start`, body)
-    if (start.status !== 200) throw new Error(`Start answered ${start.status} ${start.text}`)
-    return browser.visit(this.providers.approve(start.body.url, person))
+  async through(browser: Browser, provider: string, person: Person = {}, options: Leaving = {}) {
+    const { url, status, text } = await browser.leave(provider, options)
+    if (!url || url.startsWith(this.origin)) throw new Error(`Start answered ${status} ${url ?? text}`)
+    return browser.visit(this.providers.approve(url, person))
   }
 
   /** Makes a session older, so it is not fresh any more. */
@@ -194,6 +233,8 @@ export class App {
     return this.db`SELECT * FROM auth_session WHERE user_id = ${userId}`
   }
 }
+
+type Leaving = { link?: boolean; redirect_url?: string }
 
 /** A browser: keeps cookies, and says where a request comes from like a real one. */
 export class Browser {
@@ -243,7 +284,20 @@ export class Browser {
   }
   /** Follows a link from another site, as when coming back from a provider. */
   visit(url: string) {
-    return this.send("GET", url, { headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" } })
+    return this.send("GET", url, { headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } })
+  }
+  /** Clicks a link on one of the app's own pages. */
+  click(path: string) {
+    return this.send("GET", path, { headers: { "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } })
+  }
+  /** Sets off to a provider: `url` is where it sends this browser. */
+  async leave(provider: string, { link, redirect_url }: Leaving = {}) {
+    if (link) {
+      const answer = await this.post(`/auth/providers/${provider}`, { redirect_url })
+      return { ...answer, url: answer.body?.url as string }
+    }
+    const answer = await this.click(`/auth/sign-in/${provider}${redirect_url === undefined ? "" : `?redirect_url=${encodeURIComponent(redirect_url)}`}`)
+    return { ...answer, url: answer.headers.get("location")! }
   }
   post(path: string, json: unknown = {}) {
     return this.send("POST", path, { json })
@@ -256,11 +310,76 @@ export class Browser {
     return this.post("/auth/sign-in", { email, password })
   }
   async user() {
-    return (await this.get("/auth/session")).body.user
+    return (await this.get("/auth")).body.user
   }
   /** The session cookie's value. */
   get token() {
     return this.jar.get("auth_session") ?? this.jar.get("__Host-auth_session")
+  }
+}
+
+/** A phone app: keeps its token itself, has no use for cookies, and sends none of a browser's headers. */
+export class Phone {
+  token?: string
+  browser: Browser
+  private http: Browser
+
+  constructor(
+    private app: App,
+    address: string,
+  ) {
+    this.browser = new Browser(app, address)
+    this.http = new Browser(app, address)
+  }
+
+  async send(method: string, path: string, options: { json?: unknown; headers?: Record<string, string | undefined> } = {}) {
+    const who = this.token ? { authorization: `Bearer ${this.token}` } : { "auth-client": "app" }
+    const answer = await this.http.send(method, path, { ...options, headers: { origin: undefined, "sec-fetch-site": undefined, ...who, ...options.headers } })
+    if (answer.cookies.length) throw new Error(`${method} ${path} gave an app a cookie: ${answer.cookies[0]!.name}`)
+    if (typeof answer.body?.token === "string") {
+      this.app.secret(answer.body.token)
+      if (path !== "/auth/token") this.token = answer.body.token
+    }
+    return answer
+  }
+  get(path: string) {
+    return this.send("GET", path)
+  }
+  post(path: string, json: unknown = {}) {
+    return this.send("POST", path, { json })
+  }
+  delete(path: string) {
+    return this.send("DELETE", path)
+  }
+  signIn(email: string, password = PASSWORD) {
+    return this.post("/auth/sign-in", { email, password })
+  }
+  async user() {
+    return (await this.get("/auth")).body.user
+  }
+
+  /** What an app makes anew for each visit, and what it shows of it. */
+  secret() {
+    const verifier = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
+    this.app.secret(verifier)
+    return { verifier, challenge: new Bun.CryptoHasher("sha256").update(verifier).digest("base64url") }
+  }
+
+  /** Opens the phone's browser at the provider's page, as an app does, which no site has a part in. */
+  open(provider: string, query: Record<string, string>, link = false, headers: Record<string, string> = { "sec-fetch-site": "none" }) {
+    const path = `/auth/${link ? "providers" : "sign-in"}/${provider}?${new URLSearchParams(query)}`
+    return this.browser.send("GET", path, { headers: { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", ...headers } })
+  }
+
+  /** There and back. `back` is the address the phone hands to the app. */
+  async through(provider: string, person: Person = {}, { link = false, redirect_url = APP_LINK } = {}) {
+    const { verifier, challenge } = this.secret()
+    const start = await this.open(provider, { redirect_url, code_challenge: challenge, code_challenge_method: "S256" }, link)
+    const answer = await this.browser.visit(this.app.providers.approve(start.headers.get("location")!, person))
+    const back = answer.headers.get("location")!
+    const code = new URL(back).searchParams.get("code")
+    if (code) this.app.secret(code)
+    return { back, code, verifier, error: new URL(back).searchParams.get("error") }
   }
 }
 
@@ -285,9 +404,9 @@ const freePort = () =>
     })
   })
 
-async function newDatabase() {
+async function newDatabase(levels: string[]) {
   const kind = DATABASE === "sqlite" ? "sqlite" : "postgres"
-  const schema = readFileSync(join(import.meta.dir, `../../schema/${kind}.sql`), "utf8")
+  const schema = levels.map((level) => readFileSync(join(import.meta.dir, `../../schema/${kind}/${level}.sql`), "utf8")).join("\n")
   let url: string
   let db: SQL
   let drop: () => Promise<void>
@@ -326,7 +445,7 @@ async function newDatabase() {
 /** A server for this test file, stopped at the end. Its output is searched for secrets then. */
 export async function startApp(changes: Env = {}): Promise<App> {
   if (RUNNING) return attach()
-  const { app, env } = await prepare()
+  const { app, env } = await prepare(changes)
   app.run({ ...env, ...changes })
   try {
     await app.ready()
@@ -343,13 +462,17 @@ export async function startApp(changes: Env = {}): Promise<App> {
   return app
 }
 
+/** Level 2 is tested only when you say that your server has it. */
+export const withOrganizations = process.env.AUTHISM_ORGANIZATIONS === "on"
+
 /** True when a test needs to start its own server, and there is only a running one. */
 export const onlyRunning = Boolean(RUNNING)
 
-async function prepare() {
+/** The tables of level 2 are there only when it is on: whatever needs them without it breaks. */
+async function prepare(changes: Env) {
   if (!COMMAND) throw new Error("Say how to start the server: AUTHISM_CMD=… (see docs/testing.md)")
   const [mail, providers, port, { url, db, drop }] = await Promise.all([
-    new MailServer().start(), new Providers().start(), freePort(), newDatabase(),
+    new MailServer().start(), new Providers().start(), freePort(), newDatabase(["1-sign-in", ...(changes.AUTH_ORGANIZATIONS === "on" ? ["2-organizations"] : [])]),
   ])
   const app = new App(db, mail, providers, drop)
   return { app, env: settings(port, url, mail, providers) }
@@ -357,7 +480,7 @@ async function prepare() {
 
 /** Runs the server with these settings and says how it ended, or that it kept running. */
 export async function tryToStart(changes: Env) {
-  const { app, env } = await prepare()
+  const { app, env } = await prepare(changes)
   const process = app.run({ ...env, ...changes })
   const code = await Promise.race([process.exited, app.ready().then(() => null, () => process.exited)])
   const output = app.output

@@ -1,49 +1,58 @@
-# Authism
+# 🍰 Authism
 
-*noun.* The belief that you should own your auth.
+**A well-tested auth spec for your agents.**
 
-A small auth backend you copy into your app and keep, instead of a library you depend on. Your tables, your code, no auth package. The rules are the same in every language, and one set of tests checks them all.
+Authism is a spec your coding agent follows to build auth right into your app: sign-up, sign-in, password reset, Google and more. When it's done, a deterministic test checks that it's good to go.
 
-**What it does:** sign-up with a confirmed email, passwords, 34 providers such as Google, GitHub and Apple, password reset, changing email, linking accounts, seeing and ending sessions, limits on guessing, and deleting the account. It is only a backend: bring any frontend.
+**The best part?** It works in any language, and you completely own your auth: the code, the database and the users. No auth service, no auth package.
 
-| | |
+To add it, open your app in a coding agent and say:
+
+```text
+Add auth to this app using https://github.com/Blankeos/authism
+```
+
+> 🤖 **Are you that agent?** Clone this repo outside the app, `git clone --depth 1 https://github.com/Blankeos/authism`, and follow [`AGENTS.md`](AGENTS.md) in it.
+
+## What's in it
+
+| Part | What it is |
 |---|---|
-| [docs](docs) | [Start here](docs/start.md), [the beliefs](docs/beliefs.md), [the spec](docs/spec/index.md), and what your frontend sends |
-| [skills/authism](skills/authism/SKILL.md) | The same, for a coding agent: it adds Authism to your app |
-| [schema](schema) | The tables, for PostgreSQL and SQLite |
-| [suite](suite) | The shared tests: they attack a running server over HTTP |
-| [javascript](javascript) | TypeScript on Bun, with Hono and Kysely |
-| [go](go) | Go, with only the standard library around it |
-| [rust](rust) | Rust, with axum and sqlx |
-| [blood](blood) | Blood, with libsodium and libcurl for the crypto |
-| [demo](demo) | Every page an app needs, in plain files, with a live view of what happens |
+| 📖 **Spec**<br />(recipe) | [The rules](docs/spec/index.md) for doing auth well, the same in every language |
+| 🍰 **Examples**<br />(cakes) | [JavaScript](docs/javascript.md), [Rust](docs/rust.md), [Go](docs/go.md) and [Blood](docs/blood.md), ready-made. Copy one and own it |
+| 😋 **Test**<br />(taster) | [Checks your app](docs/testing.md) against the recipe, whatever it's written in |
+
+Use the framework and database library you like. Google sign-in is the default, and there are [33 more providers](docs/provider-list.md) to pick from.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/%5Bimages%5D/cake-dark.svg">
   <img src="docs/%5Bimages%5D/cake-light.svg" width="560" alt="A layer cake cut in half. Layers from the top: Page, Routes, Ways in, Sessions, Database. Jam labelled Auth runs through all of them. A key goes down, a cookie comes back up.">
 </picture>
 
-Sponge is your stack. Jam is auth. The picture has [its own folder](cake), and nothing in the auth depends on it.
+Sponge is your stack. Jam is auth.
 
-## Try it
+## The examples
 
-You need [Bun](https://bun.sh), and no keys or accounts:
+| Language | Built with | Code | Guide |
+|---|---|---|---|
+| 🟨 JavaScript | TypeScript on Bun or Node, Hono, Kysely | [`javascript`](javascript) | [Read](docs/javascript.md) |
+| 🦀 Rust | axum, sqlx | [`rust`](rust) | [Read](docs/rust.md) |
+| 🐹 Go | The standard library, pgx | [`go`](go) | [Read](docs/go.md) |
+| 🩸 Blood | Its own web server, libsodium, libcurl | [`blood`](blood) | [Read](docs/blood.md) |
 
-```sh
-bun demo/start.ts       # or: bun demo/start.ts rust, go or blood
-```
+"Built with" is our choice, not a requirement. All four work with PostgreSQL and SQLite, follow the same rules, and pass the same tests.
 
-Open http://localhost:4420/sign-up. The providers and the mail are pretend. Beside each page you see the request, the answer, the cookie, and how deep into the cake it went.
+## For the curious
 
-## Use it
+*Authism, noun.* The belief that you should own your auth.
 
-With a coding agent:
-
-```sh
-npx skills add Blankeos/authism
-```
-
-Then ask: "Add Authism to this app". Or [add it yourself](docs/add.md).
+| | |
+|---|---|
+| 📚 [The docs](https://authism.pages.dev) | [The beliefs](docs/beliefs.md), and [the spec](docs/spec/index.md) with every detail |
+| 🖥️ [The demo](demo) | `bun demo/start.ts` shows every page, and what happens behind it |
+| 🧪 [The tests](suite) | They attack a running server over HTTP, in any language |
+| ✋ [By hand](docs/add.md) | The same steps, without an agent |
+| 🧩 [The skill](skills/authism/SKILL.md) | Optional: `npx skills add Blankeos/authism` |
 
 ## What has been checked
 
