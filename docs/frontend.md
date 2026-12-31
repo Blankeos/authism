@@ -13,6 +13,7 @@ Authism is a backend. Any frontend works, in any framework or none: it calls the
 | `/sign-up`, `/reset-password` | Ask for the email, then say "check your inbox", whatever happens. |
 | `/sign-up/finish`, `/reset-password/finish` | Read `token` after the `#`, then remove it from the address bar. Ask `/auth/link` which address it is for and show it. Act only when the person presses the button. |
 | `/change-email/finish` | The same, signed in. When signed out, send them to sign in and come back with the token. |
+| `/account`, or any path you like | Password, email, linked providers, sessions, and deleting the account. The demo has it at `/`. Linking a provider needs `return_to` set to this page: without it the person lands on `/`. |
 
 ## Calling
 
@@ -33,6 +34,18 @@ Decide on `error.code`, never on `message`.
 ## Google and GitHub
 
 POST to `/auth/:provider/start`, then `location.assign(url)`. The person comes back to `return_to`, or to `/sign-in?error=…`.
+
+## Headers
+
+Send these with every page, so that no other site can frame it and no script from elsewhere runs:
+
+```
+Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
+```
+
+Loosen the first only for what the app really loads.
 
 ## Passwords
 
