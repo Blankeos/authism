@@ -1,0 +1,122 @@
+// Signing up, in and out in any app, judged by what it gives you and never by how it says so.
+import { AUTHISM, NotChecked, Stop, config, has, translate, wants } from "./config"
+import { type Answer, App, type Browser, OTHER_PASSWORD, PASSWORD, newEmail } from "./harness"
+import { type Mail, linkIn } from "./mail"
+
+const asked = ({ status, text }: Answer) => `${status} ${text.replace(/\s+/g, " ").slice(0, 300)}`
+/** Too many of our own requests, in an app that can't tell our browsers apart. */
+const tooMany = (answer: Answer, what: string) => {
+  if (answer.status === 429 && !AUTHISM) throw new NotChecked(`the app's own limits stopped the test: ${what} answered 429`)
+}
+const named = (route: string) => {
+  const { method, path } = translate(route === "/" ? "GET" : "POST", route === "/" ? "/auth" : `/auth${route}`)
+  return `${method} ${path}`
+}
+
+/** Who the app says this browser is: an email, "someone" when it names none, or null. */
+export async function who(app: App, browser: Browser, emails: string[] = []): Promise<string | null> {
+  const [answer, nobody] = [await browser.get("/auth"), await app.browser().get("/auth")]
+  tooMany(answer, named("/"))
+  if (answer.status >= 300 || !answer.text || answer.text === nobody.text) return null
+  return emails.find((email) => answer.text.toLowerCase().includes(email.toLowerCase())) ?? /[\w.+-]+@example\.com/.exec(answer.text)?.[0] ?? "someone"
+}
+
+/** What names the person in what the app says about them. */
+export const ids = async (browser: Browser) =>
+  [...(await browser.get("/auth")).text.matchAll(/"(?:id|user_?id|_id|uid|uuid|nr|number|sub|username)":\s*("?)([^",}]+)\1/gi)].map(([, , value]) => value!)
+
+/** The values that differ in what the app says about two people: each one's id, whatever it is called. */
+export async function apart(one: Browser, two: Browser) {
+  const pairs: [string, string][] = []
+  const look = (a: unknown, b: unknown) => {
+    if (typeof a === "object" && typeof b === "object" && a && b) for (const key of Object.keys(a)) look((a as any)[key], (b as any)[key])
+    else if (["string", "number"].includes(typeof a) && a !== b && a !== "" && b !== undefined && b !== null) pairs.push([String(a), String(b)])
+  }
+  look((await one.get("/auth")).body, (await two.get("/auth")).body)
+  return pairs
+}
+
+/** Whether two browsers are signed in to the same account. */
+export async function same(app: App, one: Browser, two: Browser) {
+  const [a, b] = [await who(app, one), await who(app, two)]
+  if (!a || !b) return false
+  const [mine, theirs] = [await ids(one), await ids(two)]
+  return mine.length && theirs.length ? mine.some((id) => theirs.includes(id)) : a === b
+}
+
+export async function signIn(app: App, email: string, password = PASSWORD, browser = app.browser()) {
+  const answer = await browser.signIn(email, password)
+  return { browser, answer, is: await who(app, browser, [email]) }
+}
+
+const waitFor = (app: App, email: string, since: number, which: (mail: Mail) => boolean, ms = 2500) => new Promise<Mail | undefined>((done) => {
+  const end = Date.now() + ms
+  const look = () => {
+    const mail = app.mail.mails.slice(since).findLast((one) => one.to === email.toLowerCase() && which(one))
+    if (mail || Date.now() > end) done(mail)
+    else setTimeout(look, 20)
+  }
+  look()
+})
+
+/** Tries to sign up, through the mail if the app wants that. `is` is null when it didn't work. */
+export async function trySignUp(app: App, email = newEmail(), password = PASSWORD, browser = app.browser()) {
+  const since = app.mail.mails.length
+  const twoSteps = AUTHISM || has("/sign-up/finish")
+  const fields = { email, ...(!twoSteps || wants("password", "/sign-up") || !AUTHISM ? { password } : {}), ...(wants("name", "/sign-up") && { name: "Ana Cole" }) }
+  const answer = await browser.post("/auth/sign-up", AUTHISM ? { email } : fields)
+  let last = answer
+  let is = AUTHISM ? null : await who(app, browser, [email])
+  if (!is && answer.status < 400) {
+    // Only an app with one step in all is quick to say that no mail is coming.
+    const mail = await waitFor(app, email, since, (one) => linkIn(one) !== null, twoSteps ? 2500 : 600)
+    const link = mail && linkIn(mail)
+    if (link && twoSteps) last = await browser.post("/auth/sign-up/finish", { token: link.token, password, ...(wants("name", "/sign-up/finish") && { name: "Ana Cole" }) })
+    else if (link) last = await browser.visit(link.page)
+    is = await who(app, browser, [email])
+    if (!is && !AUTHISM) ({ is, answer: last } = await signIn(app, email, password, browser))
+  }
+  return { email, password, browser, is, answer, last }
+}
+
+let knowsCookie = AUTHISM || config.cookie !== undefined
+/** Someone with an account, signed in. */
+export async function member(app: App) {
+  const one = await trySignUp(app)
+  tooMany(one.answer, named("/sign-up"))
+  tooMany(one.last, named("/sign-in"))
+  if (!one.is) throw new Stop(`Could not sign up. ${named("/sign-up")} answered ${asked(one.answer)}${one.last === one.answer ? "" : `\nand after that ${asked(one.last)}`}\nIs it another route, or do its fields have other names? Set "routes" or "fields".`)
+  if (!knowsCookie) await findCookie(app, one.browser)
+  return one
+}
+
+/** Which of its cookies is the session: the one that is enough alone. */
+async function findCookie(app: App, browser: Browser) {
+  const all = [...browser.jar]
+  for (const [name, value] of all) {
+    const alone = app.browser()
+    alone.jar.set(name, value)
+    if (await who(app, alone)) {
+      config.cookie = name
+      knowsCookie = true
+      return
+    }
+  }
+  throw new Stop(all.length ? `None of its cookies (${all.map(([name]) => name).join(", ")}) is a session by itself.` : "Signing up gave no cookie. An app that hands its token to the page isn't covered.")
+}
+
+/** Asks for a mail and reads the link in it. */
+export async function resetLink(app: App, email: string, browser = app.browser()) {
+  const since = app.mail.mails.length
+  const answer = await browser.post("/auth/reset-password", { email })
+  tooMany(answer, named("/reset-password"))
+  const mail = await waitFor(app, email, since, (one) => linkIn(one) !== null, 8000)
+  if (!mail) throw new NotChecked(app.mail.mails.length > since || answer.status >= 400
+    ? `${named("/reset-password")} answered ${asked(answer)}, and no link came`
+    : `no mail came from ${named("/reset-password")}. Does the app send to the pretend mail server?`)
+  return { answer, mail, ...linkIn(mail)! }
+}
+
+export const reset = (browser: Browser, token: string, password = OTHER_PASSWORD) => browser.post("/auth/reset-password/finish", { token, password })
+
+export { asked, named, tooMany, waitFor }

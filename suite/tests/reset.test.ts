@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test"
-import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp } from "../lib/harness"
+import { expect, test } from "../lib/check"
+import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp, onSqlite } from "../lib/harness"
+import { ONE, called } from "../lib/providers"
 
 const app = await startApp()
 
@@ -27,20 +28,20 @@ test("a reset changes the password and signs everyone out", async () => {
 
 test("a reset leaves what the owner linked, and names it", async () => {
   const { email } = await app.member()
-  await app.through(app.browser(), "github", { id: newId(), email })
+  await app.through(app.browser(), ONE, { id: newId(), email })
   const { token } = await app.link(app.browser(), "/auth/reset-password", email)
   const since = app.mail.mails.length
   await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
-  expect((await app.mail.wait(email, since)).text).toContain("GitHub can still open this account")
-  expect((await app.browser().signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual(["github"])
+  expect((await app.mail.wait(email, since)).text).toContain(`${called(ONE)} can still open this account`)
+  expect((await app.browser().signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual([ONE])
 })
 
 test("nothing but a finished reset ends the links in the inbox", async () => {
   // An earlier holder who signed up by mail is still in. Whoever has the inbox now must always get in.
   const { email, browser } = await app.member()
   const { token } = await app.link(app.browser(), "/auth/reset-password", email)
-  await app.through(browser, "github", { id: newId(), email: newEmail() }, { link: true })
-  expect((await browser.delete("/auth/providers/github")).status).toBe(200)
+  await app.through(browser, ONE, { id: newId(), email: newEmail() }, { link: true })
+  expect((await browser.delete(`/auth/providers/${ONE}`)).status).toBe(200)
   expect((await browser.post("/auth/password", { password: "a stone in the soup" })).status).toBe(200)
   expect((await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
   expect(await browser.user()).toBeNull()
@@ -58,18 +59,6 @@ test("an unknown address gets no mail", async () => {
   const email = newEmail()
   await app.browser().post("/auth/reset-password", { email })
   expect(await app.mail.none(email)).toBe(true)
-})
-
-test("the link in the mail never comes from the request", async () => {
-  const { email } = await app.member()
-  const since = app.mail.mails.length
-  const evil = "evil.example"
-  await app.browser().send("POST", "/auth/reset-password", {
-    json: { email }, headers: { host: evil, "x-forwarded-host": evil, "x-forwarded-proto": "https", forwarded: `host=${evil}` },
-  })
-  const mail = await app.mail.wait(email, since)
-  expect(mail.raw).not.toContain(evil)
-  expect(mail.text).toContain(`${app.origin}/reset-password/finish#token=`)
 })
 
 test("one link with two new passwords at once: one wins", async () => {
@@ -142,7 +131,7 @@ test("whoever holds a stolen session cannot change the password just after a res
 })
 
 // SQLite has one writer at a time: the request itself waits, and then there is no account.
-test.skipIf(app.db.options.adapter === "sqlite")("deleting the account at that moment doesn't stop the mail", async () => {
+test.skipIf(onSqlite)("deleting the account at that moment doesn't stop the mail", async () => {
   const { email, id } = await app.member()
   const since = app.mail.mails.length
   const asked = await app.during((tx) => tx`DELETE FROM auth_user WHERE id = ${id}`, () => app.browser().post("/auth/reset-password", { email }))

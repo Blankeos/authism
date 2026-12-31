@@ -1,5 +1,6 @@
 // A pretend mail server: keeps every message, sends none.
 import net from "node:net"
+import { AUTHISM } from "./config"
 
 export type Mail = { to: string; subject: string; text: string; html: string; raw: string }
 
@@ -90,6 +91,27 @@ export class MailServer {
     })
   }
 
+  /** A mail that came as a call to a mail service, whichever that is: whoever it is for, and all of its words. */
+  async take(body: string, form: boolean) {
+    if (this.delay) await Bun.sleep(this.delay)
+    const to = new Set<string>()
+    const words: string[] = []
+    const look = (value: unknown, path: string) => {
+      if (typeof value === "object" && value !== null) for (const [key, one] of Object.entries(value)) look(one, `${path}.${key}`)
+      if (typeof value !== "string") return
+      words.push(value)
+      if (!/(^|\.)(to|cc|bcc|toaddresses|recipients?|personalizations|destination|messages)\b/i.test(path) || /from|sender|reply|html|text|subject|body/i.test(path)) return
+      for (const [address] of value.matchAll(/[^\s<>,"]+@[^\s<>,"]+/g)) to.add(address.toLowerCase())
+    }
+    look(form ? Object.fromEntries(new URLSearchParams(body)) : JSON.parse(body), "")
+    const text = words.join("\n")
+    for (const address of to) {
+      const mail = { to: address, subject: "", text, html: text, raw: body }
+      this.mails.push(mail)
+      this.onMail(mail)
+    }
+  }
+
   /** The newest mail to this address that arrived after `since`, waiting a little for it. */
   async wait(to: string, since = 0, which = (_: Mail) => true): Promise<Mail> {
     const deadline = Date.now() + 5000
@@ -109,12 +131,28 @@ export class MailServer {
 
 /** The token in a mail's link, and the page the link opens. */
 export function linkIn(mail: Mail) {
+  if (!AUTHISM) return anyLinkIn(mail)
   const found = /(https?:\/\/[^\s"<>#]+)#token=([A-Za-z0-9_-]+)/.exec(mail.text)
   return found ? { page: found[1]!, token: found[2]! } : null
 }
 
+/** Another app's link may look like anything: the first address with something in it that nobody could guess, or short of that, anything named like a token. */
+function anyLinkIn({ text, html }: Mail) {
+  const links = [...`${text}\n${html}`.replace(/&amp;|&#38;/g, "&").matchAll(/https?:\/\/[^\s"'<>)\]]+/g)].map(([link]) => new URL(link))
+  const parts = links.flatMap((url) => [
+    ...[url.searchParams, new URLSearchParams(url.hash.slice(1))].flatMap((all) => [...all].map(([name, value]) => ({ url, name, value }))),
+    { url, name: "", value: url.pathname.split("/").at(-1)! },
+  ])
+  const found = parts.find(({ name, value }) => /token|code|key|secret|otp|^t$/i.test(name) && value) ?? parts.find(({ value }) => /^[\w.~-]{16,}$/.test(value) && /\d/.test(value))
+  return found ? { page: found.url.toString(), token: found.value } : null
+}
+
 /** The eight digits in a mail, shown as two groups. */
 export function codeIn(mail: Mail) {
+  if (!AUTHISM) {
+    const seen = `${mail.text}\n${mail.html}`.replace(/<(style|head)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/https?:\/\/\S+/g, " ")
+    return /(?<![\w#.-])(\d{3}[ -]?\d{3}|\d{4} ?\d{4}|\d{4,8})(?![\w.-]*\w)/.exec(seen)?.[1]!.replace(/\D/g, "") ?? null
+  }
   const found = /\b(\d{4}) (\d{4})\b/.exec(mail.text)
   return found ? `${found[1]}${found[2]}` : null
 }

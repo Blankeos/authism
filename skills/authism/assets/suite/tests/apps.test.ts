@@ -1,13 +1,14 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "../lib/check"
 import { type Answer, APP_LINK, APP_SCHEME, NO_PROVIDERS, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp, tryToStart } from "../lib/harness"
+import { ANY, ONE, TWO, called, need } from "../lib/providers"
 
 const app = await startApp()
 const codeOf = (answer: Answer) => (answer.status === 200 ? 200 : answer.body?.error?.code)
 const trade = (phone: ReturnType<typeof app.phone>, code: string | null, code_verifier: string) => phone.post("/auth/sign-in/token", { code, code_verifier })
 /** A phone whose person is signed in, with this provider's account. */
-async function signedIn(person = { id: newId(), email: newEmail() }) {
+async function signedIn(person = { id: newId(), email: newEmail() }, provider = ANY) {
   const phone = app.phone()
-  const { code, verifier } = await phone.through("google", person)
+  const { code, verifier } = await phone.through(provider, person)
   const done = await trade(phone, code, verifier)
   if (done.status !== 200) throw new Error(`The app was not let in: ${done.text}`)
   return { phone, person, id: done.body.user.id as string }
@@ -18,7 +19,7 @@ describe("signing in through the phone's browser", () => {
     for (const redirect_url of [APP_LINK, APP_SCHEME]) {
       const phone = app.phone()
       const person = { id: newId(), email: newEmail() }
-      const { back, code, verifier } = await phone.through("google", person, { redirect_url })
+      const { back, code, verifier } = await phone.through(ANY, person, { redirect_url })
       expect(back).toBe(`${redirect_url}?code=${code}`)
       expect(await phone.browser.user()).toBeNull()
       expect(phone.browser.token).toBeUndefined()
@@ -26,9 +27,9 @@ describe("signing in through the phone's browser", () => {
       expect(JSON.stringify(row)).not.toContain(code!)
       expect(row.expires_at - now()).toBeLessThanOrEqual(60)
       const done = await trade(phone, code, verifier)
-      expect(done.body).toMatchObject({ user: { email: person.email, providers: ["google"] }, session: { current: true }, token: expect.stringMatching(/^[\w-]{43}$/) })
+      expect(done.body).toMatchObject({ user: { email: person.email, providers: [ANY] }, session: { current: true }, token: expect.stringMatching(/^[\w-]{43}$/) })
       expect((await phone.user()).email).toBe(person.email)
-      expect((await app.sessions(done.body.user.id)).map((one: any) => one.provider)).toEqual(["google"])
+      expect((await app.sessions(done.body.user.id)).map((one: any) => one.provider)).toEqual([ANY])
     }
   })
 
@@ -36,7 +37,7 @@ describe("signing in through the phone's browser", () => {
     const { browser, email } = await app.member()
     const phone = app.phone()
     phone.browser = browser
-    const { code } = await phone.through("google", { id: newId(), email: newEmail() })
+    const { code } = await phone.through(ANY, { id: newId(), email: newEmail() })
     expect(code).not.toBeNull()
     expect((await browser.user()).email).toBe(email)
   })
@@ -48,9 +49,9 @@ describe("signing in through the phone's browser", () => {
       "https://evil.example/", `${APP_LINK}/`, `${APP_LINK}/more`, `${APP_LINK}?a=1`, `${APP_LINK}#a`, ` ${APP_LINK}`, `${APP_LINK}, ${APP_SCHEME}`, APP_LINK.toUpperCase(),
       APP_LINK.replace("https", "http"), APP_LINK.replace("://", "://x@"), APP_LINK.replace(".com", ".com.evil.example"), "com.example.phone:/", "com.example.phone://signed-in", "*", "",
     ]) {
-      const answer = await phone.open("google", { redirect_url, code_challenge: challenge })
+      const answer = await phone.open(ANY, { redirect_url, code_challenge: challenge })
       expect([redirect_url, answer.status, codeOf(answer)]).toEqual([redirect_url, 400, "invalid_request"])
-      expect(codeOf(await phone.open("google", { redirect_url, code_challenge: challenge }, true))).toBe("invalid_request")
+      expect(codeOf(await phone.open(ANY, { redirect_url, code_challenge: challenge }, true))).toBe("invalid_request")
     }
   })
 
@@ -58,22 +59,22 @@ describe("signing in through the phone's browser", () => {
     const phone = app.phone()
     const { challenge } = phone.secret()
     const queries: Record<string, string>[] = [{}, { code_challenge: "" }, { code_challenge: "short" }, { code_challenge: `${challenge}=` }, { code_challenge: challenge, code_challenge_method: "plain" }]
-    for (const query of queries) expect(codeOf(await phone.open("google", { redirect_url: APP_LINK, ...query }))).toBe("invalid_request")
-    expect(codeOf(await phone.open("google", { redirect_url: "/inbox", code_challenge: challenge }))).toBe("invalid_request")
-    expect(codeOf(await phone.open("google", { redirect_url: "/inbox" }, true))).toBe("invalid_request")
+    for (const query of queries) expect(codeOf(await phone.open(ANY, { redirect_url: APP_LINK, ...query }))).toBe("invalid_request")
+    expect(codeOf(await phone.open(ANY, { redirect_url: "/inbox", code_challenge: challenge }))).toBe("invalid_request")
+    expect(codeOf(await phone.open(ANY, { redirect_url: "/inbox" }, true))).toBe("invalid_request")
   })
 
   test("the phone's browser may say it comes from another site, and reading ahead still sets off nothing", async () => {
     const phone = app.phone()
     const query = { redirect_url: APP_LINK, code_challenge: phone.secret().challenge }
-    expect((await phone.open("google", query, false, { "sec-fetch-site": "cross-site" })).headers.get("location")).toStartWith(app.providers.url)
-    expect((await phone.open("google", query, false, { "sec-purpose": "prefetch" })).status).toBe(404)
+    expect((await phone.open(ANY, query, false, { "sec-fetch-site": "cross-site" })).headers.get("location")).toStartWith(app.providers.url)
+    expect((await phone.open(ANY, query, false, { "sec-purpose": "prefetch" })).status).toBe(404)
   })
 
   test("the code is nothing without its verifier, and a wrong one uses nothing up", async () => {
     const [phone, thief] = [app.phone(), app.phone()]
-    const { code, verifier } = await phone.through("google")
-    const theirs = await thief.through("google", { id: newId(), email: newEmail() })
+    const { code, verifier } = await phone.through(ANY)
+    const theirs = await thief.through(ANY, { id: newId(), email: newEmail() })
     for (const wrong of [theirs.verifier, phone.secret().challenge, `${verifier}A`]) expect(codeOf(await trade(thief, code, wrong))).toBe("invalid_code")
     // And their code is no use to this app, which only knows its own verifier.
     expect(codeOf(await trade(phone, theirs.code, verifier))).toBe("invalid_code")
@@ -84,10 +85,10 @@ describe("signing in through the phone's browser", () => {
 
   test("it works once, also when asked many times at once, and for a minute", async () => {
     const phone = app.phone()
-    const first = await phone.through("google", { id: newId(), email: newEmail() })
+    const first = await phone.through(ANY, { id: newId(), email: newEmail() })
     const answers = await Promise.all(Array.from({ length: 6 }, () => trade(app.phone(), first.code, first.verifier)))
     expect(answers.map(codeOf).sort()).toEqual([200, ...Array(5).fill("invalid_code")])
-    const second = await phone.through("google", { id: newId(), email: newEmail() })
+    const second = await phone.through(ANY, { id: newId(), email: newEmail() })
     await app.db`UPDATE auth_token SET expires_at = ${now() - 1} WHERE purpose = 'app_sign_in'`
     expect(codeOf(await trade(phone, second.code, second.verifier))).toBe("invalid_code")
   })
@@ -95,7 +96,7 @@ describe("signing in through the phone's browser", () => {
   test("a code, a link and a session are three things", async () => {
     const { email, id } = await app.member()
     const phone = app.phone()
-    const { code, verifier } = await phone.through("google", { id: newId(), email: newEmail() })
+    const { code, verifier } = await phone.through(ANY, { id: newId(), email: newEmail() })
     expect(codeOf(await phone.post("/auth/link", { token: code }))).toBe("invalid_token")
     expect(codeOf(await phone.post("/auth/reset-password/finish", { token: code, password: OTHER_PASSWORD }))).toBe("invalid_token")
     const { token } = await app.link(app.browser(), "/auth/reset-password", email)
@@ -116,7 +117,7 @@ describe("signing in through the phone's browser", () => {
     ]) {
       const one = await signedIn()
       const other = app.phone()
-      const { code, verifier } = await other.through("google", one.person)
+      const { code, verifier } = await other.through(ANY, one.person)
       await end(one)
       expect(codeOf(await trade(other, code, verifier))).toBe("invalid_code")
     }
@@ -223,7 +224,7 @@ describe("an app's own requests", () => {
   test("a session of the app ends like any other", async () => {
     const { phone, person, id } = await signedIn()
     const second = app.phone()
-    const { code, verifier } = await second.through("google", person)
+    const { code, verifier } = await second.through(ANY, person)
     await trade(second, code, verifier)
     const [{ id: session }] = (await phone.get("/auth/sessions")).body.sessions.filter((one: any) => !one.current)
     expect(codeOf(await phone.delete(`/auth/sessions/${session}`))).toBe(200)
@@ -239,73 +240,76 @@ describe("an app's own requests", () => {
 })
 
 describe("linking from an app", () => {
-  const link = (phone: ReturnType<typeof app.phone>, code: string | null, code_verifier: string, provider = "github") => phone.post(`/auth/providers/${provider}/finish`, { code, code_verifier })
+  const link = (phone: ReturnType<typeof app.phone>, code: string | null, code_verifier: string, provider = ONE) => phone.post(`/auth/providers/${provider}/finish`, { code, code_verifier })
 
   test("the browser finds out who it is, and the app links it", async () => {
-    const { phone, person } = await signedIn()
+    need(TWO)
+    const { phone, person } = await signedIn(undefined, TWO)
     const github = { id: newId(), email: newEmail() }
-    const { code, verifier } = await phone.through("github", github, { link: true })
-    expect((await phone.user()).providers).toEqual(["google"])
+    const { code, verifier } = await phone.through(ONE, github, { link: true })
+    expect((await phone.user()).providers).toEqual([TWO])
     const since = app.mail.mails.length
     expect(codeOf(await link(phone, code, verifier))).toBe(200)
-    expect((await phone.user()).providers).toEqual(["github", "google"])
-    await app.mail.wait(person.email, since, (mail) => mail.text.includes("GitHub"))
+    expect((await phone.user()).providers).toEqual([ONE, TWO].sort())
+    await app.mail.wait(person.email, since, (mail) => mail.text.includes(called(ONE)))
     expect(codeOf(await link(phone, code, verifier))).toBe("invalid_code")
     // Unlinking gives this session another token, which the app gets.
     const old = phone.token
-    expect(codeOf(await phone.delete("/auth/providers/github"))).toBe(200)
+    expect(codeOf(await phone.delete(`/auth/providers/${ONE}`))).toBe(200)
     expect(phone.token).not.toBe(old)
-    expect((await phone.user()).providers).toEqual(["google"])
+    expect((await phone.user()).providers).toEqual([TWO])
     expect(await Object.assign(app.phone(), { token: old }).user()).toBeNull()
   })
 
   test("nobody is linked to someone else's account by opening a link", async () => {
-    const [thief, victim] = [await signedIn(), await signedIn()]
+    need(TWO)
+    const [thief, victim] = [await signedIn(undefined, TWO), await signedIn(undefined, TWO)]
     const theirs = thief.phone.secret()
     // The thief starts it, and the victim's browser goes there and back.
-    const start = await victim.phone.open("github", { redirect_url: APP_LINK, code_challenge: theirs.challenge }, true, { "sec-fetch-site": "cross-site" })
+    const start = await victim.phone.open(ONE, { redirect_url: APP_LINK, code_challenge: theirs.challenge }, true, { "sec-fetch-site": "cross-site" })
     const person = { id: newId(), email: newEmail() }
     const back = await victim.phone.browser.visit(app.providers.approve(start.headers.get("location")!, person))
     const code = new URL(back.headers.get("location")!).searchParams.get("code")
     // Only the victim's app gets the code, and it never made that challenge.
     expect(codeOf(await link(victim.phone, code, victim.phone.secret().verifier))).toBe("invalid_code")
-    for (const one of [thief, victim]) expect((await one.phone.user()).providers).toEqual(["google"])
+    for (const one of [thief, victim]) expect((await one.phone.user()).providers).toEqual([TWO])
   })
 
   test("a code for linking signs nobody in, and one for signing in links nothing", async () => {
-    const { phone } = await signedIn()
+    need(TWO)
+    const { phone } = await signedIn(undefined, TWO)
     const known = { id: newId(), email: newEmail() }
-    const other = await signedIn()
-    const first = await other.phone.through("github", known, { link: true })
+    const other = await signedIn(undefined, TWO)
+    const first = await other.phone.through(ONE, known, { link: true })
     expect(codeOf(await trade(app.phone(), first.code, first.verifier))).toBe("invalid_code")
-    expect(codeOf(await link(other.phone, first.code, first.verifier, "google"))).toBe("invalid_code")
+    expect(codeOf(await link(other.phone, first.code, first.verifier, TWO))).toBe("invalid_code")
     expect(codeOf(await link(app.phone(), first.code, first.verifier))).toBe("signed_out")
     expect(codeOf(await link(other.phone, first.code, first.verifier))).toBe(200)
-    const second = await phone.through("github", { id: newId(), email: newEmail() })
+    const second = await phone.through(ONE, { id: newId(), email: newEmail() })
     expect(codeOf(await link(phone, second.code, second.verifier))).toBe("invalid_code")
     // Theirs already, and a sign-in from ten minutes ago.
-    const third = await phone.through("github", known, { link: true })
+    const third = await phone.through(ONE, known, { link: true })
     expect(codeOf(await link(phone, third.code, third.verifier))).toBe("already_linked")
     await app.age(other.id, 660)
-    const fourth = await other.phone.through("github", known, { link: true })
+    const fourth = await other.phone.through(ONE, known, { link: true })
     expect(codeOf(await link(other.phone, fourth.code, fourth.verifier))).toBe("sign_in_again")
     // The way for pages needs the browser's cookie, which an app's browser has not.
-    expect(codeOf(await phone.post("/auth/providers/github", { redirect_url: "/" }))).toBe("invalid_request")
-    expect(codeOf(await (await app.member()).browser.post("/auth/providers/github/finish", { code: first.code, code_verifier: first.verifier }))).toBe("invalid_request")
+    expect(codeOf(await phone.post(`/auth/providers/${ONE}`, { redirect_url: "/" }))).toBe("invalid_request")
+    expect(codeOf(await (await app.member()).browser.post(`/auth/providers/${ONE}/finish`, { code: first.code, code_verifier: first.verifier }))).toBe("invalid_request")
   })
 })
 
 test("a visit for an app leaves a page's own visit alone, and only a browser makes one", async () => {
   const phone = app.phone()
-  const { url } = await phone.browser.leave("google")
+  const { url } = await phone.browser.leave(ANY)
   // Any site could make this happen in the meantime.
-  const theirs = await phone.open("google", { redirect_url: APP_LINK, code_challenge: phone.secret().challenge }, false, { "sec-fetch-site": "cross-site" })
+  const theirs = await phone.open(ANY, { redirect_url: APP_LINK, code_challenge: phone.secret().challenge }, false, { "sec-fetch-site": "cross-site" })
   expect((await phone.browser.visit(app.providers.approve(theirs.headers.get("location")!, { id: newId(), email: newEmail() }))).headers.get("location")).toStartWith(`${APP_LINK}?code=`)
   const email = newEmail()
   await phone.browser.visit(app.providers.approve(url, { id: newId(), email }))
   expect((await phone.browser.user()).email).toBe(email)
   const query = new URLSearchParams({ redirect_url: APP_LINK, code_challenge: phone.secret().challenge })
-  for (const path of [`/auth/sign-in/google?${query}`, `/auth/providers/google?${query}`, "/auth/sign-in/google/callback?state=x"]) expect(codeOf(await phone.get(path))).toBe("invalid_request")
+  for (const path of [`/auth/sign-in/${ANY}?${query}`, `/auth/providers/${ANY}?${query}`, `/auth/sign-in/${ANY}/callback?state=x`]) expect(codeOf(await phone.get(path))).toBe("invalid_request")
 })
 
 test.skipIf(onlyRunning)("a dangerous or careless app address stops the server", async () => {
@@ -321,5 +325,5 @@ test.skipIf(onlyRunning)("a dangerous or careless app address stops the server",
   expect((await tryToStart({ ...https, AUTH_APP_URLS: "https://phone.example.com/a" })).code).toBeNull()
   const none = await startApp({ AUTH_APP_URLS: undefined })
   const phone = none.phone()
-  expect(codeOf(await phone.open("google", { redirect_url: APP_LINK, code_challenge: phone.secret().challenge }))).toBe("invalid_request")
+  expect(codeOf(await phone.open(ANY, { redirect_url: APP_LINK, code_challenge: phone.secret().challenge }))).toBe("invalid_request")
 })

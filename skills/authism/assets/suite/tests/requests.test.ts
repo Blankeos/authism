@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test"
+import { expect, test } from "../lib/check"
 import { PASSWORD, newEmail, newId, now, startApp } from "../lib/harness"
-import { PROVIDERS } from "../lib/providers"
+import { ANY, ONE, PROVIDERS, TWO } from "../lib/providers"
 
 const app = await startApp()
 const SESSION_CHANGES: [string, string, unknown?][] = [
@@ -13,12 +13,12 @@ const SESSION_CHANGES: [string, string, unknown?][] = [
   ["POST", "/auth/password", { password: PASSWORD }],
   ["POST", "/auth/email", { email: "x@example.com" }],
   ["POST", "/auth/email/finish", { token: "x" }],
-  ["POST", "/auth/providers/google", {}],
-  ["POST", "/auth/providers/github", {}],
+  ["POST", `/auth/providers/${TWO}`, {}],
+  ["POST", `/auth/providers/${ONE}`, {}],
   ["POST", "/auth/token", {}],
   ["DELETE", "/auth/sessions"],
   ["DELETE", "/auth/sessions/x"],
-  ["DELETE", "/auth/providers/google"],
+  ["DELETE", `/auth/providers/${TWO}`],
   ["DELETE", "/auth/user"],
 ]
 
@@ -135,14 +135,16 @@ test("a field nobody asked for may hold anything, and half an emoji is no crash"
 
 test("when several things are wrong, everyone hears the same one", async () => {
   const [stranger, { browser }] = [app.browser(), await app.member()]
-  await app.through(browser, "google", { id: newId(), email: newEmail() })
+  if (ANY in PROVIDERS) await app.through(browser, ANY, { id: newId(), email: newEmail() })
   const of = async (who: typeof browser, path: string, json: object) => (await who.post(path, json)).body.error.code
   await app.db`INSERT INTO auth_limit (key, count, resets_at) VALUES (${`start_address:${stranger.address}`}, 60, ${now() + 600})`
-  expect(await of(stranger, "/auth/providers/google", {})).toBe("signed_out")
-  expect(await of(stranger, "/auth/providers/google", { redirect_url: 1 })).toBe("invalid_request")
+  if (ANY in PROVIDERS) {
+    expect(await of(stranger, `/auth/providers/${ANY}`, {})).toBe("signed_out")
+    expect(await of(stranger, `/auth/providers/${ANY}`, { redirect_url: 1 })).toBe("invalid_request")
+  }
   expect(await of(stranger, "/auth/email", { email: "ana" })).toBe("signed_out")
   expect(await of(stranger, "/auth/sign-up/finish", { token: "x", password: "x" })).toBe("invalid_token")
-  expect(await of(browser, "/auth/password", { password: "x" })).toBe("confirm_email")
+  if (ANY in PROVIDERS) expect(await of(browser, "/auth/password", { password: "x" })).toBe("confirm_email")
 })
 
 test("odd cookies and paths are refused, never a crash", async () => {
@@ -163,8 +165,8 @@ test("what needs a session says signed_out without one", async () => {
   for (const [method, path, json] of [
     ["GET", "/auth/sessions"], ["DELETE", "/auth/sessions"], ["DELETE", "/auth/sessions/x"],
     ["POST", "/auth/password", { password: PASSWORD }], ["POST", "/auth/email", { email: newEmail() }],
-    ["POST", "/auth/email/finish", { token }], ["DELETE", "/auth/user"], ["DELETE", "/auth/providers/google"],
-    ["POST", "/auth/providers/google", {}], ["POST", "/auth/token", {}],
+    ["POST", "/auth/email/finish", { token }], ["DELETE", "/auth/user"], ["POST", "/auth/token", {}],
+    ...(ANY in PROVIDERS ? [["DELETE", `/auth/providers/${ANY}`], ["POST", `/auth/providers/${ANY}`, {}]] : []),
   ] as [string, string, unknown?][]) {
     const answer = await browser.send(method, path, json === undefined ? {} : { json })
     expect([path, answer.status, answer.body.error.code]).toEqual([path, 401, "signed_out"])
