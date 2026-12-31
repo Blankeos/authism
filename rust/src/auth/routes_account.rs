@@ -16,8 +16,6 @@ use super::{
     links::{self, Purpose},
     mail::News,
     ok,
-    provider_list::PROVIDERS,
-    providers,
     refusal::Refusal,
     sessions::{self, Fresh, SignedIn, session_json, user_json},
     visit::{Cookie, Fields, Text, Visit},
@@ -26,11 +24,13 @@ use super::{
 
 pub async fn methods(visit: Visit) -> Answer {
     let auth = visit.auth();
-    let mut methods = json!({ "confirm_email": auth.settings.confirm_email, "mail": auth.mailer.is_some() });
-    for provider in PROVIDERS {
-        methods[provider.name] = auth.settings.client(provider.name).is_some().into();
-    }
-    Ok(Json(methods))
+    let clients = auth.settings.clients.iter();
+    let providers: Vec<_> = clients.map(|one| json!({ "id": one.name, "name": one.provider.name })).collect();
+    Ok(Json(json!({
+        "confirm_email": auth.settings.confirm_email,
+        "mail": auth.mailer.is_some(),
+        "providers": providers,
+    })))
 }
 
 pub async fn session(visit: Visit) -> Answer {
@@ -83,12 +83,13 @@ pub struct NewPassword {
 
 pub async fn change_password(Fields(typed): Fields<NewPassword>, Fresh(person): Fresh, visit: Visit) -> Answer {
     let auth = visit.auth();
+    let email = person.user.email.clone().ok_or(Refusal::NoEmail)?;
     // A session from before confirmation was turned on must not get a new one this way.
-    if auth.settings.confirm_email && person.user.email_confirmed_at.is_none() {
-        auth.mail_confirm(&visit.address(), person.user).await;
+    if auth.must_prove(&person.user) {
+        auth.mail_confirm(&visit.address(), &email, person.user.id).await;
         return Err(Refusal::ConfirmEmail);
     }
-    words::check_password(&typed.password.0, &person.user.email)?;
+    words::check_password(&typed.password.0, &email)?;
     let hash = auth.passwords.hash(&typed.password.0).await?;
 
     let (mut tx, user) = sessions::begin_change(&visit, &person).await?;
@@ -137,16 +138,20 @@ pub async fn finish_change_email(Fields(typed): Fields<Token>, person: SignedIn,
 
     let (mut tx, before) = sessions::begin_change(&visit, &person).await?;
     links::use_up(&mut tx, token, Purpose::ChangeEmail).await?;
-    let user: User =
-        sqlx::query_as("UPDATE auth_user SET email = $1, email_confirmed_at = $2 WHERE id = $3 RETURNING *")
-            .bind(&link.email)
-            .bind(now())
-            .bind(&before.id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db::or_taken(Refusal::EmailTaken))?;
+    // The first address of an account was nobody else's before. Any other one leaves things as they were.
+    let from_mail = if before.email.is_none() { 1 } else { before.from_mail };
+    let user: User = sqlx::query_as(
+        "UPDATE auth_user SET email = $1, email_confirmed_at = $2, from_mail = $3 WHERE id = $4 RETURNING *",
+    )
+    .bind(&link.email)
+    .bind(now())
+    .bind(from_mail)
+    .bind(&before.id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db::or_taken(Refusal::EmailTaken))?;
     sessions::end_all(&mut tx, &user.id).await?;
-    links::delete_all(&mut tx, &user.id).await?;
+    links::delete_but_owners(&mut tx, &user).await?;
     let answer = sessions::sign_in(tx, &visit, &user).await?;
     auth.notify(&before, News::EmailChanged);
     Ok(answer)
@@ -164,11 +169,11 @@ pub async fn delete_user(Fresh(person): Fresh, visit: Visit) -> Answer {
 
 pub async fn unlink(Fresh(person): Fresh, visit: Visit, name: Result<Path<String>, PathRejection>) -> Answer {
     let auth = visit.auth();
-    let provider = name.ok().and_then(|Path(name)| providers::named(&name)).ok_or(Refusal::NotFound)?;
+    let name = name.ok().map(|Path(name)| name).filter(|name| !name.contains('\0')).ok_or(Refusal::NotFound)?;
     let (mut tx, user) = sessions::begin_change(&visit, &person).await?;
     let gone = sqlx::query("DELETE FROM auth_identity WHERE user_id = $1 AND provider = $2")
         .bind(&user.id)
-        .bind(provider.name)
+        .bind(&name)
         .execute(&mut *tx)
         .await?;
     if gone.rows_affected() == 0 {
@@ -176,14 +181,15 @@ pub async fn unlink(Fresh(person): Fresh, visit: Visit, name: Result<Path<String
     }
     // Counted here, with the row locked: two of these at once can't both see the other one's.
     let left = db::linked(&mut tx, &user.id).await?;
-    if user.password_hash.is_none() && !left.iter().any(|name| auth.settings.client(name).is_some()) {
+    if user.password_hash.is_none() && !left.iter().any(|other| auth.settings.client(other).is_some()) {
         return Err(Refusal::LastWayIn);
     }
-    // Whoever linked it may still be signed in, and would link it again.
+    // Whoever linked it may still be signed in, and would link it again. Or it would link itself.
+    sqlx::query("UPDATE auth_user SET auto_link = 0 WHERE id = $1").bind(&user.id).execute(&mut *tx).await?;
     sessions::end_others(&mut tx, &person.session).await?;
     links::delete_but_owners(&mut tx, &user).await?;
     tx.commit().await?;
-    auth.notify(&user, News::Unlinked(provider));
+    auth.notify(&user, News::Unlinked(auth.settings.label(&name)));
     Ok(ok())
 }
 

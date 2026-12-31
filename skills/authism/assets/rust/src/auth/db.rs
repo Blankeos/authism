@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sqlx::{Any, AnyConnection, AnyPool, Executor, FromRow, Transaction, any::AnyPoolOptions};
 
-use super::refusal::Refusal;
+use super::{refusal::Refusal, secrets};
 
 pub struct Db {
     pool: AnyPool,
@@ -17,11 +17,39 @@ pub struct Db {
 #[derive(FromRow)]
 pub struct User {
     pub id: String,
-    pub email: String,
+    /// `None` when they came with a provider that proves no email.
+    pub email: Option<String>,
     pub email_confirmed_at: Option<i64>,
+    /// 1 once a mailed link made the account or took it back. Until then someone else may have been first.
+    pub from_mail: i64,
+    /// 0 once a provider was taken out: none may link itself any more.
+    pub auto_link: i64,
     pub name: Option<String>,
+    pub picture: Option<String>,
     pub password_hash: Option<String>,
     pub created_at: i64,
+}
+
+impl User {
+    /// A new one, that only has an address or a way in at a provider so far.
+    pub fn new(email: Option<String>) -> Self {
+        User {
+            id: secrets::new_id(),
+            email,
+            email_confirmed_at: None,
+            from_mail: 0,
+            auto_link: 1,
+            name: None,
+            picture: None,
+            password_hash: None,
+            created_at: now(),
+        }
+    }
+
+    /// Whether the address is only what somebody typed. Without one there is nothing to prove.
+    pub fn is_unproven(&self) -> bool {
+        self.email.is_some() && self.email_confirmed_at.is_none()
+    }
 }
 
 impl Db {
@@ -112,6 +140,13 @@ pub async fn linked(db: &mut AnyConnection, user_id: &str) -> Result<Vec<String>
         .bind(user_id)
         .fetch_all(db)
         .await
+}
+
+/// Takes every provider out of an account, and says which.
+pub async fn unlink_all(db: &mut AnyConnection, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    let linked = linked(db, user_id).await?;
+    sqlx::query("DELETE FROM auth_identity WHERE user_id = $1").bind(user_id).execute(db).await?;
+    Ok(linked)
 }
 
 /// Whether a unique key refused this: someone else came first with the same email or identity.

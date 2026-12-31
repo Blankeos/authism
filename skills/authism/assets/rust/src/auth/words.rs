@@ -2,6 +2,8 @@
 
 use std::{collections::HashSet, sync::LazyLock};
 
+use url::Url;
+
 use super::refusal::Refusal;
 
 static COMMON: LazyLock<HashSet<&str>> = LazyLock::new(|| include_str!("common-passwords.txt").lines().collect());
@@ -51,12 +53,20 @@ pub fn name(typed: Option<&str>) -> Result<Option<String>, Refusal> {
     Ok(Some(name.to_owned()))
 }
 
-/// A name from Google or GitHub: made to fit instead of refused.
+/// A name from a provider: made to fit instead of refused.
 pub fn provider_name(given: &str) -> Option<String> {
     let clean: String = given.chars().filter(|c| !c.is_control()).collect();
     let cut: String = clean.trim().chars().take(100).collect();
     let name = cut.trim_end();
     (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// A picture's address, when it is safe to put in an `<img>`.
+pub fn picture(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    let fine =
+        address.len() <= 2048 && url.scheme() == "https" && url.username().is_empty() && url.password().is_none();
+    fine.then(|| url.into())
 }
 
 /// Whether a path stays in this app. `//evil.example` and `/\evil.example` don't.

@@ -20,9 +20,11 @@ pub struct Signer {
 
 impl Signer {
     pub fn new(token: &settings::Token, issuer: &str) -> Result<Self, String> {
-        let key = Ed25519KeyPair::from_seed_unchecked(&token.seed).map_err(|_| "AUTH_TOKEN_KEY can't be used as a key")?;
+        let key =
+            Ed25519KeyPair::from_seed_unchecked(&token.seed).map_err(|_| "AUTH_TOKEN_KEY can't be used as a key")?;
         let x = BASE64_URL_SAFE_NO_PAD.encode(key.public_key());
-        let kid = BASE64_URL_SAFE_NO_PAD.encode(secrets::sha256(&format!(r#"{{"crv":"Ed25519","kty":"OKP","x":"{x}"}}"#)));
+        let kid =
+            BASE64_URL_SAFE_NO_PAD.encode(secrets::sha256(&format!(r#"{{"crv":"Ed25519","kty":"OKP","x":"{x}"}}"#)));
         Ok(Signer { key, x, kid, issuer: issuer.to_owned(), audience: token.audience.clone() })
     }
 
@@ -34,8 +36,7 @@ impl Signer {
         let claims = json!({
             "iss": self.issuer, "aud": self.audience, "sub": user_id, "sid": session_id, "iat": now, "exp": expires_at,
         });
-        let part = |value: Value| BASE64_URL_SAFE_NO_PAD.encode(value.to_string());
-        let signed = format!("{}.{}", part(head), part(claims));
+        let signed = unsigned(head, claims);
         let signature = BASE64_URL_SAFE_NO_PAD.encode(self.key.sign(signed.as_bytes()));
         (format!("{signed}.{signature}"), expires_at)
     }
@@ -43,4 +44,10 @@ impl Signer {
     pub fn public_keys(&self) -> Value {
         json!({ "keys": [{ "kty": "OKP", "crv": "Ed25519", "x": self.x, "kid": self.kid, "alg": "EdDSA", "use": "sig" }] })
     }
+}
+
+/// The first two parts of a JWT: what gets signed.
+pub fn unsigned(head: Value, claims: Value) -> String {
+    let part = |value: Value| BASE64_URL_SAFE_NO_PAD.encode(value.to_string());
+    format!("{}.{}", part(head), part(claims))
 }

@@ -9,7 +9,7 @@ mod limits;
 mod links;
 mod mail;
 mod password;
-mod provider_list;
+mod provider_data;
 mod providers;
 mod refusal;
 mod routes_account;
@@ -110,6 +110,13 @@ pub async fn make_tables(sqlite: &'static str, postgres: &'static str) -> Result
     made.map_err(|error| format!("The tables in DATABASE_URL: {error}"))
 }
 
+impl Auth {
+    /// Whether they have to confirm their email before they get a session.
+    fn must_prove(&self, user: &db::User) -> bool {
+        self.settings.confirm_email && user.is_unproven()
+    }
+}
+
 type Answer = Result<Json<Value>, Refusal>;
 
 fn ok() -> Json<Value> {
@@ -147,7 +154,8 @@ pub fn routes<S: Clone + Send + Sync + 'static>(auth: Auth) -> Router<S> {
         .nest("/auth", inside)
         .route("/auth/", any(not_found)) // `nest` leaves this one out
         .layer(from_fn(visit::read_body))
-        .layer(from_fn_with_state(auth, guard))
+        .layer(from_fn_with_state(auth.clone(), guard))
+        .layer(from_fn_with_state(auth, providers::form_back)) // outside the guard: it comes from another site
         .layer(map_response(never_stored))
 }
 

@@ -11,10 +11,7 @@ use std::{
 use axum::{
     body::{Body, Bytes, to_bytes},
     extract::{ConnectInfo, FromRequestParts, Request, State},
-    http::{
-        HeaderMap, HeaderName, HeaderValue, Method, header,
-        request::Parts,
-    },
+    http::{HeaderMap, HeaderName, HeaderValue, Method, header, request::Parts},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -158,6 +155,13 @@ pub async fn guard(State(auth): State<Auth>, mut request: Request, next: Next) -
     response
 }
 
+/// At most 16 KiB, and not for ever.
+pub async fn small_body(body: Body) -> Result<Bytes, Refusal> {
+    let body = timeout(LONGEST_WAIT, to_bytes(body, MOST_BYTES)).await.map_err(|_| Refusal::InvalidRequest)?;
+    // An error here is a body that is too long, or a browser that went away and won't see the answer.
+    body.map_err(|_| Refusal::TooLarge)
+}
+
 /// Only around `/auth`: a body must be a small JSON object, also where no field is asked for.
 pub async fn read_body(request: Request, next: Next) -> Response {
     if !changes_something(request.method()) {
@@ -172,9 +176,7 @@ pub async fn read_body(request: Request, next: Next) -> Response {
 }
 
 async fn fields_in(headers: &HeaderMap, body: Body) -> Result<String, Refusal> {
-    // An error here is a body that is too long, or a browser that went away and won't see the answer.
-    let body: Result<Bytes, _> =
-        timeout(LONGEST_WAIT, to_bytes(body, MOST_BYTES)).await.map_err(|_| Refusal::InvalidRequest)?;
+    let body = small_body(body).await;
     if body.as_ref().is_ok_and(Bytes::is_empty) {
         return Ok("{}".into());
     }
@@ -182,8 +184,7 @@ async fn fields_in(headers: &HeaderMap, body: Body) -> Result<String, Refusal> {
     if !kind.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("application/json") {
         return Err(Refusal::NotJson);
     }
-    let body = body.map_err(|_| Refusal::TooLarge)?;
-    let body = String::from_utf8(body.into()).map_err(|_| Refusal::InvalidRequest)?;
+    let body = String::from_utf8(body?.into()).map_err(|_| Refusal::InvalidRequest)?;
     let _: HashMap<String, IgnoredAny> = serde_json::from_str(&body).map_err(|_| Refusal::InvalidRequest)?;
     Ok(body)
 }
@@ -262,8 +263,5 @@ fn client_ip(own: IpAddr, headers: &HeaderMap, proxies: usize) -> IpAddr {
     let forwarded: Vec<&[u8]> =
         headers.get_all(X_FORWARDED_FOR).iter().flat_map(|line| line.as_bytes().split(|b| *b == b',')).collect();
     let claimed = proxies.checked_sub(1).and_then(|n| forwarded.iter().rev().nth(n));
-    claimed
-        .and_then(|value| std::str::from_utf8(value).ok()?.trim().parse().ok())
-        .unwrap_or(own)
-        .to_canonical()
+    claimed.and_then(|value| std::str::from_utf8(value).ok()?.trim().parse().ok()).unwrap_or(own).to_canonical()
 }

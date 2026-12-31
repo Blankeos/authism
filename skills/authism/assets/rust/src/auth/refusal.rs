@@ -28,6 +28,7 @@ pub enum Refusal {
     MethodOff,
     EmailTaken,
     LastWayIn,
+    NoEmail,
     TooLarge,
     NotJson,
     /// With the seconds to wait.
@@ -40,7 +41,9 @@ impl Refusal {
     fn parts(&self) -> (StatusCode, &'static str, &'static str) {
         use Refusal::*;
         let (status, code, message) = match self {
-            InvalidRequest => (400, "invalid_request", "That request is missing something, or has something odd in it."),
+            InvalidRequest => {
+                (400, "invalid_request", "That request is missing something, or has something odd in it.")
+            }
             InvalidEmail => (400, "invalid_email", "That doesn't look like an email address."),
             WeakPassword(why) => (400, "weak_password", *why),
             InvalidToken => (400, "invalid_token", "That link is old or was already used. Ask for a new one."),
@@ -53,6 +56,7 @@ impl Refusal {
             MethodOff => (404, "method_off", "That isn't turned on here."),
             EmailTaken => (409, "email_taken", "That address already has an account."),
             LastWayIn => (409, "last_way_in", "That is your only way to sign in. Add another one first."),
+            NoEmail => (409, "no_email", "Add an email first. A password needs one to go with it."),
             TooLarge => (413, "too_large", "That request is too big."),
             NotJson => (415, "not_json", "Send that as application/json."),
             TooManyRequests(_) => (429, "too_many_requests", "Too many tries. Wait a little."),

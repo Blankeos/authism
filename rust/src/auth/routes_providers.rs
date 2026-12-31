@@ -1,28 +1,28 @@
-//! Signing in with a provider, like Google or GitHub, and linking them to an account.
+//! Going to a provider, coming back, and deciding whose account that is.
 
 use axum::{
     Json,
-    extract::{Path, RawQuery, rejection::PathRejection},
-    http::{StatusCode, header::LOCATION},
+    extract::{Path, RawQuery, Request, State, rejection::PathRejection},
+    http::{Method, StatusCode, header::LOCATION},
+    middleware::Next,
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{AnyConnection, FromRow};
 use url::form_urlencoded;
 
 use super::{
-    Answer,
+    Answer, Auth,
     db::{self, User, now},
     limits,
     mail::News,
-    provider_list::Provider,
-    providers::{self, Client, Person, Trade, with_error},
+    providers::{Client, Email, Person, Trade},
     refusal::Refusal,
     routes_email::create_user,
-    secrets,
-    sessions,
-    visit::{Cookie, Fields, Text, Visit},
+    secrets, sessions,
+    settings::is_provider,
+    visit::{Cookie, Fields, Text, Visit, small_body},
     words,
 };
 
@@ -55,13 +55,15 @@ pub async fn start(name: Name, Fields(asked): Fields<Start>, visit: Visit) -> An
     limits::count_start(auth.db.pool(), &visit.address()).await?;
 
     let [state, browser, nonce, verifier] = std::array::from_fn(|_| secrets::new_secret());
+    let url = client.authorize_url(&auth.http, &state, &verifier, &nonce).await;
+    let url = url.map_err(|why| Refusal::Internal(format!("{}: {why}", client.name)))?;
     sqlx::query(
         "INSERT INTO auth_flow (state_hash, browser_hash, provider, verifier, nonce, return_to, user_id, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(secrets::hash(&state))
     .bind(secrets::hash(&browser))
-    .bind(client.provider.name)
+    .bind(&client.name)
     .bind(&verifier)
     .bind(&nonce)
     .bind(return_to)
@@ -70,7 +72,6 @@ pub async fn start(name: Name, Fields(asked): Fields<Start>, visit: Visit) -> An
     .execute(auth.db.pool())
     .await?;
     visit.set_cookie(Cookie::Flow, &browser, FLOW_SECONDS);
-    let url = client.authorize_url(&callback_url(&visit, client.provider), &state, &verifier, &nonce);
     Ok(Json(json!({ "url": url })))
 }
 
@@ -88,7 +89,6 @@ enum Trouble {
     Expired,
     Cancelled,
     Failed,
-    NotVerified,
     AccountExists,
     AlreadyLinked,
     ConfirmEmail,
@@ -100,7 +100,6 @@ impl Trouble {
             Trouble::Expired => "sign_in_expired",
             Trouble::Cancelled => "sign_in_cancelled",
             Trouble::Failed => "sign_in_failed",
-            Trouble::NotVerified => "email_not_verified",
             Trouble::AccountExists => "account_exists",
             Trouble::AlreadyLinked => "already_linked",
             Trouble::ConfirmEmail => "confirm_email",
@@ -128,11 +127,11 @@ pub async fn callback(name: Name, RawQuery(query): RawQuery, visit: Visit) -> Re
     let query = |key: &str| {
         form_urlencoded::parse(query.as_bytes()).find(|(name, _)| name == key).map(|(_, value)| value.into_owned())
     };
-    let flow = take_flow(&visit, client.provider, query("state")).await;
+    let flow = take_flow(&visit, &client.name, query("state")).await;
     visit.clear_cookie(Cookie::Flow);
     let to = match flow {
         Err(trouble) => with_error("/sign-in", trouble.code()),
-        Ok(flow) => match come_back(&visit, client, &flow, query("error"), query("code")).await {
+        Ok(flow) => match come_back(&visit, client, &flow, &query).await {
             Ok(()) => flow.return_to,
             Err(trouble) if flow.user_id.is_some() => with_error(&flow.return_to, trouble.code()),
             Err(trouble) => with_error("/sign-in", trouble.code()),
@@ -143,7 +142,7 @@ pub async fn callback(name: Name, RawQuery(query): RawQuery, visit: Visit) -> Re
 
 /// Uses the flow up, but only for the browser that started it: a callback link made by someone else
 /// opens nothing, and doesn't disturb them either.
-async fn take_flow(visit: &Visit, provider: &'static Provider, state: Option<String>) -> Result<Flow, Trouble> {
+async fn take_flow(visit: &Visit, provider: &str, state: Option<String>) -> Result<Flow, Trouble> {
     let (Some(state), Some(browser)) = (state, visit.cookie(Cookie::Flow)) else { return Err(Trouble::Expired) };
     sqlx::query_as(
         "DELETE FROM auth_flow WHERE state_hash = $1 AND browser_hash = $2 AND provider = $3 AND expires_at > $4
@@ -151,7 +150,7 @@ async fn take_flow(visit: &Visit, provider: &'static Provider, state: Option<Str
     )
     .bind(secrets::hash(&state))
     .bind(secrets::hash(browser))
-    .bind(provider.name)
+    .bind(provider)
     .bind(now())
     .fetch_optional(visit.auth().db.pool())
     .await?
@@ -162,87 +161,141 @@ async fn come_back(
     visit: &Visit,
     client: &Client,
     flow: &Flow,
-    error: Option<String>,
-    code: Option<String>,
+    query: impl Fn(&str) -> Option<String>,
 ) -> Result<(), Trouble> {
-    if let Some(error) = error {
+    if let Some(error) = query("error") {
         return Err(if error == "access_denied" { Trouble::Cancelled } else { Trouble::Failed });
     }
-    let code = code.ok_or(Trouble::Failed)?;
-    let provider = client.provider;
-    let trade = Trade {
-        code: &code,
-        redirect_uri: &callback_url(visit, provider),
-        verifier: &flow.verifier,
-        nonce: &flow.nonce,
-    };
+    let code = query("code").filter(|code| !code.is_empty()).ok_or(Trouble::Failed)?;
+    let extras = client.provider.callback.iter();
+    let extras = extras.map(|field| (field.clone(), query(field).unwrap_or_default().into())).collect();
+    let trade = Trade { code: &code, verifier: &flow.verifier, nonce: &flow.nonce, extras };
     let person = client.who(&visit.auth().http, trade).await;
-    let person = person.map_err(|why| Refusal::Internal(format!("{}: {why}", provider.label)))?;
-    match &flow.user_id {
-        Some(user_id) => link(visit, provider, &person, user_id).await,
-        None => sign_in(visit, provider, person).await,
+    let person = person.map_err(|why| Refusal::Internal(format!("{}: {why}", client.name)))?;
+    if let Some(user_id) = &flow.user_id {
+        return link(visit, client, &person, user_id).await;
+    }
+    match come_in(visit, client, &person).await {
+        // Two first visits at the same moment: the other one was quicker, and this person is known by now.
+        Err(Trouble::AccountExists) if is_known(visit, client, &person).await? => come_in(visit, client, &person).await,
+        other => other,
     }
 }
 
-async fn sign_in(visit: &Visit, provider: &'static Provider, person: Person) -> Result<(), Trouble> {
+/// Known by the provider's permanent id. Someone new whose email has an account comes into that one only
+/// when both sides are proven: the account's address, and the provider's word for it.
+async fn come_in(visit: &Visit, client: &Client, person: &Person) -> Result<(), Trouble> {
     let auth = visit.auth();
     let mut tx = auth.db.begin().await?;
-    if let Some(user_id) = owner(&mut tx, provider, &person.id).await? {
+    if let Some(user_id) = owner(&mut tx, &client.name, &person.id).await? {
         // Lock the row, then look again: an unlink or a reset may have come in between.
         let user = db::lock_user(&mut tx, &user_id).await?.ok_or(Trouble::Failed)?;
-        if owner(&mut tx, provider, &person.id).await? != Some(user_id) {
+        if owner(&mut tx, &client.name, &person.id).await? != Some(user_id) {
             return Err(Trouble::Failed);
         }
-        if auth.settings.confirm_email && user.email_confirmed_at.is_none() {
+        if auth.must_prove(&user) {
             drop(tx);
-            auth.mail_confirm(&visit.address(), user).await;
+            if let Some(email) = &user.email {
+                auth.mail_confirm(&visit.address(), email, user.id).await;
+            }
             return Err(Trouble::ConfirmEmail);
         }
         let _ = sessions::sign_in(tx, visit, &user).await?;
         return Ok(());
     }
 
-    let email = person.email.ok_or(Trouble::NotVerified)?;
-    let now = now();
-    let user =
-        User { id: secrets::new_id(), email, email_confirmed_at: Some(now), name: person.name, password_hash: None, created_at: now };
-    // The unique keys decide, also when two of these come at once.
-    create_user(&mut tx, &user).await.map_err(|error| taken_or(error, Trouble::AccountExists))?;
-    add_identity(&mut tx, provider, &person.id, &user.id).await.map_err(|error| taken_or(error, Trouble::AccountExists))?;
+    let proven = match &person.email {
+        Email::Proven(email) => Some(email.clone()),
+        // Not kept: it would take the place of whoever it belongs to.
+        Email::Claimed(email) if has_account(&mut tx, email).await? => return Err(Trouble::AccountExists),
+        Email::Claimed(_) | Email::Missing => None,
+    };
+    let joined = match &proven {
+        Some(email) if auth.settings.link_by_email => open_account(&mut tx, email).await?,
+        _ => None,
+    };
+    let is_joining = joined.is_some();
+    let user = match joined {
+        Some(user) => user,
+        None => {
+            let user = User {
+                email_confirmed_at: proven.as_ref().map(|_| now()),
+                name: person.name.clone(),
+                picture: person.picture.clone(),
+                ..User::new(proven)
+            };
+            // The unique email decides, also when two of these come at once.
+            create_user(&mut tx, &user).await.map_err(|error| taken_or(error, Trouble::AccountExists))?;
+            user
+        }
+    };
+    // Refused as well when this user has another account at the same provider.
+    let added = add_identity(&mut tx, &client.name, &person.id, &user.id).await;
+    added.map_err(|error| taken_or(error, Trouble::AccountExists))?;
+    let mut others = db::linked(&mut tx, &user.id).await?;
+    others.retain(|other| *other != client.name);
     let _ = sessions::sign_in(tx, visit, &user).await?;
+    if is_joining {
+        let others = others.iter().map(|other| auth.settings.label(other)).collect();
+        auth.notify(&user, News::LinkedByEmail { provider: client.provider.name.clone(), others });
+    }
     Ok(())
 }
 
-async fn link(visit: &Visit, provider: &'static Provider, person: &Person, user_id: &str) -> Result<(), Trouble> {
+/// The account a proven email opens. One write, so that it is still true while we hold the row.
+async fn open_account(db: &mut AnyConnection, email: &str) -> Result<Option<User>, sqlx::Error> {
+    sqlx::query_as(
+        "UPDATE auth_user SET updated_at = $1
+         WHERE email = $2 AND email_confirmed_at IS NOT NULL AND auto_link = 1 RETURNING *",
+    )
+    .bind(now())
+    .bind(email)
+    .fetch_optional(db)
+    .await
+}
+
+async fn has_account(db: &mut AnyConnection, email: &str) -> Result<bool, sqlx::Error> {
+    let id: Option<String> =
+        sqlx::query_scalar("SELECT id FROM auth_user WHERE email = $1").bind(email).fetch_optional(db).await?;
+    Ok(id.is_some())
+}
+
+async fn link(visit: &Visit, client: &Client, person: &Person, user_id: &str) -> Result<(), Trouble> {
     let signed_in = sessions::find(visit).await?.filter(|one| one.user.id == user_id).ok_or(Trouble::Expired)?;
     let (mut tx, user) = match sessions::begin_change(visit, &signed_in).await {
         Err(Refusal::SignedOut) => return Err(Trouble::Expired),
         other => other?,
     };
-    match owner(&mut tx, provider, &person.id).await? {
+    match owner(&mut tx, &client.name, &person.id).await? {
         Some(id) if id == user.id => return Ok(()),
         Some(_) => return Err(Trouble::AlreadyLinked),
         None => {}
     }
     // Refused as well when this user has another account at the same provider.
-    add_identity(&mut tx, provider, &person.id, &user.id).await.map_err(|error| taken_or(error, Trouble::AlreadyLinked))?;
+    let added = add_identity(&mut tx, &client.name, &person.id, &user.id).await;
+    added.map_err(|error| taken_or(error, Trouble::AlreadyLinked))?;
     tx.commit().await?;
-    visit.auth().notify(&user, News::Linked(provider));
+    visit.auth().notify(&user, News::Linked(client.provider.name.clone()));
     Ok(())
 }
 
-/// Whose this Google or GitHub account is. Found by its permanent id, never by an email.
-async fn owner(db: &mut AnyConnection, provider: &'static Provider, id: &str) -> Result<Option<String>, sqlx::Error> {
+async fn is_known(visit: &Visit, client: &Client, person: &Person) -> Result<bool, sqlx::Error> {
+    let mut db = visit.auth().db.pool().acquire().await?;
+    Ok(owner(&mut db, &client.name, &person.id).await?.is_some())
+}
+
+/// Whose this account at a provider is. Found by its permanent id, never by an email.
+async fn owner(db: &mut AnyConnection, provider: &str, id: &str) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar("SELECT user_id FROM auth_identity WHERE provider = $1 AND provider_user_id = $2")
-        .bind(provider.name)
+        .bind(provider)
         .bind(id)
         .fetch_optional(db)
         .await
 }
 
-async fn add_identity(db: &mut AnyConnection, provider: &'static Provider, id: &str, user_id: &str) -> Result<(), sqlx::Error> {
+async fn add_identity(db: &mut AnyConnection, provider: &str, id: &str, user_id: &str) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO auth_identity (provider, provider_user_id, user_id, created_at) VALUES ($1, $2, $3, $4)")
-        .bind(provider.name)
+        .bind(provider)
         .bind(id)
         .bind(user_id)
         .bind(now())
@@ -252,18 +305,50 @@ async fn add_identity(db: &mut AnyConnection, provider: &'static Provider, id: &
 }
 
 fn taken_or(error: sqlx::Error, answer: Trouble) -> Trouble {
-    match db::is_taken(&error) {
-        true => answer,
-        false => error.into(),
-    }
+    if db::is_taken(&error) { answer } else { error.into() }
 }
 
 /// The provider in the path, if we know it and it is set up.
 fn known(name: Name, visit: &Visit) -> Result<&Client, Refusal> {
-    let provider = name.ok().and_then(|Path(name)| providers::named(&name)).ok_or(Refusal::NotFound)?;
-    visit.auth().settings.client(provider.name).ok_or(Refusal::MethodOff)
+    let name = name.ok().map(|Path(name)| name).filter(|name| is_provider(name)).ok_or(Refusal::NotFound)?;
+    visit.auth().settings.client(&name).ok_or(Refusal::MethodOff)
 }
 
-fn callback_url(visit: &Visit, provider: &'static Provider) -> String {
-    format!("{}/auth/{}/callback", visit.auth().settings.url, provider.name)
+/// Adds `error=code` to a path in this app, before any `#`.
+fn with_error(path: &str, code: &str) -> String {
+    let (page, rest) = path.split_once('#').map_or((path, String::new()), |(page, rest)| (page, format!("#{rest}")));
+    let joint = if page.contains('?') { '&' } else { '?' };
+    format!("{page}{joint}error={code}{rest}")
+}
+
+/// Some providers come back with a form, as another site's POST. That brings no cookies, so it only turns
+/// into the usual visit, which does all the checking.
+pub async fn form_back(State(auth): State<Auth>, request: Request, next: Next) -> Response {
+    let name = request.uri().path().strip_suffix("/callback").and_then(|path| path.rsplit('/').next());
+    let client = name.and_then(|name| auth.settings.client(name)).filter(|client| client.provider.form_post);
+    let Some(client) = client.filter(|_| request.method() == Method::POST) else { return next.run(request).await };
+
+    let body = small_body(request.into_body()).await.unwrap_or_default();
+    let field = |name: &str| {
+        let value = form_urlencoded::parse(&body).find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
+        value.filter(|value| !value.is_empty())
+    };
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    for name in ["state", "code", "error"].into_iter().chain(client.provider.callback.iter().map(String::as_str)) {
+        let value = field(name).or_else(|| if name == "name" { name_in(&field("user")?) } else { None });
+        if let Some(value) = value {
+            query.append_pair(name, &value);
+        }
+    }
+    let to = format!("{}?{}", client.callback_url, query.finish());
+    (StatusCode::SEE_OTHER, [(LOCATION, to)]).into_response()
+}
+
+/// Apple tells the name only here, only the first time, inside JSON. The email beside it is unsigned, and
+/// stays out of the address.
+fn name_in(user: &str) -> Option<String> {
+    let user: Value = serde_json::from_str(user).ok()?;
+    let parts = ["firstName", "lastName"].map(|part| user["name"][part].as_str());
+    let name: Vec<_> = parts.into_iter().flatten().collect();
+    Some(name.join(" ").chars().take(200).collect())
 }

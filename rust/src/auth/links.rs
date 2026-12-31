@@ -40,12 +40,7 @@ pub struct Link {
 }
 
 /// Makes a token, stores its hash, and returns the token for the mail.
-pub async fn create(
-    db: &AnyPool,
-    purpose: Purpose,
-    email: &str,
-    user_id: Option<&str>,
-) -> Result<String, sqlx::Error> {
+pub async fn create(db: &AnyPool, purpose: Purpose, email: &str, user_id: Option<&str>) -> Result<String, sqlx::Error> {
     let token = secrets::new_secret();
     let now = now();
     sqlx::query(
@@ -74,9 +69,11 @@ pub async fn look(db: &AnyPool, token: &str) -> Result<Link, Refusal> {
 }
 
 pub async fn look_for(db: &AnyPool, token: &str, purpose: Purpose) -> Result<Link, Refusal> {
-    look(db, token).await.and_then(|link| {
-        if link.purpose == purpose.as_str() { Ok(link) } else { Err(Refusal::InvalidToken) }
-    })
+    look(db, token).await.and_then(
+        |link| {
+            if link.purpose == purpose.as_str() { Ok(link) } else { Err(Refusal::InvalidToken) }
+        },
+    )
 }
 
 /// One statement decides: two requests with the same link at the same moment can't both get a row back.
@@ -102,10 +99,10 @@ pub async fn delete_all(db: &mut AnyConnection, user_id: &str) -> Result<(), sql
     Ok(())
 }
 
-/// Ends a user's links, but leaves the resets of an address nobody has proven yet. Whoever took that
-/// address could otherwise kill each link before its real owner opens it.
+/// Ends a user's links, but leaves the resets while nobody has shown this account an inbox. Whoever had
+/// the address before could otherwise kill each link before its owner opens it.
 pub async fn delete_but_owners(db: &mut AnyConnection, user: &User) -> Result<(), sqlx::Error> {
-    if user.email_confirmed_at.is_some() {
+    if user.from_mail == 1 {
         return delete_all(db, &user.id).await;
     }
     sqlx::query("DELETE FROM auth_token WHERE user_id = $1 AND purpose <> 'reset_password'")

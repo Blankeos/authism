@@ -13,7 +13,7 @@ use super::{
     mail::News,
     ok, password,
     refusal::Refusal,
-    secrets, sessions,
+    sessions,
     visit::{Cookie, Fields, Text, Visit},
     words,
 };
@@ -48,7 +48,7 @@ async fn sign_up_at_once(typed: SignUp, visit: &Visit) -> Answer {
     let hash = auth.passwords.hash(&password).await?;
 
     let mut tx = auth.db.begin().await?;
-    let user = User { id: secrets::new_id(), email, email_confirmed_at: None, name, password_hash: Some(hash), created_at: now() };
+    let user = User { name, password_hash: Some(hash), ..User::new(Some(email)) };
     create_user(&mut tx, &user).await.map_err(db::or_taken(Refusal::EmailTaken))?;
     sessions::sign_in(tx, visit, &user).await
 }
@@ -68,33 +68,35 @@ pub async fn finish_sign_up(Fields(typed): Fields<FinishSignUp>, visit: Visit) -
     let name = words::name(typed.name.as_ref().map(|name| name.0.as_str()))?;
     let hash = auth.passwords.hash(&typed.password.0).await?;
 
-    let now = now();
     let user = User {
-        id: secrets::new_id(),
-        email,
-        email_confirmed_at: Some(now),
+        email_confirmed_at: Some(now()),
+        from_mail: 1,
         name,
         password_hash: Some(hash),
-        created_at: now,
+        ..User::new(Some(email.clone()))
     };
     let mut tx = auth.db.begin().await?;
     // The user first: the unique email makes two links for one address wait for each other. The other
     // way round each would hold the row the other needs.
     create_user(&mut tx, &user).await.map_err(db::or_taken(Refusal::EmailTaken))?;
     links::use_up(&mut tx, token, Purpose::SignUp).await?;
-    links::delete_sign_ups(&mut tx, &user.email).await?;
+    links::delete_sign_ups(&mut tx, &email).await?;
     sessions::sign_in(tx, &visit, &user).await
 }
 
 pub async fn create_user(db: &mut AnyConnection, user: &User) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO auth_user (id, email, email_confirmed_at, name, password_hash, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $6)",
+        "INSERT INTO auth_user
+           (id, email, email_confirmed_at, from_mail, auto_link, name, picture, password_hash, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)",
     )
     .bind(&user.id)
     .bind(&user.email)
     .bind(user.email_confirmed_at)
+    .bind(user.from_mail)
+    .bind(user.auto_link)
     .bind(&user.name)
+    .bind(&user.picture)
     .bind(&user.password_hash)
     .bind(user.created_at)
     .execute(db)
@@ -118,24 +120,24 @@ pub async fn sign_in(Fields(typed): Fields<SignIn>, visit: Visit) -> Answer {
     if matches!(attempt, Attempt::Changed) {
         attempt = try_password(&visit, email.as_deref(), &typed.password.0).await?;
     }
-    let Attempt::Right(tx, user) = attempt else { return Err(Refusal::InvalidCredentials) };
+    let (Attempt::Right(tx, user), Some(email)) = (attempt, email) else { return Err(Refusal::InvalidCredentials) };
 
-    let answer = if auth.settings.confirm_email && user.email_confirmed_at.is_none() {
+    let answer = if auth.must_prove(&user) {
         tx.commit().await?;
         Err(Refusal::ConfirmEmail)
     } else {
         Ok(sessions::sign_in(tx, &visit, &user).await?)
     };
-    limits::forgive_sign_in(auth.db.pool(), &address, &user.email).await?;
+    limits::forgive_sign_in(auth.db.pool(), &address, &email).await?;
     if answer.is_err() {
-        auth.mail_confirm(&address, user).await;
+        auth.mail_confirm(&address, &email, user.id).await;
     }
     answer
 }
 
 enum Attempt {
     /// With a transaction that holds the user's row, so the password can't change before it ends.
-    Right(Transaction<'static, Any>, User),
+    Right(Transaction<'static, Any>, Box<User>),
     Wrong,
     /// Right a moment ago, but the stored hash is another one by now: look again.
     Changed,
@@ -162,7 +164,7 @@ async fn try_password(visit: &Visit, email: Option<&str>, typed: &str) -> Result
     .bind(stored)
     .fetch_optional(&mut *tx)
     .await?;
-    Ok(user.map_or(Attempt::Changed, |user| Attempt::Right(tx, user)))
+    Ok(user.map_or(Attempt::Changed, |user| Attempt::Right(tx, Box::new(user))))
 }
 
 #[derive(Deserialize)]
@@ -200,29 +202,31 @@ pub async fn finish_reset(Fields(typed): Fields<FinishReset>, visit: Visit) -> A
         None => None,
     };
     // The address must still be the account's: a link to an old inbox opens nothing.
-    let before = before.filter(|user| user.email == link.email).ok_or(Refusal::InvalidToken)?;
+    let before = before.filter(|user| user.email.as_ref() == Some(&link.email)).ok_or(Refusal::InvalidToken)?;
     links::use_up(&mut tx, token, Purpose::ResetPassword).await?;
+    // Nobody has shown this account an inbox yet. Whoever used it before may have been someone else, such
+    // as an earlier holder of the address, so their providers go, and none links itself again.
+    let is_first = before.from_mail == 0;
+    let unlinked = if is_first { db::unlink_all(&mut tx, &before.id).await? } else { Vec::new() };
     let user: User = sqlx::query_as(
-        "UPDATE auth_user SET password_hash = $1, email_confirmed_at = COALESCE(email_confirmed_at, $2)
-         WHERE id = $3 RETURNING *",
+        "UPDATE auth_user SET password_hash = $1, email_confirmed_at = COALESCE(email_confirmed_at, $2),
+           from_mail = 1, auto_link = $3
+         WHERE id = $4 RETURNING *",
     )
     .bind(hash)
     .bind(now())
+    .bind(if unlinked.is_empty() { before.auto_link } else { 0 })
     .bind(&before.id)
     .fetch_one(&mut *tx)
     .await?;
     sessions::end_all(&mut tx, &user.id).await?;
     links::delete_all(&mut tx, &user.id).await?;
-    if before.email_confirmed_at.is_none() {
-        // Until now this may have been someone else's account, with their own Google on it.
-        sqlx::query("DELETE FROM auth_identity WHERE user_id = $1").bind(&user.id).execute(&mut *tx).await?;
-    }
     let linked = db::linked(&mut tx, &user.id).await?;
     tx.commit().await?;
 
     visit.clear_cookie(Cookie::Session);
-    auth.notify(&user, News::PasswordReset { linked });
-    limits::forgive_reset(auth.db.pool(), &visit.address(), &user.email).await?;
+    auth.notify(&user, News::PasswordReset { linked, unlinked });
+    limits::forgive_reset(auth.db.pool(), &visit.address(), &link.email).await?;
     Ok(ok())
 }
 

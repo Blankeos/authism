@@ -27,10 +27,8 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn Error>> {
     if env::args().nth(1).as_deref() == Some("setup") {
-        let made = auth::make_tables(
-            include_str!("../../schema/sqlite.sql"),
-            include_str!("../../schema/postgres.sql"),
-        );
+        let made =
+            auth::make_tables(include_str!("../../schema/sqlite.sql"), include_str!("../../schema/postgres.sql"));
         println!("{}", if made.await? { "The tables are made." } else { "The tables are already there." });
         return Ok(());
     }
@@ -86,7 +84,8 @@ async fn page(address: Uri) -> Response {
     let Ok(content) = tokio::fs::read(format!("{PAGES}/{file}")).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let policy = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    let policy =
+        "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
     let headers = [
         (header::CONTENT_TYPE, kind),
         (header::CONTENT_SECURITY_POLICY, policy),

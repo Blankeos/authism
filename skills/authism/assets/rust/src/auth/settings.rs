@@ -2,10 +2,16 @@
 
 use std::env;
 
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use base64::{Engine, prelude::BASE64_STANDARD};
+use serde_json::{Map, Value};
+use tokio::sync::OnceCell;
 use url::{Host, Url};
 
-use super::{provider_list::PROVIDERS, providers::Client};
+use super::{
+    provider_data::{InOrder, Provider},
+    providers::Client,
+};
 
 pub struct Settings {
     pub database_url: String,
@@ -13,8 +19,10 @@ pub struct Settings {
     pub url: String,
     pub confirm_email: bool,
     pub mail: Option<Mail>,
-    /// The providers that are on.
+    /// The providers that are on, in the order of the file.
     pub clients: Vec<Client>,
+    /// Whether a provider that proves an email may open the account that has it.
+    pub link_by_email: bool,
     pub trusted_proxies: usize,
     pub token: Option<Token>,
 }
@@ -51,7 +59,12 @@ impl Settings {
         let database_url = database_url()?;
         let smtp = smtp()?;
         let given_url = get("AUTH_URL")?;
-        let clients = clients(given_url.as_deref().is_some_and(|url| url.starts_with("https:")))?;
+        let mut clients = clients(given_url.as_deref().is_some_and(|url| url.starts_with("https:")))?;
+        let link_by_email = match get("AUTH_LINK_BY_EMAIL")?.as_deref() {
+            None | Some("on") => true,
+            Some("off") => false,
+            Some(_) => return Err("AUTH_LINK_BY_EMAIL must be on or off".into()),
+        };
 
         let url = match given_url {
             Some(url) => own_url(&url)?,
@@ -62,6 +75,10 @@ impl Settings {
             }
             None => return Err("AUTH_URL is missing: where people open the app, like https://app.example.com".into()),
         };
+
+        for client in &mut clients {
+            client.callback_url = format!("{url}/auth/{}/callback", client.name);
+        }
 
         let (confirm_email, mail) = match get("AUTH_CONFIRM_EMAIL")?.as_deref().unwrap_or("on") {
             "on" if smtp.is_none() => {
@@ -75,7 +92,9 @@ impl Settings {
                 return Err("AUTH_CONFIRM_EMAIL is terminal, but SMTP_HOST is set too: choose one".into());
             }
             "terminal" if url.starts_with("https:") => {
-                return Err("AUTH_CONFIRM_EMAIL can only be terminal on your own machine, with an http: AUTH_URL".into());
+                return Err(
+                    "AUTH_CONFIRM_EMAIL can only be terminal on your own machine, with an http: AUTH_URL".into()
+                );
             }
             "terminal" => (true, Some(Mail::Terminal)),
             _ => return Err("AUTH_CONFIRM_EMAIL must be on, off or terminal".into()),
@@ -86,11 +105,25 @@ impl Settings {
             None => 0,
         };
 
-        Ok(Settings { database_url, url, confirm_email, mail, clients, trusted_proxies, token: token()? })
+        Ok(Settings {
+            database_url,
+            url,
+            confirm_email,
+            mail,
+            clients,
+            link_by_email,
+            trusted_proxies,
+            token: token()?,
+        })
     }
 
     pub fn client(&self, provider: &str) -> Option<&Client> {
-        self.clients.iter().find(|client| client.provider.name == provider)
+        self.clients.iter().find(|client| client.name == provider)
+    }
+
+    /// What people call a provider.
+    pub fn label(&self, provider: &str) -> String {
+        self.client(provider).map_or(provider, |client| &client.provider.name).to_owned()
     }
 
     pub fn is_https(&self) -> bool {
@@ -176,30 +209,143 @@ fn smtp() -> Result<Option<Smtp>, String> {
     Ok(Some(Smtp { host, port, tls, from, login }))
 }
 
+/// Whether the file has such a provider, on or off.
+pub fn is_provider(name: &str) -> bool {
+    entries().is_ok_and(|entries| entries.0.iter().any(|(known, _)| known == name))
+}
+
+fn entries() -> Result<InOrder<Value>, String> {
+    serde_json::from_str(include_str!("providers.json")).map_err(|error| format!("providers.json: {error}"))
+}
+
 fn clients(on_https: bool) -> Result<Vec<Client>, String> {
+    let pretend = pretend(on_https)?;
     let mut clients = Vec::new();
-    for provider in PROVIDERS {
-        let mut pretend = Vec::new();
-        for var in provider.pretend_vars() {
-            if let Some(origin) = pretend_origin(var)? {
-                if on_https {
-                    return Err(format!("{var} is for tests, and can't be used when AUTH_URL is https"));
-                }
-                pretend.push((var, origin));
+    for (name, entry) in entries()?.0 {
+        let read = |entry| {
+            serde_json::from_value::<Provider>(entry).map_err(|error| format!("providers.json, {name}: {error}"))
+        };
+        let provider = read(entry.clone())?;
+        let var = |part: &str| format!("{name}_{part}").to_uppercase();
+
+        let mut needed = vec![var("client_id")];
+        if provider.signed_secret.is_none() {
+            needed.push(var("client_secret"));
+        }
+        let mut given = None;
+        for (part, setting) in &provider.settings.0 {
+            match setting.default {
+                None => needed.push(var(part)),
+                Some(_) if get(&var(part))?.is_some() => given = Some(var(part)),
+                Some(_) => {}
             }
         }
-        if let Some((id, secret)) = pair(provider.id_var, provider.secret_var)? {
-            clients.push(Client { provider, id, secret, pretend });
+        for one in &needed {
+            if get(one)?.is_some() {
+                given = Some(one.clone());
+            }
         }
+        let Some(given) = given else { continue };
+        for one in &needed {
+            if get(one)?.is_none() {
+                return Err(format!("{one} is missing: it goes with {given}"));
+            }
+        }
+
+        let mut values = Map::new();
+        let mut key = None;
+        for (part, setting) in &provider.settings.0 {
+            let var = var(part);
+            let value = get(&var)?.or(setting.default.clone()).unwrap_or_default();
+            if part == "private_key" {
+                key = Some(
+                    private_key(&value)
+                        .ok_or(format!("{var} must be the key's text, from BEGIN to END, with line breaks or \\n"))?,
+                );
+                continue;
+            }
+            check_part(part, &value, on_https).map_err(|why| format!("{var} {why}"))?;
+            // It is compared with the ID token, so another name for the same thing would shut everyone out.
+            if setting.claim.is_some() && !setting.any.contains(&value) && !is_uuid(&value) {
+                let words = setting.any.join(", ");
+                return Err(format!("{var} must be {words}, or an id like 00000000-0000-0000-0000-000000000000"));
+            }
+            values.insert(part.clone(), value.into());
+        }
+        clients.push(Client {
+            provider: read(filled_in(entry, &values))?,
+            found: OnceCell::new(),
+            id: get(&var("client_id"))?.unwrap_or_default(),
+            secret: get(&var("client_secret"))?.unwrap_or_default(),
+            key,
+            values,
+            callback_url: String::new(),
+            pretend: pretend.clone(),
+            name,
+        });
     }
     Ok(clients)
 }
 
-/// Where a test's provider is. Only ever on this machine.
-fn pretend_origin(name: &str) -> Result<Option<String>, String> {
-    let Some(value) = get(name)? else { return Ok(None) };
+/// Puts the settings where the entry says `{part}`. Other braces are for later.
+fn filled_in(entry: Value, values: &Map<String, Value>) -> Value {
+    match entry {
+        Value::String(text) => Value::String(values.iter().fold(text, |text, (part, value)| {
+            text.replace(&format!("{{{part}}}"), value.as_str().unwrap_or_default())
+        })),
+        Value::Array(list) => list.into_iter().map(|one| filled_in(one, values)).collect(),
+        Value::Object(map) => map.into_iter().map(|(name, one)| (name, filled_in(one, values))).collect(),
+        other => other,
+    }
+}
+
+/// It ends up inside an address, so it may only be one piece of it, unless it is an address itself.
+fn check_part(part: &str, value: &str, on_https: bool) -> Result<(), &'static str> {
+    let is_word = value.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    match part {
+        "name" => Ok(()),
+        "issuer" if is_safe_address(value, on_https) => Ok(()),
+        "issuer" => Err("must be an https address"),
+        _ if is_word => Ok(()),
+        _ => Err("must be only the name itself, without https:// or /"),
+    }
+}
+
+/// https, or on this machine while the app itself is.
+pub fn is_safe_address(value: &str, on_https: bool) -> bool {
+    Url::parse(value).is_ok_and(|url| {
+        let bare =
+            url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none();
+        bare && (url.scheme() == "https" || (url.scheme() == "http" && !on_https && is_this_machine(&url)))
+    })
+}
+
+/// A P-256 key in PEM.
+fn private_key(pem: &str) -> Option<EcdsaKeyPair> {
+    let pem = pem.replace("\\n", "\n");
+    let mut lines = pem.trim().lines().map(str::trim);
+    let whole = lines.next()?.starts_with("-----BEGIN ") && lines.next_back()?.starts_with("-----END ");
+    let der = BASE64_STANDARD.decode(lines.collect::<String>()).ok().filter(|_| whole)?;
+    EcdsaKeyPair::from_private_key_der(&ECDSA_P256_SHA256_FIXED_SIGNING, &der).ok()
+}
+
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(at, b)| match at {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => matches!(b, b'0'..=b'9' | b'a'..=b'f'),
+        })
+}
+
+/// The server that plays every provider, for tests. Only ever on this machine.
+fn pretend(on_https: bool) -> Result<Option<String>, String> {
+    let Some(value) = get("AUTH_TEST_PROVIDERS")? else { return Ok(None) };
     if !Url::parse(&value).is_ok_and(|url| is_this_machine(&url)) {
-        return Err(format!("{name} is for tests, and may only point at this machine"));
+        return Err("AUTH_TEST_PROVIDERS is for tests, and may only point at this machine".into());
+    }
+    if on_https {
+        return Err("AUTH_TEST_PROVIDERS is for tests, and can't be used when AUTH_URL is https".into());
     }
     Ok(Some(value.trim_end_matches('/').to_owned()))
 }

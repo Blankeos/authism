@@ -75,7 +75,8 @@ pub async fn find(visit: &Visit) -> Result<Option<SignedIn>, Refusal> {
             .fetch_optional(db)
             .await?;
     let Some(mut session) = session else { return Ok(None) };
-    let user = sqlx::query_as("SELECT * FROM auth_user WHERE id = $1").bind(&session.user_id).fetch_optional(db).await?;
+    let user =
+        sqlx::query_as("SELECT * FROM auth_user WHERE id = $1").bind(&session.user_id).fetch_optional(db).await?;
     let Some(user) = user else { return Ok(None) };
 
     if now - session.last_used_at >= HOUR {
@@ -176,7 +177,8 @@ pub async fn end_this(db: &mut AnyConnection, visit: &Visit) -> Result<(), sqlx:
 
 /// Whether this user had such a session.
 pub async fn end_one(db: &mut AnyConnection, user_id: &str, id: &str) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query("DELETE FROM auth_session WHERE id = $1 AND user_id = $2").bind(id).bind(user_id).execute(db);
+    let done =
+        sqlx::query("DELETE FROM auth_session WHERE id = $1 AND user_id = $2").bind(id).bind(user_id).execute(db);
     Ok(done.await?.rows_affected() > 0)
 }
 
@@ -198,8 +200,9 @@ pub async fn user_json(db: &mut AnyConnection, user: &User) -> Result<Value, sql
     Ok(json!({
         "id": user.id,
         "email": user.email,
-        "email_confirmed": user.email_confirmed_at.is_some(),
+        "email_confirmed": user.email.is_some() && user.email_confirmed_at.is_some(),
         "name": user.name,
+        "picture": user.picture,
         "created_at": user.created_at,
         "has_password": user.password_hash.is_some(),
         "providers": db::linked(db, &user.id).await?,
