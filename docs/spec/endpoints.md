@@ -23,7 +23,7 @@ Two levels, like [the tables](/spec/schema). Anyone may call these, unless one s
 | `POST /auth/sign-out` | Ends this session and clears the cookie. Always succeeds. |
 | `POST /auth/reset-password` | `{"email"}` → sends a link. |
 | `POST /auth/reset-password/finish` | `{"token", "password"}` → sets the password. |
-| `POST /auth/link` | `{"token"}` → `{"purpose", "email"}` of a link that still works. Uses nothing up. |
+| `POST /auth/link` | `{"token"}` → `{"purpose", "email"}` of a link that still works. Uses nothing up. A reset link that opens no account any more is `400 invalid_token` here already, before anyone thinks of a password. |
 | `GET /auth/sessions` | *Signed in.* `{"sessions": […]}`: live ones, newest first. |
 | `DELETE /auth/sessions/:id` | *Signed in.* Ends one of your own. |
 | `DELETE /auth/sessions` | *Signed in.* Signs out everywhere, here too. |

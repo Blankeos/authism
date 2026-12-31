@@ -16,7 +16,7 @@ description: The steps an agent follows, for doing them yourself.
 7. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
 8. **Bring the pages** in [Your frontend](/frontend), with buttons only for the providers that `/auth/methods` names, made with whatever the app uses and in its look. [`demo/site/app.js`](https://github.com/Blankeos/authism/blob/main/demo/site/app.js) shows every call.
 9. **Run the tests** [against the app](/testing), while `providers.json` is still whole: they sign in with every provider.
-10. **Keep only the chosen providers.** Cut the app's `providers.json` down to [the chosen ones](/add#which-providers), their entries unchanged. With none, the file is `{}`. Build again if the app is built.
+10. **Keep only the chosen providers.** Cut the app's `providers.json` down to [the chosen ones](/add#which-providers), their entries unchanged. With none, the file is `{}`. Build again if the app is built, then run [the one test for a short list](/testing#when-your-app-has-only-some-providers).
 11. **Start it and sign up once**, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused. `/auth/methods` must name only chosen providers, and only those with keys.
 
 ## Which providers

@@ -25,6 +25,7 @@ Everything an implementation needs, in any language, with no need to read anothe
 | [Signing in with a provider](/spec/providers) | Going there, coming back, linking |
 | [The provider file](/spec/provider-data) | What each provider needs, as data |
 | [Signing in with a code](/spec/codes) | Eight digits by mail, and what guards them |
+| [Phone apps](/spec/apps) | Signing in and linking from an app |
 | [Organizations](/spec/organizations) | Members, roles, invitations. Level 2, off by default |
 | [Mail](/spec/mail) | Which mails, to whom, holding what |
 | [Limits](/spec/limits) | What is counted, and how to find the caller's address |
