@@ -17,6 +17,7 @@ const HELP = `authism ${VERSION}
   authism test            start this app with an empty database, attack its sign-in, and say what happened
   authism test <address>  the same for an app that runs already, on this machine
   authism init            look at the app, and write a first ${FILE}
+  authism env             the settings for an app that you start yourself
 
   --start "<command>"     how to start the app. Default: "start" in ${FILE}, then the start script in package.json
   --database <address>    a PostgreSQL server where databases may be made and dropped. Default: SQLite
@@ -252,13 +253,23 @@ async function init(argv: string[]) {
   return 0
 }
 
+/** For an app that runs already: what it must be started with, so that its mail and providers are the pretend ones. */
+async function env() {
+  process.env.AUTHISM_CONFIG = JSON.stringify(read(process.cwd()) ?? {})
+  process.env.AUTHISM_PROVIDERS = (read(process.cwd())?.providers ?? []).join(",")
+  const { attachSettings } = await import("./lib/harness")
+  for (const [name, value] of Object.entries(attachSettings())) if (value !== undefined) console.log(`export ${name}='${value}'`)
+  return 0
+}
+
 try {
   const [command, ...rest] = process.argv.slice(2)
   if (command === "test" && !rest.includes("--help") && !rest.includes("-h")) process.exitCode = await test(rest)
   else if (command === "init" && !rest.includes("--help") && !rest.includes("-h")) process.exitCode = await init(rest)
+  else if (command === "env") process.exitCode = await env()
   else if (command === "--version") console.log(VERSION)
   else if (!command || command === "help" || command === "-h" || command.startsWith("--") || ["test", "init"].includes(command)) console.log(HELP)
-  else throw new Stop(`There is no "authism ${command}". ${nearest(command, ["test", "init"])}`)
+  else throw new Stop(`There is no "authism ${command}". ${nearest(command, ["test", "init", "env"])}`)
 } catch (error) {
   if (!(error instanceof Stop)) throw error
   if (process.argv.includes("--json")) console.log(JSON.stringify({ result: "not tested", why: error.message }, null, 2))

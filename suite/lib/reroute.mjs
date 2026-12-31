@@ -44,3 +44,23 @@ https.get = (...args) => {
   return asked
 }
 syncBuiltinESMExports()
+
+// Bun has a node-fetch of its own, which doesn't come by here. Packages that need it get this one.
+if (globalThis.Bun) {
+  const names = []
+  for (const scope of ["*", "@*/*"])
+    try {
+      for (const file of new Bun.Glob(`node_modules/${scope}/package.json`).scanSync({ cwd: process.cwd(), followSymlinks: true }))
+        if (/"node-fetch"\s*:/.test(readFileSync(file, "utf8"))) names.push(file.slice("node_modules/".length, -"/package.json".length))
+    } catch {} // No packages.
+  const ours = JSON.stringify(new URL("fetch.cjs", import.meta.url).pathname)
+  if (names.length)
+    Bun.plugin({
+      name: "authism",
+      setup(build) {
+        build.onLoad({ filter: new RegExp(`/node_modules/(${names.join("|")})/(?!node_modules/).*\\.(m|c)?js$`) }, ({ path }) => ({
+          loader: "js", contents: readFileSync(path, "utf8").replace(/(from\s*|require\(\s*|import\(\s*)(["'])node-fetch\2/g, `$1${ours}`),
+        }))
+      },
+    })
+}

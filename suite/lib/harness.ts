@@ -144,6 +144,7 @@ export class App {
     }
     throw new Stop(last === "404"
       ? `The app runs, but GET ${path} answers 404. ${AUTHISM ? `Is Authism under another path? Set "path". Is this another sign-in? Set "authism" to false.` : `Where does it say who is signed in? Set "path", and "/" in "routes".`}`
+      : RUNNING ? `GET ${path} at ${this.base} answers ${last}. Does the app run?`
       : `GET ${path} at ${this.base} answers ${last}. The app must listen on 127.0.0.1, at the port in PORT.\n${this.output.slice(-3000)}`)
   }
 
@@ -171,10 +172,10 @@ export class App {
   }
 
   /** The same database, started again with other settings. */
-  async restart(changes: Env) {
+  async restart(changes: Env, anything = false) {
     await this.end()
     this.run({ ...this.env, ...changes })
-    return this.ready()
+    return this.ready(anything)
   }
 
   private async end() {
@@ -549,6 +550,12 @@ export const withOrganizations = process.env.AUTHISM_ORGANIZATIONS === "on"
 /** True when a test needs to start its own server, and there is only a running one. */
 export const onlyRunning = Boolean(RUNNING)
 
+/** What the pretend providers have to know about an app that isn't Authism. */
+function hook(mail: MailServer, providers: Providers, origin: string) {
+  providers.mail = (body, form) => mail.take(body, form)
+  providers.registered = (name) => origin + at(`/auth/sign-in/${name}/callback`)
+}
+
 /** The tables of level 2 are there only when it is on: whatever needs them without it breaks. */
 async function prepare(changes: Env) {
   if (!COMMAND) throw new Error("Say how to start the server: AUTHISM_CMD=… (see docs/testing.md)")
@@ -556,8 +563,7 @@ async function prepare(changes: Env) {
     new MailServer().start(), new Providers().start(), freePort(), newDatabase(OWN_TABLES ? [] : ["1-sign-in", ...(changes.AUTH_ORGANIZATIONS === "on" ? ["2-organizations"] : [])]),
   ])
   const app = new App(db, mail, providers, drop, folder)
-  providers.mail = (body, form) => mail.take(body, form)
-  providers.registered = (name) => `http://localhost:${port}${translate("GET", `/auth/sign-in/${name}/callback`).path}`
+  hook(mail, providers, `http://localhost:${port}`)
   const env = settings(port, url, mail, providers)
   return { app, env: AUTHISM ? env : { ...env, THROWAWAY: folder, AUTH_TRUSTED_PROXIES: undefined, ...rerouted(providers.url) } }
 }
@@ -580,6 +586,7 @@ function attach(anything = false) {
     const db = !url || !AUTHISM ? undefined : url.startsWith("file:") ? new SQL({ adapter: "sqlite", filename: url.slice(5) }) : new SQL(url)
     const app = new App(db, await new MailServer().start(FIXED.mail), await new Providers().start(FIXED.providers))
     app.base = app.origin = RUNNING!.replace(/\/$/, "")
+    hook(app.mail, app.providers, app.origin)
     return app.ready(anything)
   })())
 }
@@ -589,5 +596,5 @@ export function attachSettings() {
   const { DATABASE_URL, PORT, AUTH_URL, ...rest } = settings(
     3000, "", { port: FIXED.mail } as MailServer, { url: `http://127.0.0.1:${FIXED.providers}` } as Providers,
   )
-  return rest
+  return AUTHISM ? rest : { ...rest, AUTH_TRUSTED_PROXIES: undefined, ...rerouted(rest.AUTH_TEST_PROVIDERS!) }
 }
