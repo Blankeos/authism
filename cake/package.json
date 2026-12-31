@@ -1,0 +1,23 @@
+{
+  "name": "auth-cake",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "tsc --noEmit",
+    "stills": "bun stills.ts"
+  },
+  "dependencies": {
+    "solid-js": "^1.9.7"
+  },
+  "devDependencies": {
+    "@fontsource/figtree": "^5.2.8",
+    "@types/bun": "^1.2.19",
+    "@types/fontkit": "^2.0.8",
+    "fontkit": "^2.0.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vite-plugin-solid": "^2.11.7"
+  }
+}
