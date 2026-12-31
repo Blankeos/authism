@@ -107,7 +107,7 @@ pub async fn user_by_email(db: &AnyPool, email: &str) -> Result<Option<User>, sq
     sqlx::query_as("SELECT * FROM auth_user WHERE email = $1").bind(email).fetch_optional(db).await
 }
 
-/// Google and GitHub, as far as this user has linked them.
+/// The names of the providers this user has linked.
 pub async fn linked(db: &mut AnyConnection, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar("SELECT provider FROM auth_identity WHERE user_id = $1 ORDER BY provider")
         .bind(user_id)
