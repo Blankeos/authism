@@ -10,12 +10,12 @@ const REPO = "https://github.com/Blankeos/authism/"
 /** Only for people reading the site. */
 const NOT_FOR_AGENTS = ["index.mdx", "start.md", "add.md"]
 /** What an agent copies or runs. Everything else stays in the repo. */
-const ASSETS = ["data", "demo/site", "schema", "suite", "javascript"]
-const LEAVE_OUT = /(^|\/)(node_modules|bun\.lock|\.DS_Store|suite\/README\.md)(\/|$)|\.db|\/figtree-/
-/** Wanted beside the code that reads it. The skill holds it only there. */
-const DATA: Record<string, string> = {
-  "data/common-passwords.txt": "javascript/src/auth/common-passwords.txt",
-  "data/providers.json": "javascript/src/auth/providers.json",
+const ASSETS = ["data", "demo/site", "schema", "suite", "javascript", "rust", "go", "blood"]
+const LEAVE_OUT = /(^|\/)(node_modules|bun\.lock|target|Cargo\.lock|\.DS_Store|suite\/README\.md|rust\/README\.md|go\/server|blood\/authism)(\/|$)|\.db|\/figtree-/
+/** Wanted beside the code that reads it, in each language. The skill holds it only there, and links to the first. */
+const DATA: Record<string, string[]> = {
+  "data/common-passwords.txt": ["javascript/src/auth/common-passwords.txt", "rust/src/auth/common-passwords.txt", "go/auth/common-passwords.txt", "blood/native/common-passwords.txt"],
+  "data/providers.json": ["javascript/src/auth/providers.json", "rust/src/auth/providers.json", "go/auth/providers.json", "blood/native/providers.json"],
 }
 /** Its table is made from the provider file. */
 const PROVIDER_PAGE = "docs/provider-list.md"
@@ -66,7 +66,7 @@ function links(text: string, from: string, up: string) {
     if (inRepo) {
       if (!existsSync(join(root, inRepo))) problems.push(`${from} links to ${inRepo}, which is not in the repo`)
       if (!ASSETS.some((asset) => `${inRepo}/`.startsWith(`${asset}/`))) return whole
-      return `](${up}assets/${DATA[inRepo] ?? inRepo})`
+      return `](${up}assets/${DATA[inRepo]?.[0] ?? inRepo})`
     }
     if (!target.startsWith("/") || target === "/llms.txt") return whole
     const [path = "", anchor] = target.split("#")
@@ -106,9 +106,9 @@ for (const page of references) {
   const text = links(page.body, `docs/${page.source}`, "../")
   out[`${skill}/references/${page.name}`] = `# ${page.title}\n\n${text}\n`
 }
-for (const [from, to] of Object.entries(DATA)) out[to] = out[`${skill}/assets/${to}`] = read(from)
+for (const [from, copies] of Object.entries(DATA)) for (const to of copies) out[to] = out[`${skill}/assets/${to}`] = read(from)
 out[PROVIDER_PAGE] = withTable()
-for (const path of ASSETS.flatMap(filesIn)) if (!(path in DATA) && !Object.values(DATA).includes(path)) out[`${skill}/assets/${path}`] = pointers(read(path))
+for (const path of ASSETS.flatMap(filesIn)) if (!(path in DATA) && !Object.values(DATA).flat().includes(path)) out[`${skill}/assets/${path}`] = pointers(read(path))
 // SKILL.md is written by hand, apart from the blocks between its markers.
 out[`${skill}/SKILL.md`] = read(`${skill}/SKILL.md`).replace(
   /(<!-- from the docs: (\w+) -->\n)[\s\S]*?(<!-- end -->)/g,

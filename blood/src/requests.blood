@@ -1,0 +1,191 @@
+/// What every request goes through before anything else happens, and every answer.
+namespace authism
+
+/// Everything that can be refused. The codes are the spec's; the words may be changed.
+@derive(Copy, Eq, Show)
+pub struct No { why: Refusal }
+@derive(Copy, Eq, Show)
+pub enum Refusal {
+    InvalidRequest, InvalidEmail, WeakPassword, InvalidToken,
+    SignedOut, InvalidCredentials,
+    CrossSite, SignInAgain, ConfirmEmail,
+    NotFound, MethodOff,
+    EmailTaken, LastWayIn, NoEmail,
+    TooLarge, NotJson,
+    TooMany { wait: i64 },
+    Internal,
+}
+
+@derive(std.Json) priv struct Words { code: str, message: str }
+@derive(std.Json) priv struct Failure { error: Words }
+@derive(std.Json) priv struct Fine { ok: bool = true }
+
+priv fn Refusal.words(why: Refusal) -> (u16, str, str) {
+    match why {
+        .InvalidRequest => (400, "invalid_request", "That request isn't right."),
+        .InvalidEmail => (400, "invalid_email", "That isn't an email address we can use."),
+        .WeakPassword => (400, "weak_password", "Choose a password of 8 characters or more that others wouldn't guess."),
+        .InvalidToken => (400, "invalid_token", "That link is old or was already used."),
+        .SignedOut => (401, "signed_out", "Sign in first."),
+        .InvalidCredentials => (401, "invalid_credentials", "That email and password don't match."),
+        .CrossSite => (403, "cross_site", "That request came from another site."),
+        .SignInAgain => (403, "sign_in_again", "Sign in again to do that."),
+        .ConfirmEmail => (403, "confirm_email", "Confirm your email first: a link is on its way."),
+        .NotFound => (404, "not_found", "There is nothing here."),
+        .MethodOff => (404, "method_off", "That isn't turned on here."),
+        .EmailTaken => (409, "email_taken", "That email already has an account."),
+        .LastWayIn => (409, "last_way_in", "That is your only way to sign in. Add another one first."),
+        .NoEmail => (409, "no_email", "Add an email first. A password needs one to go with it."),
+        .TooLarge => (413, "too_large", "That is too much at once."),
+        .NotJson => (415, "not_json", "Send application/json."),
+        .TooMany { .. } => (429, "too_many_requests", "Too many tries. Wait a little."),
+        .Internal => (500, "internal", "Something went wrong here."),
+    }
+}
+
+pub fn No.answer(no: No) -> http.Response {
+    let (status, code, message) = no.why.words()
+    let answer = http.Response.json(status, Failure { error: Words { code, message } })
+    if no.why is .TooMany { wait } { answer.with_header("Retry-After", "$wait") } else { answer }
+}
+
+pub fn fine() -> http.Response { http.Response.json(200, Fine {}) }
+
+/// One request: who it comes from, and the fields it holds.
+pub struct Visit {
+    method: http.Method,
+    path: str,
+    query: str,
+    /// The visitor's address, when anyone can tell.
+    ip: Option<std.sys.IpAddr>,
+    user_agent: Option<str>,
+    /// The session and flow cookies, when they could be ours.
+    session: Option<str>,
+    flow: Option<str>,
+    body: std.json.Value,
+}
+
+/// Every header of that name, joined the way a list is.
+pub fn header(req: http.Request, name: str, joint: str) -> Option<Vec<u8>> {
+    let rx = req.rx.view_of()
+    let end = req.head.headers.off.to_u64() + req.head.headers.len.to_u64()
+    let at = req.head.headers.off.to_u64()
+    let found = false
+    let out: Vec<u8> = []
+    while at < end && end <= rx.len() {
+        let stop = http.line_end_of(rx, at, end)
+        let colon = std.bytes.find_byte(rx, at, stop, ':')
+        if colon < stop && std.bytes.eq_ignore_ascii_case(rx, at, colon, name) {
+            if found { for b in bytes_of(joint) { out.push(b) } }
+            found = true
+            for b in trim_bytes(rx[colon + 1..stop]) { out.push(b) }
+        }
+        at = stop + 2
+    }
+    if found { .Some(out) } else { .None }
+}
+
+priv fn trim_bytes(raw: [u8]) -> [u8] {
+    let from: u64 = 0
+    let to = raw.len()
+    while from < to && (raw[from] == ' ' || raw[from] == '\t') { from += 1 }
+    while to > from && (raw[to - 1] == ' ' || raw[to - 1] == '\t') { to -= 1 }
+    raw[from..to]
+}
+
+/// As text, with whatever is not UTF-8 replaced.
+pub fn header_text(req: http.Request, name: str, joint: str) -> Option<str> {
+    let .Some(raw) = header(req, name, joint) else { return .None }
+    .Some(std.text.from_utf8_lossy(raw))
+}
+
+priv const MOST: u64 = 16 * 1024
+
+/// The checks a request that may change something passes, in the spec's order. Your own endpoints
+/// need the first one just the same: see `is_from_here`.
+priv fn read_body(s: Settings, req: http.Request) -> std.json.Value fails { No } {
+    if !is_from_here(s, req) { fail No { why: .CrossSite } }
+    let raw = req.body_bytes()
+    if raw.len() > 0 {
+        let kind = header_text(req, "content-type", ", ") ?? ""
+        if std.text.ascii_lower_str(std.text.split(kind, ";")[0].trim()) != "application/json" { fail No { why: .NotJson } }
+        if raw.len() > MOST { fail No { why: .TooLarge } }
+    }
+    let .Ok(body) = (try std.json.Value.parse_bytes(if raw.len() > 0 { raw } else { "{}" })) else { fail No { why: .InvalidRequest } }
+    if !body.is_object() { fail No { why: .InvalidRequest } }
+    body
+}
+
+/// Whether a request comes from the app's own pages, or from no browser at all.
+pub fn is_from_here(s: Settings, req: http.Request) -> bool {
+    if header_text(req, "origin", ", ") is .Some(origin) { if origin != s.url { return false } }
+    if header_text(req, "sec-fetch-site", ", ") is .Some(site) { if site != "same-origin" && site != "none" { return false } }
+    true
+}
+
+pub fn read_visit(s: Settings, req: http.Request, peer: Option<std.sys.IpAddr>) -> Visit fails { No } {
+    let method = if req.method() == .Head { http.Method.Get } else { req.method() }
+    let body = if method == .Get { std.json.Value.Null } else { read_body(s, req)? }
+    let cookies = header_text(req, "cookie", "; ") ?? ""
+    let agent = cut(std.text.replace(header_text(req, "user-agent", ", ") ?? "", "\0", ""), 400)
+    Visit {
+        method, body,
+        path: std.text.from_utf8_lossy(req.path()),
+        query: std.text.from_utf8_lossy(req.query()),
+        ip: address_of(s, header_text(req, "x-forwarded-for", ","), peer),
+        user_agent: if agent.is_empty() { .None } else { .Some(agent) },
+        session: our_cookie(cookies, session_cookie(s)),
+        flow: our_cookie(cookies, flow_cookie(s)),
+    }
+}
+
+/// A required string.
+pub fn Visit.text(v: Visit, name: str) -> str fails { No } {
+    let .Some(value) = v.maybe_text(name)? else { fail No { why: .InvalidRequest } }
+    value
+}
+
+/// One that may be left out, which `null` does too.
+pub fn Visit.maybe_text(v: Visit, name: str) -> Option<str> fails { No } {
+    let .Some(value) = v.body.get_view(name) else { return .None }
+    if value.is_null() { return .None }
+    let .Some(text) = value.as_str() else { fail No { why: .InvalidRequest } }
+    if text.contains("\0") { fail No { why: .InvalidRequest } }
+    .Some(text)
+}
+
+pub fn Visit.flag(v: Visit, name: str) -> bool fails { No } {
+    let .Some(value) = v.body.get_view(name) else { return false }
+    if value.is_null() { return false }
+    let .Some(on) = value.as_bool() else { fail No { why: .InvalidRequest } }
+    on
+}
+
+/// A field of the address, decoded.
+pub fn Visit.param(v: Visit, name: str) -> Option<str> { (try std.url.query_param(v.query, name)).ok() }
+
+/// The cookies an answer carries: one of each name at most, whatever happened on the way.
+pub struct Cookies { session: Option<str>, flow: Option<str> }
+
+pub fn session_cookie(s: Settings) -> str { if s.https { "__Host-auth_session" } else { "auth_session" } }
+pub fn flow_cookie(s: Settings) -> str { if s.https { "__Host-auth_flow" } else { "auth_flow" } }
+
+priv fn our_cookie(cookies: str, name: str) -> Option<str> {
+    let .Some(value) = http.Cookie.get(cookies, name) else { return .None }
+    if is_secret(value) { .Some(value) } else { .None }
+}
+
+/// An empty value and no age clears it.
+priv fn cookie(s: Settings, name: str, value: str, age: i64) -> Option<str> {
+    http.Cookie.format(name, value, http.CookieOptions { secure: s.https, max_age: .Some(std.num.max(age, 0).to_u64()) })
+}
+
+pub fn Cookies.set_session(mut c: Cookies, s: Settings, token: str, expires_at: i64) needs { std.sys.Clock } {
+    c.session = cookie(s, session_cookie(s), token, expires_at - now())
+}
+pub fn Cookies.clear_session(mut c: Cookies, s: Settings) { c.session = cookie(s, session_cookie(s), "", 0) }
+pub fn Cookies.set_flow(mut c: Cookies, s: Settings, browser: str) { c.flow = cookie(s, flow_cookie(s), browser, 600) }
+pub fn Cookies.clear_flow(mut c: Cookies, s: Settings) { c.flow = cookie(s, flow_cookie(s), "", 0) }
+
+/// Whole unix seconds.
+pub fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }

@@ -4,9 +4,19 @@ Passing the tests means these checks pass, not that nothing can go wrong.
 
 ## What was checked
 
-On 1 January 2027 the JavaScript version passed all 186 tests on PostgreSQL 17, and the 185 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 210 of 210 on PostgreSQL and 203 of 203 on SQLite.
+The rules around linking accounts and taking one back were revised on 1 January 2027. **Only the JavaScript version follows them so far.** Rust, Go and Blood passed every check of the rules before, and their fixes are still on the way.
 
-AI agents reviewed it several times. The last rounds only attacked linking and getting an account back, each time after the fixes of the one before. The last of them found three ways in or ways to keep an owner out, now closed and tested, and none for someone who only knows an address. Nobody has reviewed those last fixes afresh: the same attacks were run again, and failed.
+**JavaScript**, on 1 January 2027, passed all 186 tests on PostgreSQL 17, and the 185 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 210 of 210 on PostgreSQL and 203 of 203 on SQLite. AI agents reviewed it several times, the last rounds only linking and recovery, each after the fixes of the one before. Everything they found is fixed or written down. The fixes of the last round were tested, but not reviewed afresh.
+
+**The other three** passed the 144 tests there were before on PostgreSQL, and the 143 that apply on SQLite, and were then broken on purpose too:
+
+| | PostgreSQL | SQLite |
+|---|---|---|
+| Rust | 164 of 164 caught | 157 of 157 |
+| Go | 160 of 160 | 154 of 154 |
+| Blood, on macOS only | 136 of 136 | 132 of 132 |
+
+One of Go's, a deadlock at sign-up, depends on timing: a busy machine can miss it. Two reviews of the Rust version by AI agents found 13 problems, all fixed.
 
 What was left as it is, is written down where it belongs: [what linking by email costs](../references/providers.md#what-this-costs), [what unconfirmed emails cost](../references/unconfirmed.md), what a full [limit](../references/limits.md) does to an account that has only a password, and a Microsoft setting in [the list](../references/provider-list.md).
 

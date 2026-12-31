@@ -47,4 +47,4 @@ A pass means these checks pass, no more: see [what it does not cover](/not-cover
 
 ## Do the tests notice?
 
-`bun breaks.ts` in [`javascript`](https://github.com/Blankeos/authism/tree/main/javascript) breaks the code about 200 ways, one at a time, and checks that a test fails each time.
+`bun breaks.ts` in [`javascript`](https://github.com/Blankeos/authism/tree/main/javascript), [`rust`](https://github.com/Blankeos/authism/tree/main/rust) or [`blood`](https://github.com/Blankeos/authism/tree/main/blood) breaks the code between 130 and 210 ways, one at a time, and checks that a test fails each time. `go run ./breaks` in [`go`](https://github.com/Blankeos/authism/tree/main/go) does the same.

@@ -25,6 +25,9 @@
       "items": [
         { "label": "Add it to your app", "path": "/add" },
         { "label": "JavaScript", "path": "/javascript" },
+        { "label": "Rust", "path": "/rust" },
+        { "label": "Go", "path": "/go" },
+        { "label": "Blood", "path": "/blood" },
         { "label": "Providers", "path": "/provider-list" },
         { "label": "Your frontend", "path": "/frontend" },
         { "label": "JWT add-on", "path": "/tokens" },

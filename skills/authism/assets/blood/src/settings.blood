@@ -1,0 +1,267 @@
+/// The settings, read once at the start. Half a setting or a dangerous one stops the server.
+namespace authism
+
+@derive(Copy, Eq, Show)
+pub enum Confirm { On, Off, Terminal }
+
+@derive(Copy, Eq, Show)
+pub enum Tls { Starttls, Tls, None }
+
+pub struct Smtp {
+    host: str,
+    port: u16,
+    tls: Tls,
+    user: str,
+    password: str,
+    /// `Name <address>` as a header, and the address alone.
+    from: str,
+    from_address: str,
+}
+
+pub struct TokenKey {
+    /// 32 bytes, base64.
+    seed: Vec<u8>,
+    audience: str,
+}
+
+pub enum Database { Sqlite { path: str }, Postgres { url: str } }
+
+pub struct Settings {
+    database: Database,
+    /// Where people open the app: an origin, with nothing after it.
+    url: str,
+    /// Its host and port alone.
+    host: str,
+    https: bool,
+    confirm: Confirm,
+    /// Those that are on.
+    providers: Vec<Provider>,
+    /// Every one there is, by id, with its name.
+    known: Vec<(str, str)>,
+    /// Whether a provider that is sure of an email may open the account that has it.
+    link_by_email: bool,
+    /// For tests: one server that plays every provider.
+    pretend: Option<str>,
+    smtp: Option<Smtp>,
+    trusted_proxies: u64,
+    token: Option<TokenKey>,
+    listen: std.sys.SocketAddr,
+}
+
+/// Mail reaches people, one way or another.
+pub fn Settings.mails(s: Settings) -> bool { s.smtp is .Some(_) || s.confirm == .Terminal }
+pub fn Settings.must_confirm(s: Settings) -> bool { s.confirm != .Off }
+pub fn Settings.is_on(s: Settings, provider: str) -> bool {
+    for p in s.providers { if p.id == provider { return true } }
+    false
+}
+
+pub fn Settings.provider(s: Settings, id: str) -> view Provider from { s } fails { No } {
+    for i in 0..s.providers.len() { if s.providers[i].id == id { return s.providers[i] } }
+    fail No { why: .MethodOff }
+}
+
+/// What people call it, on or off.
+pub fn Settings.label(s: Settings, provider: str) -> str {
+    for (id, name) in s.known { if id == provider { return name.clone() } }
+    provider.clone()
+}
+pub fn Settings.knows(s: Settings, provider: str) -> bool {
+    for (id, _) in s.known { if id == provider { return true } }
+    false
+}
+
+/// A provider's address, or the same one at the pretend server: `https://a.example/b` is its `/a.example/b`.
+pub fn Settings.at(s: Settings, address: str) -> str {
+    let .Some(there) = s.pretend else { return address.clone() }
+    if address.starts_with("https://") { "$there/${address[8..address.len()]}" } else { address.clone() }
+}
+
+/// Names the setting and what is wrong with it, never its value.
+pub struct BadSetting { name: str, why: str }
+
+pub fn setting(name: str) -> Option<str> needs { std.sys.Env } { std.sys.Env.var_non_empty(name) }
+
+priv fn needed(name: str, why: str) -> str needs { std.sys.Env } fails { BadSetting } {
+    let .Some(value) = setting(name) else { fail BadSetting { name: name.clone(), why: why.clone() } }
+    value
+}
+
+pub fn bad(name: str, why: str) -> BadSetting { BadSetting { name: name.clone(), why: why.clone() } }
+
+/// Both, or neither.
+pub fn pair(one: str, other: str) -> Option<(str, str)> needs { std.sys.Env } fails { BadSetting } {
+    match (setting(one), setting(other)) {
+        (.Some(a), .Some(b)) => .Some((a, b)),
+        (.None, .None) => .None,
+        (.Some(_), .None) => fail bad(other, "is missing, and $one is set"),
+        (.None, .Some(_)) => fail bad(one, "is missing, and $other is set"),
+    }
+}
+
+pub fn is_this_machine(host: str) -> bool {
+    host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+}
+
+/// An http(s) address in its usual form.
+priv fn read_url(name: str, value: str) -> std.url.Url fails { BadSetting } {
+    let .Ok(url) = (try std.url.parse(value)) else { fail bad(name, "is not an address such as https://app.example.com") }
+    if url.scheme != "https" && url.scheme != "http" || url.host.is_empty() { fail bad(name, "must start with https://") }
+    url
+}
+
+priv fn host_of(url: std.url.Url) -> str {
+    match url.port { .Some(port) => "${url.host}:$port", .None => url.host.clone() }
+}
+
+/// The pretend providers, only ever on this machine: whoever answers there decides who signs in.
+priv fn read_pretend(https: bool) -> Option<str> needs { std.sys.Env } fails { BadSetting } {
+    let name = "AUTH_TEST_PROVIDERS"
+    let .Some(value) = setting(name) else { return .None }
+    // Programs disagree on which part of such an address is the host.
+    for odd in ["\\", "@", "?", "#"] { if value.contains(odd) { fail bad(name, "may only be a scheme, a host and a path") } }
+    if !is_this_machine(read_url(name, value)?.host) { fail bad(name, "is for tests, and may only point at this machine") }
+    if https { fail bad(name, "is for tests, and may not be set when AUTH_URL is https") }
+    .Some(if value.ends_with("/") { value[0..value.len() - 1].clone() } else { value })
+}
+
+priv fn read_database() -> Database needs { std.sys.Env } fails { BadSetting } {
+    let name = "DATABASE_URL"
+    let value = needed(name, "is missing: file:app.db for SQLite, or postgres://…")?
+    if value.starts_with("file:") {
+        let path = value[5..value.len()].clone()
+        if path.is_empty() || path.contains("?") || path.contains("#") { fail bad(name, "must be file: and a path, with nothing after it") }
+        return .Sqlite { path }
+    }
+    if !value.starts_with("postgres://") && !value.starts_with("postgresql://") { fail bad(name, "must start with file: or postgres://") }
+    let why = "is not an address: in its password, write / ? # @ as %2F %3F %23 %40"
+    let .Ok(url) = (try std.url.parse(value)) else { fail bad(name, why) }
+    // A raw `/` in the password ends the host early and leaves the `@` behind.
+    let rest = "${url.path}${url.query ?? ""}${url.fragment ?? ""}"
+    if url.host.is_empty() || rest.contains("@") || url.fragment is .Some(_) { fail bad(name, why) }
+    if (try pg.Config.from_url(value)) is .Err(_) { fail bad(name, why) }
+    .Postgres { url: value }
+}
+
+/// `Name <address>`, or an address.
+priv fn read_from(value: str) -> (str, str) fails { BadSetting } {
+    let name = "SMTP_FROM"
+    let why = "must be an address, or Name <address>"
+    let typed = value.trim()
+    if as_email(typed) is .Some(_) { return ("<$typed>", typed) }
+    let .Ok(open) = (try typed.find("<")) else { fail bad(name, why) }
+    if !typed.ends_with(">") { fail bad(name, why) }
+    let address = typed[open + 1..typed.len() - 1].clone()
+    if as_email(address) is .None { fail bad(name, why) }
+    let shown = std.text.trim(typed[0..open])
+    if shown.len() > 1 && shown.starts_with("\"") && shown.ends_with("\"") { shown = shown[1..shown.len() - 1].clone() }
+    ("${header_words(shown)} <$address>", address)
+}
+
+priv fn read_smtp(confirm: Confirm) -> Option<Smtp> needs { std.sys.Env } fails { BadSetting } {
+    let sign_in = pair("SMTP_USER", "SMTP_PASSWORD")?
+    let .Some((host, from)) = pair("SMTP_HOST", "SMTP_FROM")? else {
+        if confirm == .On {
+            fail bad("SMTP_HOST", "and SMTP_FROM are missing, so nobody could confirm an email. Set them, or AUTH_CONFIRM_EMAIL=off to let people in without")
+        }
+        return .None
+    }
+    if confirm == .Terminal { fail bad("AUTH_CONFIRM_EMAIL", "is terminal, which prints mail, and SMTP_HOST is set, which sends it") }
+    let tls: Tls = match setting("SMTP_TLS") ?? "starttls" {
+        "starttls" => .Starttls,
+        "tls" => .Tls,
+        "none" => .None,
+        _ => fail bad("SMTP_TLS", "must be starttls, tls or none"),
+    }
+    if tls == .None && !is_this_machine(host) { fail bad("SMTP_TLS", "may only be none when SMTP_HOST is this machine") }
+    let port = match setting("SMTP_PORT") {
+        .Some(typed) => read_port("SMTP_PORT", typed)?,
+        .None => if tls == .Tls { 465 } else { 587 },
+    }
+    if !is_host(host) { fail bad("SMTP_HOST", "is not a host name or an IP address") }
+    let (user, password) = sign_in ?? ("", "")
+    for b in bytes_of("$user$password") { if b < 32 || b == 127 { fail bad("SMTP_USER", "or SMTP_PASSWORD has a line break or another control character in it") } }
+    let (shown, address) = read_from(from)?
+    .Some(Smtp { host, port, tls, user, password, from: shown, from_address: address })
+}
+
+priv fn whole_number(typed: str) -> Option<u64> { try std.num.parse_u64(typed) }
+
+priv fn read_port(name: str, typed: str) -> u16 fails { BadSetting } {
+    let port = whole_number(typed) ?? 0
+    if port == 0 || port > 65_535 { fail bad(name, "is not a port") }
+    port.to_u16()
+}
+
+priv fn read_listen(port: u16) -> std.sys.SocketAddr needs { std.sys.Env } fails { BadSetting } {
+    let host = setting("HOST") ?? "127.0.0.1"
+    if host == "localhost" { host = "127.0.0.1" }
+    match (try std.sys.IpAddr.parse(host)) {
+        .Ok(.V4(ip)) => .V4 { ip, port },
+        .Ok(.V6(ip)) => .V6 { ip, port },
+        .Err(_) => fail bad("HOST", "must be an IP address, such as 0.0.0.0"),
+    }
+}
+
+priv fn read_token() -> Option<TokenKey> needs { std.sys.Env } fails { BadSetting } {
+    let .Some((key, audience)) = pair("AUTH_TOKEN_KEY", "AUTH_TOKEN_AUDIENCE")? else { return .None }
+    let seed = (try std.enc.base64_decode_vec(key, .Standard)).ok() ?? []
+    if seed.len() != 32 { fail bad("AUTH_TOKEN_KEY", "must be 32 bytes in base64: openssl rand -base64 32") }
+    .Some(TokenKey { seed, audience })
+}
+
+pub fn read_settings() -> Settings needs { std.sys.Env, Native } fails { BadSetting, Broken } {
+    let database = read_database()?
+    let port = read_port("PORT", setting("PORT") ?? "3000")?
+    let confirm: Confirm = match setting("AUTH_CONFIRM_EMAIL") ?? "on" {
+        "on" => .On,
+        "off" => .Off,
+        "terminal" => .Terminal,
+        _ => fail bad("AUTH_CONFIRM_EMAIL", "must be on, off or terminal"),
+    }
+    let smtp = read_smtp(confirm)?
+
+    let providers: Vec<Provider> = []
+    let known: Vec<(str, str)> = []
+    for (id, entry) in catalog()? {
+        let name = look_text(entry, "name") ?? id.clone()
+        if name.contains("{") { name = id.clone() }
+        if read_provider(id, entry)? is .Some(on) {
+            name = on.name.clone()
+            providers.push(on)
+        }
+        known.push((id.clone(), name))
+    }
+    let link_by_email = match setting("AUTH_LINK_BY_EMAIL") ?? "on" {
+        "on" => true,
+        "off" => false,
+        _ => fail bad("AUTH_LINK_BY_EMAIL", "must be on or off"),
+    }
+    let url: str = ""
+    match setting("AUTH_URL") {
+        .Some(typed) => url = typed,
+        .None => {
+            if smtp is .Some(_) || !providers.is_empty() { fail bad("AUTH_URL", "is missing: where people open the app, such as https://app.example.com") }
+            url = "http://localhost:$port"
+        },
+    }
+    let read = read_url("AUTH_URL", url)?
+    let host = host_of(read)
+    // Compared with what browsers send in `Origin`, so it must be written the way they write it.
+    if url != "${read.scheme}://$host" { fail bad("AUTH_URL", "must be an origin as browsers write it: no path, no slash at the end, no usual port, small letters") }
+    let https = read.scheme == "https"
+    if !https && !is_this_machine(read.host) { fail bad("AUTH_URL", "must be https:// anywhere but on this machine") }
+    if https && confirm == .Terminal { fail bad("AUTH_CONFIRM_EMAIL", "may only be terminal on your own machine, and AUTH_URL is https") }
+
+    let .Some(trusted_proxies) = whole_number(setting("AUTH_TRUSTED_PROXIES") ?? "0") else {
+        fail bad("AUTH_TRUSTED_PROXIES", "must be a whole number, 0 or more")
+    }
+    Settings { database, url, host, https, confirm, providers, known, link_by_email, pretend: read_pretend(https)?, smtp, trusted_proxies, token: read_token()?, listen: read_listen(port)? }
+}
+
+priv fn is_host(text: str) -> bool {
+    for b in bytes_of(text) {
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == '_' || b == ':' || b == '[' || b == ']') { return false }
+    }
+    true
+}

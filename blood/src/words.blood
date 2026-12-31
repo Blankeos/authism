@@ -1,0 +1,75 @@
+/// What people type: emails, names, and paths to come back to.
+namespace authism
+
+/// A string's bytes, to walk over.
+@inline
+pub fn bytes_of(text: str) -> [u8] from { text } { text }
+
+/// The one form an address is kept in, or `None` when it is not one we take. ASCII only: Unicode
+/// case rules turn some look-alikes into ordinary letters, and a reset would go to someone else.
+pub fn as_email(typed: str) -> Option<str> {
+    let email = std.text.ascii_lower_str(typed.trim())
+    if email.len() > 254 { return .None }
+    let ats: u64 = 0
+    for b in bytes_of(email) {
+        if b <= 32 || b >= 127 { return .None }
+        if b == '"' || b == '<' || b == '>' || b == ',' || b == ';' || b == ':' || b == '\\' || b == '(' || b == ')' { return .None }
+        if b == '@' { ats += 1 }
+    }
+    if ats != 1 { return .None }
+    let parts = std.text.split(email, "@")
+    let domain = parts[1].clone()
+    if parts[0].is_empty() || !domain.contains(".") || domain.starts_with(".") || domain.ends_with(".") { return .None }
+    .Some(email)
+}
+
+pub fn need_email(typed: str) -> str fails { No } {
+    let .Some(email) = as_email(typed) else { fail No { why: .InvalidEmail } }
+    email
+}
+
+priv fn is_control(c: std.text.Char) -> bool { c < 32 || (c >= 127 && c < 160) }
+
+/// Up to `most` characters of `text`, never half of one.
+pub fn cut(text: str, most: u64) -> str {
+    let left = most
+    for (at, _) in std.text.char_indices(text) {
+        if left == 0 { return text[0..at].clone() }
+        left -= 1
+    }
+    text.clone()
+}
+
+/// A name someone typed.
+pub fn need_name(typed: Option<str>) -> Option<str> fails { No } {
+    let .Some(raw) = typed else { return .None }
+    let name = std.text.trim(raw)
+    if name.is_empty() || std.text.char_count(name) > 100 { fail No { why: .InvalidRequest } }
+    for c in std.text.chars(name) { if is_control(c) { fail No { why: .InvalidRequest } } }
+    .Some(name)
+}
+
+/// A provider's name for someone, cleaned and cut to fit instead of refused.
+pub fn as_name(given: str) -> Option<str> {
+    let clean = std.bytes.Bytes.new()
+    for c in std.text.chars(given) { if !is_control(c) { let _ = clean.push_scalar(c) } }
+    let name = std.text.trim(cut(std.text.trim(std.bytes.Bytes.into_str_lossy(move clean)), 100))
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+/// A picture's address, only when it is safe to put in an `<img>`.
+pub fn as_picture(given: str) -> Option<str> {
+    if given.len() > 2048 { return .None }
+    let .Ok(url) = (try std.url.parse(given)) else { return .None }
+    if url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty() { return .None }
+    .Some(url.text.clone())
+}
+
+/// Whether `path` stays in this app: one `/`, then anything printable that no browser reads as
+/// another host.
+pub fn is_path_here(path: str) -> bool {
+    if path.is_empty() || path.len() > 512 || path.byte(0) != '/' { return false }
+    if path.len() > 1 && path.byte(1) == '/' { return false }
+    for b in bytes_of(path) { if b < 32 || b >= 127 || b == '\\' { return false } }
+    true
+}

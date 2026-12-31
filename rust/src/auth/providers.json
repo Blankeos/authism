@@ -1,0 +1,1225 @@
+{
+  "cognito": {
+    "name": "Amazon Cognito",
+    "settings": {
+      "domain": {},
+      "issuer": {}
+    },
+    "authorize": "https://{domain}/oauth2/authorize",
+    "scope": "openid email profile",
+    "pkce": true,
+    "token": "https://{domain}/oauth2/token",
+    "issuer": "{issuer}",
+    "nonce": true,
+    "user_id": [
+      "settings.issuer",
+      "claims.sub"
+    ],
+    "display_name": "claims.name",
+    "picture": "claims.picture",
+    "email": "claims.email",
+    "about": {
+      "proves_email": "never",
+      "why": "An administrator of the pool can mark any address as verified.",
+      "source": "https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-attributes.html",
+      "setup": "COGNITO_DOMAIN is the pool's domain, COGNITO_ISSUER its exact issuer. After a change of issuer everyone is someone new here.",
+      "docs": [
+        "https://docs.aws.amazon.com/cognito/latest/developerguide/authorization-endpoint.html",
+        "https://docs.aws.amazon.com/cognito/latest/developerguide/token-endpoint.html",
+        "https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-id-token.html"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "apple": {
+    "name": "Apple",
+    "settings": {
+      "team_id": {},
+      "key_id": {},
+      "private_key": {}
+    },
+    "authorize": "https://appleid.apple.com/auth/authorize",
+    "scope": "name email",
+    "pkce": false,
+    "form_post": true,
+    "callback": [
+      "name"
+    ],
+    "cancelled": [
+      "user_cancelled_authorize"
+    ],
+    "token": "https://appleid.apple.com/auth/token",
+    "signed_secret": "https://appleid.apple.com",
+    "issuer": "https://appleid.apple.com",
+    "nonce": true,
+    "user_id": "claims.sub",
+    "display_name": "callback.name",
+    "email": "claims.email",
+    "verified": [
+      {
+        "path": "claims.email_verified",
+        "is": [
+          true,
+          "true"
+        ]
+      }
+    ],
+    "about": {
+      "proves_email": "when it says verified",
+      "why": "Apple verifies the address, and says so when it has not. A hidden address matches no account.",
+      "source": "https://developer.apple.com/documentation/signinwithapplejs/authorizationi/id_token",
+      "setup": "Needs a paid developer account, and an https domain even for a first try. No client secret: APPLE_PRIVATE_KEY signs one each time.",
+      "docs": [
+        "https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server.",
+        "https://developer.apple.com/documentation/signinwithapplerestapi/generate-and-validate-tokens",
+        "https://developer.apple.com/documentation/signinwithapplerestapi/tokenresponse",
+        "https://developer.apple.com/documentation/signinwithapple/configuring-your-webpage-for-sign-in-with-apple"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "atlassian": {
+    "name": "Atlassian",
+    "authorize": "https://auth.atlassian.com/authorize",
+    "params": {
+      "audience": "api.atlassian.com",
+      "prompt": "consent"
+    },
+    "scope": "read:me",
+    "pkce": true,
+    "token": "https://auth.atlassian.com/oauth/token",
+    "requests": {
+      "user": {
+        "url": "https://api.atlassian.com/me"
+      }
+    },
+    "user_id": "user.account_id",
+    "display_name": "user.name",
+    "picture": "user.picture",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "The answer never says whether the email was verified, and unverified accounts exist.",
+      "source": "https://support.atlassian.com/user-management/docs/resend-a-verification-email-to-a-managed-account/",
+      "setup": "Add the User Identity API to the app, and switch on sharing.",
+      "docs": [
+        "https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/",
+        "https://developer.atlassian.com/cloud/oauth/getting-started/faq/",
+        "https://auth.atlassian.com/.well-known/openid-configuration"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "cloudflare": {
+    "name": "Cloudflare",
+    "authorize": "https://dash.cloudflare.com/oauth2/auth",
+    "scope": "user-details.read",
+    "pkce": true,
+    "token": "https://dash.cloudflare.com/oauth2/token",
+    "requests": {
+      "user": {
+        "url": "https://api.cloudflare.com/client/v4/user"
+      }
+    },
+    "user_id": "user.result.id",
+    "display_name": [
+      "user.result.first_name",
+      "user.result.last_name"
+    ],
+    "email": "user.result.email",
+    "about": {
+      "proves_email": "never",
+      "why": "Accounts work before their email is verified, and the answer does not say.",
+      "source": "https://developers.cloudflare.com/fundamentals/user-profiles/verify-email-address/",
+      "setup": "Choose client_secret_post for the client. It stays private until you prove its domain.",
+      "docs": [
+        "https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/",
+        "https://developers.cloudflare.com/fundamentals/oauth/",
+        "https://developers.cloudflare.com/changelog/post/2026-06-03-public-oauth-clients/"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "discord": {
+    "name": "Discord",
+    "authorize": "https://discord.com/oauth2/authorize",
+    "scope": "identify email",
+    "pkce": true,
+    "token": "https://discord.com/api/oauth2/token",
+    "requests": {
+      "user": {
+        "url": "https://discord.com/api/users/@me"
+      }
+    },
+    "user_id": "user.id",
+    "display_name": "user.global_name",
+    "picture": "https://cdn.discordapp.com/avatars/{user.id}/{user.avatar}.png",
+    "email": "user.email",
+    "verified": [
+      {
+        "path": "user.verified",
+        "is": [
+          true
+        ]
+      }
+    ],
+    "about": {
+      "proves_email": "when it says verified",
+      "why": "The flag is about this very address, and accounts belong to people, not companies.",
+      "source": "https://docs.discord.com/developers/resources/user",
+      "docs": [
+        "https://docs.discord.com/developers/topics/oauth2",
+        "https://docs.discord.com/developers/resources/user",
+        "https://docs.discord.com/developers/reference"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "dropbox": {
+    "name": "Dropbox",
+    "authorize": "https://www.dropbox.com/oauth2/authorize",
+    "scope": "openid email profile account_info.read",
+    "pkce": false,
+    "token": "https://api.dropboxapi.com/oauth2/token",
+    "issuer": "https://www.dropbox.com",
+    "requests": {
+      "user": {
+        "url": "https://api.dropboxapi.com/2/users/get_current_account",
+        "method": "POST"
+      }
+    },
+    "user_id": "claims.sub",
+    "display_name": "user.name.display_name",
+    "picture": "user.profile_photo_url",
+    "email": "claims.email",
+    "about": {
+      "proves_email": "never",
+      "why": "A team's admins can change a member's address, and the docs don't say what the flag means then.",
+      "source": "https://docs.dropboxapi.com/dropbox-api/docs/oidc",
+      "setup": "Tick the four scopes in the app's Permissions tab.",
+      "docs": [
+        "https://docs.dropboxapi.com/dropbox-api/docs/oidc",
+        "https://docs.dropboxapi.com/dropbox-api/docs/oauth",
+        "https://docs.dropboxapi.com/dropbox-api/api-reference/user-endpoints/open-id/userinfo"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "facebook": {
+    "name": "Facebook",
+    "authorize": "https://www.facebook.com/v27.0/dialog/oauth",
+    "scope": "public_profile,email",
+    "pkce": false,
+    "token": "https://graph.facebook.com/v27.0/oauth/access_token",
+    "requests": {
+      "user": {
+        "url": "https://graph.facebook.com/v27.0/me?fields=id,name,email,picture"
+      }
+    },
+    "user_id": "user.id",
+    "display_name": "user.name",
+    "picture": "user.picture.data.url",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "Meta's docs never say that the owner of the address confirmed it.",
+      "source": "https://developers.facebook.com/docs/graph-api/reference/user/",
+      "setup": "Opening it to the public may need a verified business. The version in the address lasts about two years.",
+      "docs": [
+        "https://developers.facebook.com/docs/graph-api/changelog",
+        "https://developers.facebook.com/docs/graph-api/reference/user/",
+        "https://developers.facebook.com/docs/permissions"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "figma": {
+    "name": "Figma",
+    "authorize": "https://www.figma.com/oauth",
+    "scope": "current_user:read",
+    "pkce": true,
+    "token": "https://api.figma.com/v1/oauth/token",
+    "token_auth": "basic",
+    "requests": {
+      "user": {
+        "url": "https://api.figma.com/v1/me"
+      }
+    },
+    "user_id": "user.id",
+    "display_name": "user.handle",
+    "picture": "user.img_url",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "Nothing in the docs says the email was verified.",
+      "source": "https://developers.figma.com/docs/rest-api/users-types/",
+      "setup": "A public app needs Figma's review.",
+      "docs": [
+        "https://developers.figma.com/docs/rest-api/oauth-apps/",
+        "https://developers.figma.com/docs/rest-api/users-types/",
+        "https://developers.figma.com/docs/rest-api/users-endpoints/"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "github": {
+    "name": "GitHub",
+    "authorize": "https://github.com/login/oauth/authorize",
+    "params": {
+      "prompt": "select_account"
+    },
+    "scope": "user:email",
+    "pkce": true,
+    "token": "https://github.com/login/oauth/access_token",
+    "requests": {
+      "user": {
+        "url": "https://api.github.com/user",
+        "headers": {
+          "accept": "application/vnd.github+json"
+        }
+      },
+      "emails": {
+        "url": "https://api.github.com/user/emails",
+        "headers": {
+          "accept": "application/vnd.github+json"
+        },
+        "pick": {
+          "primary": true
+        }
+      }
+    },
+    "user_id": "user.id",
+    "display_name": "user.name",
+    "picture": "user.avatar_url",
+    "email": "emails.email",
+    "verified": [
+      {
+        "path": "emails.verified",
+        "is": [
+          true
+        ]
+      }
+    ],
+    "about": {
+      "proves_email": "when it says verified",
+      "why": "GitHub mails a link to the address first. Its docs don't say how company-managed accounts older than August 2024 were checked.",
+      "source": "https://docs.github.com/en/account-and-profile/how-tos/email-preferences/verifying-your-email-address",
+      "docs": [
+        "https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps",
+        "https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps",
+        "https://docs.github.com/en/rest/users/emails"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "gitlab": {
+    "name": "GitLab",
+    "settings": {
+      "domain": {
+        "default": "gitlab.com"
+      }
+    },
+    "authorize": "https://{domain}/oauth/authorize",
+    "scope": "openid email",
+    "pkce": true,
+    "token": "https://{domain}/oauth/token",
+    "issuer": "https://{domain}",
+    "nonce": true,
+    "user_id": [
+      "settings.domain",
+      "claims.sub"
+    ],
+    "display_name": "claims.name",
+    "picture": "claims.picture",
+    "email": "claims.email",
+    "verified": [
+      {
+        "path": "claims.email_verified",
+        "is": [
+          true
+        ]
+      },
+      {
+        "path": "settings.domain",
+        "is": [
+          "gitlab.com"
+        ]
+      }
+    ],
+    "about": {
+      "proves_email": "on gitlab.com, when it says verified",
+      "why": "On your own GitLab an administrator can skip the check.",
+      "source": "https://docs.gitlab.com/integration/openid_connect_provider/",
+      "setup": "GITLAB_DOMAIN is for your own GitLab. After a change everyone from the old one is someone new here.",
+      "docs": [
+        "https://docs.gitlab.com/api/oauth2/",
+        "https://docs.gitlab.com/integration/openid_connect_provider/",
+        "https://docs.gitlab.com/api/users/"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "google": {
+    "name": "Google",
+    "authorize": "https://accounts.google.com/o/oauth2/v2/auth",
+    "params": {
+      "prompt": "select_account"
+    },
+    "scope": "openid email profile",
+    "pkce": true,
+    "token": "https://oauth2.googleapis.com/token",
+    "issuer": [
+      "https://accounts.google.com",
+      "accounts.google.com"
+    ],
+    "nonce": true,
+    "user_id": "claims.sub",
+    "display_name": "claims.name",
+    "picture": "claims.picture",
+    "email": "claims.email",
+    "verified": [
+      {
+        "path": "claims.email_verified",
+        "is": [
+          true
+        ]
+      },
+      {
+        "any": [
+          {
+            "path": "claims.hd"
+          },
+          {
+            "path": "claims.email",
+            "ends": "@gmail.com"
+          }
+        ]
+      }
+    ],
+    "about": {
+      "proves_email": "for Gmail and Workspace addresses",
+      "why": "Google calls itself the authority only for those. Any other address may have a new owner since Google checked it.",
+      "source": "https://developers.google.com/identity/gsi/web/guides/verify-google-id-token",
+      "docs": [
+        "https://developers.google.com/identity/openid-connect/openid-connect",
+        "https://developers.google.com/identity/openid-connect/reference",
+        "https://developers.google.com/identity/gsi/web/guides/verify-google-id-token"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "huggingface": {
+    "name": "Hugging Face",
+    "authorize": "https://huggingface.co/oauth/authorize",
+    "scope": "openid profile email",
+    "pkce": true,
+    "token": "https://huggingface.co/oauth/token",
+    "requests": {
+      "user": {
+        "url": "https://huggingface.co/oauth/userinfo"
+      }
+    },
+    "user_id": "user.sub",
+    "display_name": "user.name",
+    "picture": "user.picture",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "A company's own directory can set a member's address, and the docs don't say what \"verified\" means then.",
+      "source": "https://huggingface.co/docs/hub/enterprise-scim",
+      "docs": [
+        "https://huggingface.co/docs/hub/oauth",
+        "https://huggingface.co/.well-known/openid-configuration",
+        "https://huggingface.co/.well-known/openapi.json"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "kakao": {
+    "name": "Kakao",
+    "authorize": "https://kauth.kakao.com/oauth/authorize",
+    "params": {
+      "prompt": "select_account"
+    },
+    "scope": "openid,account_email,profile_nickname,profile_image",
+    "pkce": true,
+    "token": "https://kauth.kakao.com/oauth/token",
+    "issuer": "https://kauth.kakao.com",
+    "nonce": true,
+    "requests": {
+      "user": {
+        "url": "https://kapi.kakao.com/v1/oidc/userinfo"
+      }
+    },
+    "user_id": "claims.sub",
+    "display_name": "user.nickname",
+    "picture": "user.picture",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "Kakao itself advises against taking the same email for the same person.",
+      "source": "https://developers.kakao.com/docs/ko/kakaologin/rest-api",
+      "setup": "Switch on OpenID Connect in the app. Asking for the email needs a business app.",
+      "docs": [
+        "https://kauth.kakao.com/.well-known/openid-configuration",
+        "https://developers.kakao.com/docs/ko/kakaologin/rest-api",
+        "https://developers.kakao.com/docs/ko/kakaologin/utilize"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "kick": {
+    "name": "Kick",
+    "authorize": "https://id.kick.com/oauth/authorize",
+    "scope": "user:read",
+    "pkce": true,
+    "token": "https://id.kick.com/oauth/token",
+    "requests": {
+      "user": {
+        "url": "https://api.kick.com/public/v1/users"
+      }
+    },
+    "user_id": "user.data.0.user_id",
+    "display_name": "user.data.0.name",
+    "picture": "user.data.0.profile_picture",
+    "email": "user.data.0.email",
+    "about": {
+      "proves_email": "never",
+      "why": "Nothing in the docs says the email was verified.",
+      "source": "https://docs.kick.com/apis/users",
+      "docs": [
+        "https://docs.kick.com/getting-started/generating-tokens-oauth2-flow.md",
+        "https://docs.kick.com/apis/users.md",
+        "https://docs.kick.com/getting-started/scopes.md"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "line": {
+    "name": "LINE",
+    "authorize": "https://access.line.me/oauth2/v2.1/authorize",
+    "scope": "openid profile email",
+    "pkce": true,
+    "cancelled": [
+      "ACCESS_DENIED"
+    ],
+    "token": "https://api.line.me/oauth2/v2.1/token",
+    "issuer": "https://access.line.me",
+    "nonce": true,
+    "user_id": "claims.sub",
+    "display_name": "claims.name",
+    "picture": "claims.picture",
+    "email": "claims.email",
+    "about": {
+      "proves_email": "never",
+      "why": "The docs never say that the address in the answer was verified.",
+      "source": "https://developers.line.biz/en/docs/line-login/verify-id-token/",
+      "setup": "The email needs an application in LINE's console. Take email out of the scope until then.",
+      "docs": [
+        "https://access.line.me/.well-known/openid-configuration",
+        "https://developers.line.biz/en/docs/line-login/integrate-line-login/",
+        "https://developers.line.biz/en/docs/line-login/integrate-pkce/"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "linear": {
+    "name": "Linear",
+    "authorize": "https://linear.app/oauth/authorize",
+    "scope": "read",
+    "pkce": true,
+    "token": "https://api.linear.app/oauth/token",
+    "requests": {
+      "user": {
+        "url": "https://api.linear.app/graphql",
+        "method": "POST",
+        "json": {
+          "query": "{ viewer { id name email avatarUrl } }"
+        }
+      }
+    },
+    "user_id": "user.data.viewer.id",
+    "display_name": "user.data.viewer.name",
+    "picture": "user.data.viewer.avatarUrl",
+    "email": "user.data.viewer.email",
+    "about": {
+      "proves_email": "never",
+      "why": "The API never says the email was verified.",
+      "source": "https://github.com/linear/linear/blob/master/packages/sdk/src/schema.graphql",
+      "setup": "A person is somebody else in each workspace they choose.",
+      "docs": [
+        "https://linear.app/developers/oauth-2-0-authentication",
+        "https://linear.app/developers/graphql",
+        "https://api.linear.app/.well-known/oauth-authorization-server"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "linkedin": {
+    "name": "LinkedIn",
+    "authorize": "https://www.linkedin.com/oauth/v2/authorization",
+    "scope": "openid profile email",
+    "pkce": false,
+    "cancelled": [
+      "user_cancelled_login",
+      "user_cancelled_authorize"
+    ],
+    "token": "https://www.linkedin.com/oauth/v2/accessToken",
+    "requests": {
+      "user": {
+        "url": "https://api.linkedin.com/v2/userinfo"
+      }
+    },
+    "user_id": "user.sub",
+    "display_name": "user.name",
+    "picture": "user.picture",
+    "email": "user.email",
+    "verified": [
+      {
+        "path": "user.email_verified",
+        "is": [
+          true
+        ]
+      }
+    ],
+    "about": {
+      "proves_email": "when it says verified",
+      "why": "LinkedIn verifies the member's main address itself, and only a verified one can replace it.",
+      "source": "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2",
+      "setup": "Add the product \"Sign in with LinkedIn using OpenID Connect\".",
+      "docs": [
+        "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2",
+        "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow",
+        "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow-native"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "microsoft": {
+    "name": "Microsoft",
+    "settings": {
+      "tenant": {
+        "default": "common",
+        "claim": "claims.tid",
+        "any": [
+          "common",
+          "organizations",
+          "consumers"
+        ]
+      }
+    },
+    "authorize": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize",
+    "params": {
+      "prompt": "select_account"
+    },
+    "scope": "openid profile email",
+    "pkce": true,
+    "token": "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",
+    "issuer": "https://login.microsoftonline.com/{claims.tid}/v2.0",
+    "nonce": true,
+    "user_id": [
+      "claims.tid",
+      "claims.sub"
+    ],
+    "display_name": "claims.name",
+    "email": "claims.email",
+    "verified": [
+      {
+        "path": "claims.xms_edov",
+        "is": [
+          true
+        ]
+      }
+    ],
+    "about": {
+      "proves_email": "with the xms_edov claim",
+      "why": "A company can put any address on an account. Only this claim says that the domain is proven.",
+      "source": "https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference",
+      "setup": "Add the optional claims email and xms_edov to the ID token, or no Microsoft email ever counts. MICROSOFT_TENANT limits who may come in: organizations, consumers, or a tenant's id. With organizations, only Microsoft itself keeps personal accounts out.",
+      "docs": [
+        "https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "naver": {
+    "name": "Naver",
+    "authorize": "https://nid.naver.com/oauth2/authorize",
+    "scope": "openid",
+    "pkce": true,
+    "token": "https://nid.naver.com/oauth2/token",
+    "issuer": "https://nid.naver.com",
+    "nonce": true,
+    "requests": {
+      "user": {
+        "url": "https://openapi.naver.com/v1/nid/me"
+      }
+    },
+    "user_id": "claims.sub",
+    "display_name": "user.response.nickname",
+    "picture": "user.response.profile_image",
+    "email": "user.response.email",
+    "about": {
+      "proves_email": "never",
+      "why": "It is a contact address that the person can change to any other.",
+      "source": "https://developers.naver.com/docs/login/profile/profile.md",
+      "setup": "What the profile holds is chosen in Naver's console. Going live needs a review.",
+      "docs": [
+        "https://nid.naver.com/.well-known/openid-configuration",
+        "https://developers.naver.com/docs/login/devguide/devguide.md",
+        "https://developers.naver.com/docs/login/api/api.md"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "notion": {
+    "name": "Notion",
+    "authorize": "https://api.notion.com/v1/oauth/authorize",
+    "params": {
+      "owner": "user"
+    },
+    "pkce": false,
+    "token": "https://api.notion.com/v1/oauth/token",
+    "token_auth": "basic",
+    "token_style": "json",
+    "token_headers": {
+      "notion-version": "2026-12-01"
+    },
+    "user_id": "token.owner.user.id",
+    "display_name": "token.owner.user.name",
+    "picture": "token.owner.user.avatar_url",
+    "email": "token.owner.user.person.email",
+    "about": {
+      "proves_email": "never",
+      "why": "A company's own directory can add people with an address, and the docs don't say what \"verified\" means then.",
+      "source": "https://developers.notion.com/reference/user",
+      "setup": "Allow \"User information with email addresses\".",
+      "docs": [
+        "https://developers.notion.com/guides/authorization/overview",
+        "https://developers.notion.com/reference/create-a-token",
+        "https://developers.notion.com/reference/get-self"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "paypal": {
+    "name": "PayPal",
+    "authorize": "https://www.paypal.com/connect",
+    "params": {
+      "flowEntry": "static"
+    },
+    "scope": "openid profile email",
+    "pkce": true,
+    "token": "https://api-m.paypal.com/v1/oauth2/token",
+    "token_auth": "basic",
+    "requests": {
+      "user": {
+        "url": "https://api-m.paypal.com/v1/identity/openidconnect/userinfo?schema=openid"
+      }
+    },
+    "user_id": "user.user_id",
+    "display_name": "user.name",
+    "picture": "user.picture",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "PayPal's own pages disagree on the address and shape of this answer, so its flag is not enough to open an account.",
+      "source": "https://developer.paypal.com/api/identity/v1/schema.yaml",
+      "setup": "PayPal reviews every live app. Try it in a real app first: its docs name two addresses for the profile.",
+      "docs": [
+        "https://developer.paypal.com/log-in/build.md",
+        "https://developer.paypal.com/log-in/build-button.md",
+        "https://developer.paypal.com/log-in/references.md"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "polar": {
+    "name": "Polar",
+    "authorize": "https://polar.sh/oauth2/authorize",
+    "scope": "openid email",
+    "pkce": true,
+    "token": "https://api.polar.sh/v1/oauth2/token",
+    "issuer": "https://api.polar.sh",
+    "nonce": true,
+    "user_id": "claims.sub",
+    "email": "claims.email",
+    "about": {
+      "proves_email": "never",
+      "why": "The docs name the flag but don't explain it.",
+      "source": "https://github.com/polarsource/polar/blob/main/server/polar/auth/sso/endpoints.py",
+      "setup": "Tells no name and no picture.",
+      "docs": [
+        "https://polar.sh/docs/integrate/oauth2/connect.md",
+        "https://polar.sh/docs/integrate/oauth2/setup.md",
+        "https://polar.sh/docs/api-reference/2026-10/oauth2/get-user-info.md"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "railway": {
+    "name": "Railway",
+    "authorize": "https://backboard.railway.com/oauth/auth",
+    "scope": "openid email profile",
+    "pkce": true,
+    "token": "https://backboard.railway.com/oauth/token",
+    "issuer": "https://backboard.railway.com",
+    "requests": {
+      "user": {
+        "url": "https://backboard.railway.com/oauth/me"
+      }
+    },
+    "user_id": "claims.sub",
+    "display_name": "user.name",
+    "picture": "user.picture",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "The docs never say that the address was verified.",
+      "source": "https://docs.railway.com/integrations/oauth/login-and-tokens",
+      "docs": [
+        "https://docs.railway.com/integrations/oauth/login-and-tokens.md",
+        "https://docs.railway.com/integrations/oauth/scopes-and-user-consent.md",
+        "https://docs.railway.com/integrations/oauth/creating-an-app.md"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "roblox": {
+    "name": "Roblox",
+    "authorize": "https://apis.roblox.com/oauth/v1/authorize",
+    "params": {
+      "prompt": "select_account"
+    },
+    "scope": "openid profile",
+    "pkce": true,
+    "token": "https://apis.roblox.com/oauth/v1/token",
+    "issuer": "https://apis.roblox.com/oauth/",
+    "nonce": true,
+    "requests": {
+      "user": {
+        "url": "https://apis.roblox.com/oauth/v1/userinfo"
+      }
+    },
+    "user_id": "claims.sub",
+    "display_name": "claims.name",
+    "picture": "user.picture",
+    "about": {
+      "proves_email": "never",
+      "why": "It gives no email.",
+      "source": "https://create.roblox.com/docs/cloud/auth/oauth2-reference",
+      "setup": "Ten people at most, until Roblox has reviewed the app.",
+      "docs": [
+        "https://apis.roblox.com/oauth/.well-known/openid-configuration",
+        "https://create.roblox.com/docs/cloud/auth/oauth2-reference",
+        "https://create.roblox.com/docs/cloud/auth/oauth2-overview"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "salesforce": {
+    "name": "Salesforce",
+    "settings": {
+      "domain": {
+        "default": "login.salesforce.com"
+      }
+    },
+    "authorize": "https://{domain}/services/oauth2/authorize",
+    "params": {
+      "prompt": "select_account"
+    },
+    "scope": "openid email profile",
+    "pkce": true,
+    "token": "https://{domain}/services/oauth2/token",
+    "requests": {
+      "user": {
+        "url": "https://{domain}/services/oauth2/userinfo"
+      }
+    },
+    "user_id": [
+      "user.organization_id",
+      "user.user_id"
+    ],
+    "display_name": "user.name",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "A company's admins set the address, and the docs don't say that the flag is cleared then.",
+      "source": "https://help.salesforce.com/s/articleView?id=xcloud.remoteaccess_using_userinfo_endpoint.htm&type=5",
+      "setup": "SALESFORCE_DOMAIN is test.salesforce.com for sandboxes, or one company's own domain.",
+      "docs": [
+        "https://help.salesforce.com/s/articleView?id=xcloud.remoteaccess_using_userinfo_endpoint.htm&type=5",
+        "https://help.salesforce.com/s/articleView?id=xcloud.remoteaccess_using_openid.htm&type=5",
+        "https://help.salesforce.com/s/articleView?id=xcloud.remoteaccess_oauth_web_server_flow.htm&type=5"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "slack": {
+    "name": "Slack",
+    "authorize": "https://slack.com/openid/connect/authorize",
+    "scope": "openid profile email",
+    "pkce": false,
+    "token": "https://slack.com/api/openid.connect.token",
+    "issuer": "https://slack.com",
+    "nonce": true,
+    "requests": {
+      "user": {
+        "url": "https://slack.com/api/openid.connect.userInfo",
+        "method": "POST"
+      }
+    },
+    "user_id": [
+      "user.https://slack.com/team_id",
+      "user.https://slack.com/user_id"
+    ],
+    "display_name": "user.name",
+    "picture": "user.picture",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "A workspace's admins or its own directory can set a member's address.",
+      "source": "https://slack.com/help/articles/225531168-Change-a-members-email-address",
+      "setup": "A person is somebody else in each workspace. Leave PKCE off in the app's settings.",
+      "docs": [
+        "https://docs.slack.dev/authentication/sign-in-with-slack",
+        "https://docs.slack.dev/reference/methods/openid.connect.token",
+        "https://docs.slack.dev/reference/methods/openid.connect.userInfo"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "spotify": {
+    "name": "Spotify",
+    "authorize": "https://accounts.spotify.com/authorize",
+    "scope": "user-read-email",
+    "pkce": true,
+    "token": "https://accounts.spotify.com/api/token",
+    "requests": {
+      "user": {
+        "url": "https://api.spotify.com/v1/me"
+      }
+    },
+    "user_id": "user.account_id",
+    "display_name": "user.display_name",
+    "picture": "user.images.0.url",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "Spotify says there is no proof that the address belongs to the person.",
+      "source": "https://developer.spotify.com/business/documentation/web-api/reference/get-current-users-profile",
+      "setup": "Only you and five named people can use a new app, until Spotify approves your business.",
+      "docs": [
+        "https://developer.spotify.com/business/documentation/web-api/reference/get-current-users-profile",
+        "https://developer.spotify.com/personal/documentation/web-api/reference/get-current-users-profile",
+        "https://developer.spotify.com/business/documentation/web-api/concepts/scopes"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "tiktok": {
+    "name": "TikTok",
+    "authorize": "https://www.tiktok.com/v2/auth/authorize/",
+    "scope": "user.info.basic",
+    "client_params": [
+      "client_key",
+      "client_secret"
+    ],
+    "pkce": false,
+    "token": "https://open.tiktokapis.com/v2/oauth/token/",
+    "requests": {
+      "user": {
+        "url": "https://open.tiktokapis.com/v2/user/info/?fields=open_id,avatar_url,display_name"
+      }
+    },
+    "user_id": "user.data.user.open_id",
+    "display_name": "user.data.user.display_name",
+    "picture": "user.data.user.avatar_url",
+    "about": {
+      "proves_email": "never",
+      "why": "It gives no email.",
+      "source": "https://developers.tiktok.com/bulletin/user-info-scope-migration",
+      "setup": "TIKTOK_CLIENT_ID is the client key. Going live needs a review, and an https address.",
+      "docs": [
+        "https://developers.tiktok.com/docs/en/login-kit-web",
+        "https://developers.tiktok.com/docs/en/login-kit-overview",
+        "https://developers.tiktok.com/docs/en/login-kit-desktop"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "twitch": {
+    "name": "Twitch",
+    "authorize": "https://id.twitch.tv/oauth2/authorize",
+    "params": {
+      "claims": "{\"id_token\":{\"email\":null,\"email_verified\":null,\"picture\":null,\"preferred_username\":null}}"
+    },
+    "scope": "openid user:read:email",
+    "pkce": true,
+    "token": "https://id.twitch.tv/oauth2/token",
+    "issuer": "https://id.twitch.tv/oauth2",
+    "nonce": true,
+    "user_id": "claims.sub",
+    "display_name": "claims.preferred_username",
+    "picture": "claims.picture",
+    "email": "claims.email",
+    "verified": [
+      {
+        "path": "claims.email_verified",
+        "is": [
+          true
+        ]
+      }
+    ],
+    "about": {
+      "proves_email": "when it says verified",
+      "why": "Twitch verifies the address itself, and sends none otherwise.",
+      "source": "https://dev.twitch.tv/docs/authentication/getting-tokens-oidc/",
+      "docs": [
+        "https://dev.twitch.tv/docs/authentication/getting-tokens-oidc/",
+        "https://id.twitch.tv/oauth2/.well-known/openid-configuration"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "vercel": {
+    "name": "Vercel",
+    "authorize": "https://vercel.com/oauth/authorize",
+    "scope": "openid email profile",
+    "pkce": true,
+    "token": "https://api.vercel.com/login/oauth/token",
+    "issuer": "https://vercel.com",
+    "nonce": true,
+    "requests": {
+      "user": {
+        "url": "https://api.vercel.com/login/oauth/userinfo"
+      }
+    },
+    "user_id": "claims.sub",
+    "display_name": "user.name",
+    "picture": "user.picture",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "The docs show the flag but don't say when it is true.",
+      "source": "https://vercel.com/docs/accounts#changing-your-primary-email-address",
+      "setup": "Choose client_secret_post, and allow the email and profile scopes in the app's settings.",
+      "docs": [
+        "https://vercel.com/docs/sign-in-with-vercel/authorization-server-api.md",
+        "https://vercel.com/docs/sign-in-with-vercel/tokens.md",
+        "https://vercel.com/docs/sign-in-with-vercel/scopes-and-permissions.md"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "vk": {
+    "name": "VK",
+    "authorize": "https://id.vk.ru/authorize",
+    "scope": "vkid.personal_info email",
+    "client_params": [
+      "client_id",
+      "service_token"
+    ],
+    "pkce": true,
+    "callback": [
+      "device_id",
+      "state"
+    ],
+    "token": "https://id.vk.ru/oauth2/auth",
+    "token_extras": [
+      "device_id",
+      "state"
+    ],
+    "requests": {
+      "user": {
+        "url": "https://id.vk.ru/oauth2/user_info",
+        "method": "POST",
+        "bearer": false,
+        "form": {
+          "client_id": "{client_id}",
+          "access_token": "{access_token}"
+        }
+      }
+    },
+    "user_id": "user.user.user_id",
+    "display_name": [
+      "user.user.first_name",
+      "user.user.last_name"
+    ],
+    "picture": "user.user.avatar",
+    "email": "user.user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "The docs don't promise that every address they send was confirmed. Their \"verified\" is a badge for famous people.",
+      "source": "https://id.vk.ru/about/business/go/docs/ru/vkid/latest/vk-id/connection/api-description",
+      "setup": "VK_CLIENT_SECRET is the app's service key. VK must verify your business and know your server's fixed IP address.",
+      "docs": [
+        "https://id.vk.ru/about/business/go/docs/ru/vkid/latest/vk-id/connection/api-description",
+        "https://id.vk.ru/about/business/go/docs/ru/vkid/latest/vk-id/connection/start-integration/auth-without-sdk/auth-without-sdk-web",
+        "https://id.vk.ru/about/business/go/docs/ru/vkid/latest/vk-id/connection/start-integration/how-auth-works/auth-flow-web"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "wechat": {
+    "name": "WeChat",
+    "authorize": "https://open.weixin.qq.com/connect/qrconnect",
+    "scope": "snsapi_login",
+    "fragment": "wechat_redirect",
+    "client_params": [
+      "appid",
+      "secret"
+    ],
+    "pkce": false,
+    "token": "https://api.weixin.qq.com/sns/oauth2/access_token",
+    "token_style": "query",
+    "requests": {
+      "user": {
+        "url": "https://api.weixin.qq.com/sns/userinfo?access_token={access_token}&openid={token.openid}",
+        "bearer": false
+      }
+    },
+    "user_id": "user.unionid",
+    "display_name": "user.nickname",
+    "picture": "user.headimgurl",
+    "about": {
+      "proves_email": "never",
+      "why": "It gives no email.",
+      "source": "https://developers.weixin.qq.com/doc/oplatform/Website_App/WeChat_Login/Authorized_Interface_Calling_UnionID.html",
+      "setup": "WECHAT_CLIENT_ID is the AppID. Only for computers: people scan a code. WeChat must approve the account and the app.",
+      "docs": [
+        "https://developers.weixin.qq.com/doc/oplatform/Website_App/WeChat_Login/Wechat_Login.html",
+        "https://developers.weixin.qq.com/doc/oplatform/Website_App/WeChat_Login/Authorized_Interface_Calling_UnionID.html",
+        "https://developers.weixin.qq.com/doc/oplatform/Website_App/operation.html"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "twitter": {
+    "name": "X",
+    "authorize": "https://x.com/i/oauth2/authorize",
+    "scope": "users.read tweet.read users.email",
+    "pkce": true,
+    "token": "https://api.x.com/2/oauth2/token",
+    "token_auth": "basic",
+    "requests": {
+      "user": {
+        "url": "https://api.x.com/2/users/me?user.fields=confirmed_email,profile_image_url"
+      }
+    },
+    "user_id": "user.data.id",
+    "display_name": "user.data.name",
+    "picture": "user.data.profile_image_url",
+    "email": "user.data.confirmed_email",
+    "about": {
+      "proves_email": "never",
+      "why": "X calls the address confirmed in one short line, and says no more about how.",
+      "source": "https://docs.x.com/x-api/fundamentals/data-dictionary",
+      "setup": "Needs prepaid credits: about one cent for each person and day.",
+      "docs": [
+        "https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code",
+        "https://docs.x.com/fundamentals/authentication/oauth-2-0/user-access-token",
+        "https://docs.x.com/x-api/users/get-my-user"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "zoom": {
+    "name": "Zoom",
+    "authorize": "https://zoom.us/oauth/authorize",
+    "pkce": false,
+    "token": "https://zoom.us/oauth/token",
+    "token_auth": "basic",
+    "requests": {
+      "user": {
+        "url": "https://api.zoom.us/v2/users/me"
+      }
+    },
+    "user_id": "user.id",
+    "display_name": "user.display_name",
+    "picture": "user.pic_url",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "Its \"verified\" is about the Zoom account, not the email.",
+      "source": "https://developers.zoom.us/docs/api/users/",
+      "setup": "Add the scope user:read:user to the app. People outside your own Zoom account need Zoom's review first.",
+      "docs": [
+        "https://developers.zoom.us/docs/integrations/oauth/",
+        "https://developers.zoom.us/docs/integrations/PKCE/",
+        "https://developers.zoom.us/docs/integrations/create.md"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  },
+  "oidc": {
+    "name": "{name}",
+    "settings": {
+      "issuer": {},
+      "name": {
+        "default": "OpenID"
+      }
+    },
+    "discover": true,
+    "authorize": "",
+    "scope": "openid email profile",
+    "pkce": true,
+    "token": "",
+    "issuer": "{issuer}",
+    "nonce": true,
+    "user_id": [
+      "settings.issuer",
+      "claims.sub"
+    ],
+    "display_name": "user.name",
+    "picture": "user.picture",
+    "email": "user.email",
+    "about": {
+      "proves_email": "never",
+      "why": "Nobody can say in advance what an unknown provider's word is worth.",
+      "setup": "Any other provider with OpenID Connect discovery. OIDC_NAME is what its button says. After a change of OIDC_ISSUER everyone is someone new here.",
+      "docs": [
+        "https://openid.net/specs/openid-connect-discovery-1_0.html",
+        "https://openid.net/specs/openid-connect-core-1_0.html"
+      ],
+      "checked": "2026-12-31",
+      "tried": false
+    }
+  }
+}
