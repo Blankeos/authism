@@ -1,4 +1,4 @@
-# Authism
+# 🍰 Authism
 
 *noun.* The belief that you should own your auth.
 
@@ -17,10 +17,10 @@ Sponge is your stack. Jam is auth. The picture has [its own folder](cake), and n
 
 | Language | Built with | Code | Guide |
 |---|---|---|---|
-| JavaScript | TypeScript on Bun, Hono, Kysely | [`javascript`](javascript) | [Read](docs/javascript.md) |
-| Rust | axum, sqlx | [`rust`](rust) | [Read](docs/rust.md) |
-| Go | The standard library, pgx | [`go`](go) | [Read](docs/go.md) |
-| Blood | Its own web server, libsodium, libcurl | [`blood`](blood) | [Read](docs/blood.md) |
+| 🟨 JavaScript | TypeScript on Bun, Hono, Kysely | [`javascript`](javascript) | [Read](docs/javascript.md) |
+| 🦀 Rust | axum, sqlx | [`rust`](rust) | [Read](docs/rust.md) |
+| 🐹 Go | The standard library, pgx | [`go`](go) | [Read](docs/go.md) |
+| 🩸 Blood | Its own web server, libsodium, libcurl | [`blood`](blood) | [Read](docs/blood.md) |
 
 All four work with PostgreSQL and SQLite.
 
@@ -48,11 +48,11 @@ Then ask: "Add Authism to this app". Or [add it yourself](docs/add.md).
 
 | Folder | What it's for |
 |---|---|
-| [`docs`](docs) | [Start here](docs/start.md), [the beliefs](docs/beliefs.md), [the spec](docs/spec/index.md), and [what your frontend sends](docs/frontend.md) |
-| [`skills/authism`](skills/authism/SKILL.md) | The same for a coding agent, so it can add Authism to your app |
-| [`schema`](schema) | The tables, for PostgreSQL and SQLite |
-| [`suite`](suite) | The shared tests, which attack a running server over HTTP |
-| [`demo`](demo) | Every page an app needs, with a live view of what happens |
+| 📚 [`docs`](docs) | [Start here](docs/start.md), [the beliefs](docs/beliefs.md), [the spec](docs/spec/index.md), and [what your frontend sends](docs/frontend.md) |
+| 🤖 [`skills/authism`](skills/authism/SKILL.md) | The same for a coding agent, so it can add Authism to your app |
+| 🗄️ [`schema`](schema) | The tables, for PostgreSQL and SQLite |
+| 🧪 [`suite`](suite) | The shared tests, which attack a running server over HTTP |
+| 🖥️ [`demo`](demo) | Every page an app needs, with a live view of what happens |
 
 ## What has been checked
 
