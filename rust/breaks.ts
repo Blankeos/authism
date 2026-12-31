@@ -24,7 +24,7 @@ const BREAKS: Break[] = [
   b("requests", "no limit on the body", ["visit.rs", "to_bytes(body, MOST_BYTES)", "to_bytes(body, usize::MAX)"]),
   b("requests", "NUL characters reach the database", ["visit.rs", `if text.contains('\\0') { Err(E::custom("NUL")) } else { Ok(Text(text)) }`, "Ok(Text(text))"]),
   b("requests", "no body rules where no field is asked for", ["visit.rs", "    if !changes_something(request.method()) {\n        return next", `    if !changes_something(request.method()) || ["sign-out", "user"].iter().any(|end| request.uri().path().ends_with(end)) {\n        return next`]),
-  b("requests", "answers may be cached", ["mod.rs", "        .layer(map_response(never_stored))\n", ""]),
+  b("requests", "answers may be cached", ["mod.rs", ".layer(map_response(never_stored))", ""]),
   b("sign-up", "half a character is refused", ["visit.rs", "from.deserialize_byte_buf(TextVisitor)", "String::deserialize(from).map(Text)"]),
   b("limits settings", "the first X-Forwarded-For value is believed", ["visit.rs", "forwarded.iter().rev().nth(n)", "forwarded.iter().nth(n)"]),
   b("limits settings", "X-Forwarded-For is believed without a proxy", ["visit.rs", "proxies.checked_sub(1)", "Some(proxies.saturating_sub(1))"]),
@@ -46,7 +46,7 @@ const BREAKS: Break[] = [
   b("sign-up", "capitals make another address", ["words.rs", "typed.trim().to_ascii_lowercase()", "typed.trim().to_owned()"]),
 
   b("sign-up", "sign-up says when an address is known", ["routes_email.rs", "    auth.mail_sign_up(email);", "    if db::user_by_email(auth.db.pool(), &email).await?.is_some() { return Err(Refusal::EmailTaken); }\n    auth.mail_sign_up(email);"]),
-  b("sign-up", "the answer waits for the mail", ["mail.rs", /tokio::spawn\(async move \{([\s\S]*?)\n        \}\);\n    \}\n\n    \/\/\/ The token/, "tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(async move {$1\n        }));\n    }\n\n    /// The token"]),
+  b("sign-up", "the answer waits for the mail", ["mail.rs", /jobs\.spawn\(async move \{([\s\S]*?)\n        \}\);\n    \}\n\n    \/\/\/ Waits/, "tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(async move {$1\n        }));\n    }\n\n    /// Waits"]),
   b("sign-up", "a known address gets a sign-up link", ["mail.rs", "match db::user_by_email(auth.db.pool(), &email).await? {", "match db::user_by_email(auth.db.pool(), &email).await?.filter(|user| user.email_confirmed_at.is_none()) {"]),
   b("reset", "links come from the Host header",
     ["routes_email.rs", "pub async fn reset(Fields(typed): Fields<Reset>, visit: Visit) -> Answer {", `pub async fn reset(Fields(typed): Fields<Reset>, visit: Visit, headers: axum::http::HeaderMap) -> Answer {\n    if let Some(host) = headers.get("x-forwarded-host") { unsafe { std::env::set_var("BASE", format!("http://{}", host.to_str().unwrap())) } }`],
