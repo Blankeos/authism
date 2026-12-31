@@ -1,0 +1,83 @@
+/// The mails, as plain text, and sending them.
+namespace authism
+
+pub struct Letter { subject: str, text: str }
+
+priv const IGNORE: str = "If this wasn't you, ignore this mail: nothing happens."
+
+pub fn sign_up_mail(s: Settings, token: str) -> Letter {
+    Letter { subject: "Finish signing up", text: "Finish signing up at ${s.host}:\n\n${s.url}/sign-up/finish#token=$token\n\nThe link works for 24 hours. $IGNORE\n" }
+}
+pub fn already_mail(s: Settings) -> Letter {
+    Letter { subject: "You already have an account", text: "Someone, probably you, asked to use this address at ${s.host}. It already has an account:\n\n${s.url}/sign-in\n\n$IGNORE\n" }
+}
+pub fn reset_mail(s: Settings, token: str) -> Letter {
+    Letter { subject: "Choose a new password", text: "Choose a new password for ${s.host}:\n\n${s.url}/reset-password/finish#token=$token\n\nThe link works for 1 hour. $IGNORE\n" }
+}
+pub fn confirm_mail(s: Settings, token: str) -> Letter {
+    Letter { subject: "Confirm your email", text: "Confirm this address for ${s.host} by choosing a password:\n\n${s.url}/reset-password/finish#token=$token\n\nThe link works for 1 hour. $IGNORE\n" }
+}
+pub fn change_mail(s: Settings, token: str) -> Letter {
+    Letter { subject: "Confirm your new email", text: "Use this address for your account at ${s.host}:\n\n${s.url}/change-email/finish#token=$token\n\nThe link works for 1 hour. $IGNORE\n" }
+}
+
+/// What happened, then what really helps if it wasn't them.
+pub fn notice(s: Settings, news: News) -> Letter {
+    let reset = "If this wasn't you, choose a new password: ${s.url}/reset-password"
+    let contact = "If this wasn't you, contact whoever runs ${s.host}: a password reset from this address no longer helps."
+    match news {
+        .PasswordSet => told(s, "Your password was changed", "The password of your account was changed.", reset),
+        .PasswordReset { linked } => {
+            let names = [label(name) for name in linked]
+            let still = if names.is_empty() { "" } else { "\n\nStill linked, and able to sign in: ${std.text.join(names, " and ")}. Unlink what you don't know." }
+            told(s, "Your password was changed", "The password of your account was changed with a link from this inbox.$still", reset)
+        },
+        .EmailChanged => told(s, "Your email was changed", "The email of your account was changed to another address.", contact),
+        .Linked { provider } => told(s, "$provider was linked", "$provider was linked to your account and can sign in to it.",
+            "If this wasn't you, choose a new password first: ${s.url}/reset-password\nThen sign in and unlink $provider, which a new password leaves in place."),
+        .Unlinked { provider } => told(s, "$provider was unlinked", "$provider was unlinked from your account.", reset),
+        .Deleted => told(s, "Your account was deleted", "Your account and its sessions were deleted.", contact),
+    }
+}
+
+priv fn told(s: Settings, subject: str, what: str, help: str) -> Letter {
+    Letter { subject: subject.clone(), text: "$what\n\nThis was at ${s.host}.\n\n$help\n" }
+}
+
+/// Sends it, or prints it on your own machine. Only ever ends in the log.
+pub fn send(s: Settings, to: str, letter: Letter) needs { Native, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let .Some(smtp) = s.smtp else {
+        if s.confirm == .Terminal { std.sys.Stdio.eprintln("\n--- Mail to $to: ${letter.subject}\n\n${letter.text}---\n") }
+        return
+    }
+    let date = std.text.replace(http.format_date(std.sys.Clock.wall()), "GMT", "+0000")
+    let head = "From: ${smtp.from}\r\nTo: <$to>\r\nSubject: ${letter.subject}\r\nDate: $date\r\nMessage-ID: <${new_id()}@${domain_of(smtp.from_address)}>\r\nAuto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+    let message = "$head${std.text.replace(letter.text, "\n", "\r\n")}"
+    let scheme = if smtp.tls == .Tls { "smtps" } else { "smtp" }
+    // The last part is how curl greets the server. Without it, it says this machine's name.
+    let url = "$scheme://${smtp.host}:${smtp.port}/${domain_of(smtp.from_address)}"
+    let code = Native.mail(c_text(url)?, if smtp.tls == .Starttls { 1 } else { 0 }, c_text(smtp.user)?, c_text(smtp.password)?, c_text("<${smtp.from_address}>")?, c_text("<$to>")?, message)
+    if code != 0 {
+        let words = std.Vec.zeroed_u8(200)
+        let len = Native.mail_error(code, mut words).to_u64()
+        std.sys.Stdio.eprintln("Mail not sent: ${std.text.from_utf8_lossy(words.view_of()[0..std.num.min(len, 200)])}")
+    }
+}
+
+priv fn domain_of(address: str) -> str { std.text.split(address, "@")[1].clone() }
+
+/// A name for a header: quoted, or encoded where it is not ASCII.
+pub fn header_words(name: str) -> str {
+    let plain = true
+    for b in bytes_of(name) { if b < 32 || b >= 127 { plain = false } }
+    if plain { return "\"${std.text.replace(std.text.replace(name, "\\", "\\\\"), "\"", "\\\"")}\"" }
+    // Each encoded word may be 75 characters long: 10 of any kind always fit.
+    let words: Vec<str> = []
+    let rest = name.clone()
+    while !rest.is_empty() {
+        let word = cut(rest, 10)
+        words.push("=?utf-8?B?${std.enc.base64_str(word, .Standard)}?=")
+        rest = rest[word.len()..rest.len()].clone()
+    }
+    std.text.join(words, "\r\n ")
+}
