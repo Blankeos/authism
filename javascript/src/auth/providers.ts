@@ -26,7 +26,7 @@ export const isCancel = (name: string, error: string) => error === "access_denie
 /** What it adds to the callback besides the code, and we need. */
 export const extras = (name: string) => clients.get(name)?.callback ?? []
 
-const callbackUrl = (name: string) => `${settings.url}/auth/${name}/callback`
+const callbackUrl = (name: string) => `${settings.url}/auth/sign-in/${name}/callback`
 
 /** Where the browser goes to ask. */
 export async function authorizeUrl(name: string, { state, verifier, nonce }: Going): Promise<string> {

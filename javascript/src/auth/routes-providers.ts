@@ -22,16 +22,43 @@ class Failed extends Error {
   }
 }
 
-providerRoutes.post("/:provider/start", async (c, next) => {
+/**
+ * A plain link: `<a href="/auth/sign-in/google">`. It must be a person going there. Whatever only reads ahead
+ * or looks finds nothing, or it would take the place of a visit that is under way.
+ */
+providerRoutes.get("/sign-in/:provider", async (c, next) => {
+  const name = c.req.param("provider")
+  if (!isKnown(name) || !isVisit(c)) return next()
+  if (!isOn(name)) throw notSetUp()
+  // Another site can't sign anyone in here: its link leads to the page where the person chooses.
+  if (!["same-origin", "none", undefined].includes(c.req.header("sec-fetch-site"))) return c.redirect(`${settings.url}/sign-in`)
+  const return_to = needPath(c.req.query("return_to"))
+  try {
+    return c.redirect(await leaveFor(c, name, return_to, null))
+  } catch (error) {
+    const full = error instanceof Refusal && error.code === "too_many_requests"
+    if (!full) report(`leaving for ${name} failed`, error)
+    return c.redirect(settings.url + withError("/sign-in", full ? "too_many_requests" : "sign_in_failed"))
+  }
+})
+
+/** Linking changes an account, so it takes a POST from our own page, which then goes to `url`. */
+providerRoutes.post("/providers/:provider", async (c, next) => {
   const name = c.req.param("provider")
   if (!isKnown(name)) return next()
   if (!isOn(name)) throw notSetUp()
-  const body = bodyOf(c)
-  const [return_to, link] = [body.return_to ?? "/", body.link ?? false]
-  if (typeof return_to !== "string" || typeof link !== "boolean" || !isPathHere(return_to)) throw badRequest()
-  const linking = link ? await needFreshUser(c) : null
-  await countStart(networkOf(addressOf(c)))
+  const return_to = needPath(bodyOf(c).return_to)
+  const { user } = await needFreshUser(c)
+  return c.json({ url: await leaveFor(c, name, return_to, user.id) })
+})
 
+/** Browsers say what a request is for. Programs and old browsers say nothing. */
+const isVisit = (c: Ctx) =>
+  c.req.method !== "HEAD" && (c.req.header("sec-fetch-dest") ?? "document") === "document" && !c.req.header("sec-purpose")?.startsWith("prefetch")
+
+/** Remembers the visit, gives this browser its cookie, and returns the provider's address. */
+async function leaveFor(c: Ctx, name: string, return_to: string, userId: string | null) {
+  await countStart(networkOf(addressOf(c)))
   const going = { state: newSecret(), verifier: newSecret(), nonce: newSecret() }
   const browser = newSecret()
   const url = await authorizeUrl(name, going)
@@ -44,20 +71,26 @@ providerRoutes.post("/:provider/start", async (c, next) => {
       verifier: going.verifier,
       nonce: going.nonce,
       return_to,
-      user_id: linking?.user.id ?? null,
+      user_id: userId,
       expires_at: now() + TEN_MINUTES,
     })
     .execute()
   sendFlow(c, browser, TEN_MINUTES)
-  return c.json({ url })
-})
+  return url
+}
 
 const notSetUp = () => new Refusal(404, "method_off", "That way of signing in is not set up here.")
 
 /** A path in this app: one slash, then nothing a browser could read as another site. */
 const isPathHere = (path: string) => path.length <= 512 && /^\/(?!\/)[!-~]*$/.test(path) && !path.includes("\\")
 
-providerRoutes.get("/:provider/callback", async (c, next) => {
+function needPath(asked: unknown) {
+  const path = asked ?? "/"
+  if (typeof path !== "string" || !isPathHere(path)) throw badRequest()
+  return path
+}
+
+providerRoutes.get("/sign-in/:provider/callback", async (c, next) => {
   const name = c.req.param("provider")
   // A look with HEAD, as some previews and scanners do, must not use the visit up.
   if (!isKnown(name) || c.req.method === "HEAD") return next()
@@ -197,13 +230,13 @@ async function linkTo(c: Ctx, name: string, person: Person, userId: string) {
  * usual visit, which does all the checking.
  */
 export const formCallback = new Hono<Env>()
-formCallback.post("/:provider/callback", async (c, next) => {
+formCallback.post("/sign-in/:provider/callback", async (c, next) => {
   const name = c.req.param("provider")
   if (!postsBack(name)) return next()
   const bytes = c.req.raw.body ? await readSoon(c.req.raw.body) : new Uint8Array()
   if (!bytes) throw tooLarge()
   const form = new URLSearchParams(new TextDecoder().decode(bytes))
-  const page = new URL(`/auth/${name}/callback`, settings.url)
+  const page = new URL(`/auth/sign-in/${name}/callback`, settings.url)
   for (const field of ["state", "code", "error", ...extras(name)]) {
     const value = form.get(field) ?? (field === "name" ? nameIn(form.get("user")) : null)
     if (value) page.searchParams.set(field, value)
