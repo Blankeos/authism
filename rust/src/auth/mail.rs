@@ -212,6 +212,7 @@ impl Auth {
     }
 
     /// Waits for the mails that were promised, but not for ever. For just before the program ends.
+    #[allow(dead_code)]
     pub async fn finish(&self) {
         let mut jobs = std::mem::take(&mut *self.jobs.lock().unwrap_or_else(PoisonError::into_inner));
         let _ = timeout(Duration::from_secs(10), async { while jobs.join_next().await.is_some() {} }).await;

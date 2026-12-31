@@ -18,6 +18,12 @@ sqlx = { version = "0.9", default-features = false, features = ["any", "derive",
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "signal", "fs"] }
 url = "2"
 
+# Without these, checking a password takes a second in a debug build.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 strip = true

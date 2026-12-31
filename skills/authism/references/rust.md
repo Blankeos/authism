@@ -4,7 +4,7 @@
 
 ## Install
 
-Copy [`rust/src/auth`](../assets/rust/src/auth) to `src/auth`, then add the `[dependencies]` of its [`Cargo.toml`](../assets/rust/Cargo.toml) that you don't have. The code is for edition 2024.
+Copy [`rust/src/auth`](../assets/rust/src/auth) to `src/auth`, then add the `[dependencies]` of its [`Cargo.toml`](../assets/rust/Cargo.toml) that you don't have, and its two `[profile.dev.package…]` parts: without them, each sign-in is slow in a debug build. The code is for edition 2024.
 
 ## Make the tables
 

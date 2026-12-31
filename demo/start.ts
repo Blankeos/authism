@@ -16,10 +16,10 @@ import { CLIENTS, Providers } from "../suite/lib/providers"
 import { providerPage } from "./live/provider"
 import { type SeenCookie, shortenBody, shortenCookie, shortenText } from "./live/shorten"
 
-/** One line for each backend. `prepare` runs first when `needs` isn't there yet. */
+/** One line for each backend. `prepare` runs first, but not when `needs` is there already. */
 const LANGUAGES: Record<string, { name: string; run: string; prepare?: string; needs?: string }> = {
   javascript: { name: "JavaScript", run: "bun src/server.ts", prepare: "bun install", needs: "node_modules" },
-  rust: { name: "Rust", run: "cargo run --release --quiet", prepare: "cargo build --release", needs: "target/release/authism" },
+  rust: { name: "Rust", run: "target/release/authism", prepare: "cargo build --quiet --release --target-dir target" },
 }
 
 const root = resolve(import.meta.dir, "..")
@@ -28,7 +28,7 @@ const language = Object.hasOwn(LANGUAGES, chosen) ? LANGUAGES[chosen]! : stop(`T
 if (process.env.NODE_ENV === "production") stop("This is a demo with pretend sign-ins. It doesn't run with NODE_ENV=production.")
 const folder = join(root, chosen)
 
-if (language.prepare && !existsSync(join(folder, language.needs ?? ""))) {
+if (language.prepare && !(language.needs && existsSync(join(folder, language.needs)))) {
   console.log(`Getting ${language.name} ready…`)
   if (await Bun.spawn(["sh", "-c", language.prepare], { cwd: folder, stdout: "ignore", stderr: "inherit" }).exited) stop(`"${language.prepare}" failed in ${chosen}/`)
 }
