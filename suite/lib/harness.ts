@@ -299,22 +299,34 @@ async function newDatabase() {
     url = address.toString()
     db = new SQL(url, { max: 4, bigint: false })
   }
-  await db.unsafe(schema)
+  try {
+    await db.unsafe(schema)
+  } catch (error) {
+    await db.close()
+    await drop()
+    throw error
+  }
   return { url, db, drop }
 }
 
 /** A server for this test file, stopped at the end. Its output is searched for secrets then. */
 export async function startApp(changes: Env = {}): Promise<App> {
   if (RUNNING) return attach()
-  const app = await prepare()
-  app.app.run({ ...app.env, ...changes })
-  await app.app.ready()
+  const { app, env } = await prepare()
+  app.run({ ...env, ...changes })
+  try {
+    await app.ready()
+  } catch (error) {
+    // Nothing below is reached then, and its database would stay behind.
+    await app.stop()
+    throw error
+  }
   afterAll(async () => {
-    const leaked = app.app.leaked()
-    await app.app.stop()
+    const leaked = app.leaked()
+    await app.stop()
     if (leaked.length) throw new Error(`The server printed ${leaked.length} secret(s) it should keep to itself`)
   })
-  return app.app
+  return app
 }
 
 /** True when a test needs to start its own server, and there is only a running one. */
