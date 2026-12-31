@@ -80,7 +80,8 @@ By default nobody gets an account before their inbox, Google or GitHub has vouch
 
 - Anyone can register an address that isn't theirs, and its real owner then finds it taken.
 - Sign-up tells whether an address has an account: `409 email_taken`.
-- Without mail settings there is no password reset, and no way to change an email.
+- Without mail settings there is no password reset, and no way to change an email. A stranger guessing on purpose can then also shut the password sign-in of an account for up to a day ([limits](#limits)), with no way around it unless Google or GitHub is linked.
+- Someone holding your address can delete the account and register it again, which ends a link you were just sent. Ask for another one.
 
 **What it never becomes.** `auth_user.email_confirmed_at` is `NULL` until the address is proven, and the user object says `"email_confirmed": false`. Such an address is only what someone typed:
 
@@ -90,11 +91,13 @@ By default nobody gets an account before their inbox, Google or GitHub has vouch
 
 **What proves it:** finishing a sign-up or reset link, finishing an email change (for the new address), or a new account from Google or GitHub.
 
-**When a reset proves an address for the first time**, the account may have been someone else's until then. Besides the password, every session and every token, also delete its linked identities, in the same transaction. If your app hands out keys of its own, end those too when `email_confirmed` becomes true.
+**When a reset proves an address for the first time**, the account may have been someone else's until then. Besides the password, every session and every token, also delete its linked identities, in the same transaction. What the account holds stays, and may be a stranger's: its `name`, and everything in your own tables. When `email_confirmed` becomes true, end whatever your app gave out that still opens something, such as API keys, invitations, webhooks and shares.
+
+**Until then its `reset_password` tokens stay** when something else ends the user's tokens, such as a new password or an unlink. *Why: whoever took the address could otherwise kill each link before its real owner opens it.*
 
 **Turning it on later** needs only the setting, and nothing in the database changes:
 
-- Sessions that are open stay open until they end by themselves, 30 days at most.
+- Sessions that are open stay open until they end by themselves, 30 days at most. `POST /auth/password` would make a new one, so for an unconfirmed account it answers `403 confirm_email` and sends the confirm mail, like signing in.
 - An unconfirmed account that signs in with the right password, or with a linked Google or GitHub, gets no session. Answer `403 confirm_email`, or go to `/sign-in?error=confirm_email`, and send the confirm mail: a `reset_password` link, so that whoever holds the inbox chooses the password. *Why not a link that only confirms: the real owner would click it, and the password of whoever registered their address would start to work.*
 - That mail counts as a reset in the [limits](#limits). When they are full, send nothing and answer the same.
 - `POST /auth/sign-up` for such an address sends the confirm mail too, not "you already have an account".
@@ -206,11 +209,11 @@ Count the attempt ([limits](#limits)), then look up the user, then verify. When 
 
 `POST /auth/reset-password` works like sign-up: answer first. Only a known address gets mail, with a `reset_password` token good for 1 hour. An account without a password gets one too: this is how it adds one.
 
-`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction, in this order, set the password if the token's address is still the account's (otherwise `invalid_token`), use the token up, delete **all** of the user's sessions and **all** of their tokens. Send the notice. It does **not** sign in. Answers `{"ok": true}`, and clears the session cookie.
+`finish`: check the token, then the password (the link still works after `weak_password`), then in one transaction, in this order, set the password if the token's address is still the account's (otherwise `invalid_token`), use the token up, delete **all** of the user's sessions and **all** of their tokens. An address proven [for the first time](#unconfirmed-emails) also loses its linked identities here. Send the notice. It does **not** sign in. Answers `{"ok": true}`, and clears the session cookie.
 
 ### Change the password or email
 
-`POST /auth/password`: in one transaction set the hash, delete every session including this one, delete the user's tokens, and make a new session for this browser. Answers `{"user": …, "session": …}`. Send the notice.
+`POST /auth/password`: in one transaction set the hash, delete every session including this one, delete the user's tokens ([one exception](#unconfirmed-emails)), and make a new session for this browser. Answers `{"user": …, "session": …}`. Send the notice.
 
 `POST /auth/email`: answers `{"ok": true}` first, like sign-up. A free address gets a `change_email` token (1 hour, with `user_id`). A taken one gets the "you already have an account" mail.
 
@@ -292,7 +295,7 @@ Sent after the answer, in the background; a failure is logged without the addres
 | Change email | the new address | `AUTH_URL/change-email/finish#token=…` |
 | Notice | the account, if its email is confirmed (the old address when the email changed) | What happened: password set or changed, email changed, Google or GitHub linked or unlinked, account deleted. No token. What to do if it wasn't them (below). |
 
-**A notice says what really helps:** for a password or an unlink, reset the password. For a link: reset the password, sign in, then unlink it, because a reset leaves linked accounts in place. For a changed email or a deleted account, contact whoever runs the app: a reset from the old address does nothing any more.
+**A notice says what really helps:** for a password or an unlink, reset the password. For a link: reset the password, sign in, then unlink it, because a reset leaves linked accounts in place. The notice after a reset names what is still linked, and says to unlink what they don't know: an earlier holder of the address may have signed up with their own Google. For a changed email or a deleted account, contact whoever runs the app: a reset from the old address does nothing any more.
 
 *Why after `#`: browsers never send that part, so the token stays out of access logs and `Referer`.* Say in the mail how long the link works, and that it can be ignored if they didn't ask. Never put a name or anything else a stranger typed in a mail to someone else's address. *Why: your server would be sending their words.*
 
@@ -323,6 +326,7 @@ Finishing a link has no limit: nobody guesses 256 bits.
 - **Using a token or flow up** is one `DELETE … WHERE … AND expires_at > now RETURNING …`. No row back: it was used, or it expired.
 - **Every transaction that makes or ends a user's sessions, or changes their password, email or identities, starts by updating that user's row.** That makes them wait for each other.
 - **A change made by someone signed in** checks, after that update, that their session is still there. No: `401 signed_out`. Otherwise a stolen session could still change things just after a reset ended it.
+- **Signing in with Google or GitHub** finds the identity, updates its user's row, and then looks whether the identity still belongs to that user. No: `sign_in_failed`. Otherwise someone whose link was just removed, by an unlink or a reset, could still come in behind it.
 - **Sign-in** makes its session only if the user's `password_hash` is still the one it verified (`UPDATE auth_user SET updated_at = … WHERE id = … AND password_hash = …`, no row: read the user again, verify once more, and only then `invalid_credentials`). Without the second look, two correct sign-ins at once on an old hash refuse one of them. Without the check, a sign-in with the old password could slip in just after a reset.
 - **Finishing a sign-up** creates the user before it touches a token. The unique email then makes two links for one address wait for each other; the other way round, each holds the row the other needs, and PostgreSQL ends one with a deadlock.
 - **Unlink** counts what is left inside the transaction.
