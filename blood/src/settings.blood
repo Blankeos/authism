@@ -95,6 +95,8 @@ priv fn host_of(url: std.url.Url) -> str {
 /// A pretend provider, only ever on this machine: whoever answers there decides who signs in.
 pub fn pretend(name: str) -> Option<str> needs { std.sys.Env } fails { BadSetting } {
     let .Some(value) = setting(name) else { return .None }
+    // Programs disagree on which part of such an address is the host.
+    for odd in ["\\", "@", "?", "#"] { if value.contains(odd) { fail bad(name, "may only be a scheme, a host and a path") } }
     if !is_this_machine(read_url(name, value)?.host) { fail bad(name, "is for tests, and may only point at this machine") }
     .Some(if value.ends_with("/") { value[0..value.len() - 1].clone() } else { value })
 }
@@ -154,6 +156,7 @@ priv fn read_smtp(confirm: Confirm) -> Option<Smtp> needs { std.sys.Env } fails 
     }
     if !is_host(host) { fail bad("SMTP_HOST", "is not a host name or an IP address") }
     let (user, password) = sign_in ?? ("", "")
+    for b in bytes_of("$user$password") { if b < 32 || b == 127 { fail bad("SMTP_USER", "or SMTP_PASSWORD has a line break or another control character in it") } }
     let (shown, address) = read_from(from)?
     .Some(Smtp { host, port, tls, user, password, from: shown, from_address: address })
 }
