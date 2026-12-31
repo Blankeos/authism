@@ -1,13 +1,15 @@
 // A pretend mail server: keeps every message, sends none.
 import net from "node:net"
 
-export type Mail = { to: string; subject: string; text: string; raw: string }
+export type Mail = { to: string; subject: string; text: string; html: string; raw: string }
 
 export class MailServer {
   port = 0
   /** Wait this long before answering a connection, to see whether anyone is made to wait for mail. */
   delay = 0
   mails: Mail[] = []
+  /** Called for each mail that arrives. */
+  onMail = (_: Mail) => {}
   private server = net.createServer((socket) => this.talk(socket))
 
   async start(port = 0) {
@@ -37,7 +39,11 @@ export class MailServer {
           const raw = buffer.slice(0, end).replace(/\r\n\.\./g, "\r\n.")
           buffer = buffer.slice(end + 5)
           inBody = false
-          for (const address of to) this.mails.push({ to: address, ...read(raw), raw })
+          for (const address of to) {
+            const mail = { to: address, ...read(raw), raw }
+            this.mails.push(mail)
+            this.onMail(mail)
+          }
           to = []
           say("250 kept")
           continue
@@ -82,9 +88,9 @@ export function linkIn(mail: Mail) {
   return found ? { page: found[1]!, token: found[2]! } : null
 }
 
-function read(raw: string): { subject: string; text: string } {
+function read(raw: string) {
   const { headers, body } = split(raw)
-  return { subject: headers.subject ?? "", text: textPart(headers, body) ?? "" }
+  return { subject: headers.subject ?? "", text: part("text/plain", headers, body) ?? "", html: part("text/html", headers, body) ?? "" }
 }
 
 function split(raw: string) {
@@ -97,18 +103,19 @@ function split(raw: string) {
   return { headers, body: raw.slice(gap + 4) }
 }
 
-function textPart(headers: Record<string, string>, body: string): string | undefined {
+/** The first part of this type. */
+function part(wanted: string, headers: Record<string, string>, body: string): string | undefined {
   const type = headers["content-type"] ?? "text/plain"
   const boundary = /boundary="?([^";]+)"?/i.exec(type)?.[1]
   if (boundary) {
     for (const piece of body.split(`--${boundary}`).slice(1, -1)) {
-      const part = split(piece.replace(/^\r\n/, ""))
-      const text = textPart(part.headers, part.body)
+      const inner = split(piece.replace(/^\r\n/, ""))
+      const text = part(wanted, inner.headers, inner.body)
       if (text !== undefined) return text
     }
     return undefined
   }
-  if (!type.toLowerCase().startsWith("text/plain")) return undefined
+  if (!type.toLowerCase().startsWith(wanted)) return undefined
   const how = (headers["content-transfer-encoding"] ?? "").toLowerCase()
   if (how === "base64") return Buffer.from(body, "base64").toString("utf8")
   if (how === "quoted-printable")

@@ -1,0 +1,75 @@
+import nodemailer from "nodemailer"
+import { type UserRow, db } from "./db"
+import * as accountExists from "./emails/account-exists"
+import * as changeEmail from "./emails/change-email"
+import * as confirmEmail from "./emails/confirm-email"
+import * as notice from "./emails/notice"
+import * as resetPassword from "./emails/reset-password"
+import * as signUp from "./emails/sign-up"
+import { afterAnswering } from "./http"
+import { makeLink } from "./links"
+import { mailIsOn, settings } from "./settings"
+
+const { smtp, url } = settings
+const transport = smtp && nodemailer.createTransport({
+  host: smtp.host,
+  port: smtp.port,
+  secure: smtp.tls === "tls",
+  requireTLS: smtp.tls === "starttls",
+  ignoreTLS: smtp.tls === "none",
+  auth: smtp.user ?? undefined,
+  connectionTimeout: 10_000,
+  greetingTimeout: 10_000,
+  socketTimeout: 30_000,
+  disableFileAccess: true,
+  disableUrlAccess: true,
+})
+
+type Template<P> = { default: (props: P) => string; subject: (props: P) => string; text: (props: P) => string }
+
+async function send<P>(to: string, template: Template<P>, props: P) {
+  const mail = { to, subject: template.subject(props), text: template.text(props), html: template.default(props) }
+  if (transport) await transport.sendMail({ from: smtp.from, ...mail })
+  else console.log(`\n--- mail to ${to}: ${mail.subject}\n${mail.text}\n---\n`)
+}
+
+const link = (page: string, token: string) => `${url}${page}#token=${token}`
+
+const findUser = (email: string) => db.selectFrom("auth_user").selectAll().where("email", "=", email).executeTakeFirst()
+
+// The answer goes out before anyone looks the address up, so it can't tell whether there is an account.
+
+export const mailSignUp = (email: string) =>
+  afterAnswering("the sign-up mail was not sent", async () => {
+    const user = await findUser(email)
+    if (user) return user.email_confirmed_at ? send(email, accountExists, { url: `${url}/sign-in` }) : sendConfirm(user)
+    await send(email, signUp, { url: link("/sign-up/finish", await makeLink("sign_up", email, null)) })
+  })
+
+export const mailReset = (email: string) =>
+  afterAnswering("the reset mail was not sent", async () => {
+    const user = await findUser(email)
+    if (user) await send(email, resetPassword, { url: link("/reset-password/finish", await makeLink("reset_password", email, user.id)) })
+  })
+
+export const mailChangeEmail = (email: string, userId: string) =>
+  afterAnswering("the change-email mail was not sent", async () => {
+    if (await findUser(email)) return send(email, accountExists, { url: `${url}/sign-in` })
+    await send(email, changeEmail, { url: link("/change-email/finish", await makeLink("change_email", email, userId)) })
+  })
+
+/**
+ * For an account whose address nobody proved. The link is a reset: whoever holds the inbox chooses the
+ * password, and whoever made the account with someone else's address is out.
+ */
+const sendConfirm = async ({ id, email }: UserRow) =>
+  send(email, confirmEmail, { url: link("/reset-password/finish", await makeLink("reset_password", email, id)) })
+
+export const mailConfirm = (user: UserRow) => afterAnswering("the confirm mail was not sent", () => sendConfirm(user))
+
+/** Tells the owner what changed, in case it wasn't them. */
+export const mailNotice = (user: Pick<UserRow, "email" | "email_confirmed_at">, what: string, advice: notice.Props["advice"], linked: string[] = []) =>
+  afterAnswering("a notice was not sent", async () => {
+    // An unproven address may be a stranger's.
+    if (mailIsOn && user.email_confirmed_at) await send(user.email, notice, { what, advice, linked, app: url })
+  })

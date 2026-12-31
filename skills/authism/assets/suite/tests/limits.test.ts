@@ -1,0 +1,125 @@
+import { expect, test } from "bun:test"
+import { DAY, OTHER_PASSWORD, PASSWORD, newEmail, now, startApp } from "../lib/harness"
+
+const app = await startApp()
+const count = (key: string, n: number, until = now() + 600) =>
+  app.db`INSERT INTO auth_limit (key, count, resets_at) VALUES (${key}, ${n}, ${until})`
+
+test("five guesses, then even the right password waits, the same for an unknown address", async () => {
+  const { email } = await app.member()
+  const seen = []
+  for (const who of [email, newEmail()]) {
+    const browser = app.browser()
+    const answers = []
+    for (let i = 0; i < 6; i++) answers.push(await browser.signIn(i % 2 ? who : who.toUpperCase(), i === 5 ? PASSWORD : OTHER_PASSWORD))
+    expect(answers.map((a) => a.status)).toEqual([401, 401, 401, 401, 401, 429])
+    const last = answers[5]!
+    const wait = Number(last.headers.get("retry-after"))
+    expect(wait).toBeGreaterThan(890 - 30)
+    expect(wait).toBeLessThanOrEqual(900)
+    seen.push(last.text)
+  }
+  expect(JSON.parse(seen[0]!).error.code).toBe("too_many_requests")
+  expect(seen[0]).toBe(seen[1]!)
+  // The owner, somewhere else, is not locked out.
+  expect((await app.browser().signIn(email)).status).toBe(200)
+})
+
+test("a right password starts the count again, and so does time", async () => {
+  const { email } = await app.member()
+  const browser = app.browser()
+  for (let round = 0; round < 2; round++) {
+    for (let i = 0; i < 4; i++) await browser.signIn(email, OTHER_PASSWORD)
+    expect((await browser.signIn(email)).status).toBe(200)
+  }
+  for (let i = 0; i < 6; i++) await browser.signIn(email, OTHER_PASSWORD)
+  await app.db`UPDATE auth_limit SET resets_at = ${now() - 1} WHERE key LIKE ${`%${email}%`}`
+  expect((await browser.signIn(email)).status).toBe(200)
+})
+
+test("many guesses at the same moment are still only five", async () => {
+  const { email } = await app.member()
+  const { address } = app.browser()
+  const answers = await Promise.all(Array.from({ length: 25 }, () => app.browser(address).signIn(email, OTHER_PASSWORD)))
+  expect(answers.filter((a) => a.status === 401)).toHaveLength(5)
+  expect(answers.filter((a) => a.status === 429)).toHaveLength(20)
+})
+
+test("writing your own X-Forwarded-For does not make you someone new", async () => {
+  const { email } = await app.member()
+  const real = "203.0.113.9"
+  const statuses = []
+  for (let i = 0; i < 6; i++) statuses.push((await app.browser(`198.51.100.${i}, 10.0.0.${i}, ${real}`).signIn(email, OTHER_PASSWORD)).status)
+  expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
+})
+
+test("one IPv6 network is one address, and IPv4 inside IPv6 is IPv4", async () => {
+  for (const addresses of [
+    ["2001:db8:1:2::1", "2001:db8:1:2:ffff::2", "2001:0db8:0001:0002:3::", "2001:db8:1:2:a:b:c:d", "2001:DB8:1:2::9", "2001:db8:1:2::10"],
+    ["198.51.100.77", "::ffff:198.51.100.77", "198.51.100.77", "::ffff:c633:644d", "198.51.100.77", "::ffff:198.51.100.77"],
+  ]) {
+    const { email } = await app.member()
+    const statuses = []
+    for (const address of addresses) statuses.push((await app.browser(address).signIn(email, OTHER_PASSWORD)).status)
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
+  }
+  const { email } = await app.member()
+  for (let i = 0; i < 6; i++) expect((await app.browser(`2001:db8:9:${i}::1`).signIn(email, OTHER_PASSWORD)).status).toBe(401)
+})
+
+test("a hundred guesses from everywhere pause the password, not the account", async () => {
+  const { email } = await app.member()
+  await count(`sign_in_email:${email}`, 100, now() + DAY)
+  const refused = await app.browser().signIn(email)
+  expect(refused.status).toBe(429)
+  expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(DAY - 60)
+  const { token } = await app.link(app.browser(), "/auth/reset-password", email)
+  await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
+  expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(200)
+})
+
+test("the owner signing in does not hand a guesser a new hundred", async () => {
+  const { email } = await app.member()
+  await count(`sign_in_email:${email}`, 98, now() + DAY)
+  expect((await app.browser().signIn(email)).status).toBe(200)
+  expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(401)
+  expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(429)
+})
+
+test("one address has its own limits", async () => {
+  const { email, browser: member } = await app.member()
+  const browser = app.browser()
+  await count(`sign_in_address:${browser.address}`, 100)
+  await count(`mail_address:${browser.address}`, 20)
+  await count(`start_address:${browser.address}`, 60)
+  expect((await browser.signIn(email)).status).toBe(429)
+  expect((await browser.post("/auth/sign-up", { email: newEmail() })).status).toBe(429)
+  expect((await browser.post("/auth/reset-password", { email })).status).toBe(429)
+  expect((await browser.post("/auth/google/start")).status).toBe(429)
+  member.address = browser.address
+  expect((await member.post("/auth/email", { email: newEmail() })).status).toBe(429)
+})
+
+test("an inbox gets at most five mails an hour of each kind, whoever asks", async () => {
+  const { email: known, browser } = await app.member() // one sign-up mail so far
+  const unknown = newEmail()
+  await app.browser().post("/auth/sign-up", { email: unknown })
+  for (const email of [known, unknown]) {
+    const ask = async (path: string, as = email) => (await app.browser().post(path, { email: as })).status
+    expect([await ask("/auth/sign-up"), await ask("/auth/sign-up"), await ask("/auth/sign-up"), await ask("/auth/sign-up")]).toEqual([200, 200, 200, 200])
+    expect(await ask("/auth/sign-up", email.toUpperCase())).toBe(429)
+    // Someone else used the sign-ups up; the owner's way back in must stay open.
+    for (let i = 0; i < 5; i++) expect(await ask("/auth/reset-password")).toBe(200)
+    expect(await ask("/auth/reset-password")).toBe(429)
+    for (let i = 0; i < 5; i++) expect((await browser.post("/auth/email", { email })).status).toBe(200)
+    expect((await browser.post("/auth/email", { email })).status).toBe(429)
+  }
+})
+
+test("a blocked address leaves nothing behind for each email it tries", async () => {
+  const browser = app.browser()
+  await count(`sign_in_address:${browser.address}`, 100)
+  const email = newEmail()
+  expect((await browser.signIn(email)).status).toBe(429)
+  expect(await app.db`SELECT key FROM auth_limit WHERE key LIKE ${`%${email}%`}`).toHaveLength(0)
+})

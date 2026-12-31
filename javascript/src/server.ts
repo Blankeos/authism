@@ -1,5 +1,6 @@
 // A small app around the auth: its pages, one endpoint of its own, and /auth.
 import { Hono } from "hono"
+import { readdirSync } from "node:fs"
 import { type Env, answerError, auth, needUser, sameSiteOnly } from "./auth"
 
 const app = new Hono<Env>()
@@ -13,15 +14,20 @@ app.get("/api/hello", async (c) => {
   return c.json({ hello: user.email })
 })
 
-const page = Bun.file(new URL("../../example/index.html", import.meta.url))
-app.get("*", (c) =>
-  c.body(page.stream(), 200, {
-    "Content-Type": "text/html; charset=utf-8",
-    "Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-    "Referrer-Policy": "no-referrer",
-    "X-Content-Type-Options": "nosniff",
-  }),
-)
+// The pages are plain files. Whatever isn't one of them is a page's address, and app.js knows which.
+const folder = Bun.fileURLToPath(new URL("../../demo/site", import.meta.url))
+const files = new Set(readdirSync(folder).map((name) => `/${name}`))
+app.get("*", (c) => {
+  const file = Bun.file(folder + (files.has(c.req.path) ? c.req.path : "/index.html"))
+  return new Response(file, {
+    headers: {
+      "Content-Type": file.type,
+      "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+    },
+  })
+})
 
 const server = Bun.serve({
   hostname: process.env.HOST || "127.0.0.1",

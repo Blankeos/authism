@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs"
 import { Refusal } from "./http"
 
-const common = new Set(readFileSync(new URL("../../../data/common-passwords.txt", import.meta.url), "utf8").split(/\r?\n/))
+const common = new Set(readFileSync(new URL("./common-passwords.txt", import.meta.url), "utf8").split(/\r?\n/))
 
 /** The one way an address is written, or null. Printable ASCII only: Unicode look-alikes are not it. */
 export function readEmail(typed: string): string | null {
