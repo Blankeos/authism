@@ -12,6 +12,9 @@ const NOT_FOR_AGENTS = ["index.mdx", "start.md"]
 /** What an agent copies or runs. Everything else stays in the repo. */
 const ASSETS = ["data", "example", "schema", "suite", "javascript"]
 const LEAVE_OUT = /(^|\/)(node_modules|bun\.lock|\.DS_Store|suite\/README\.md)(\/|$)|\.db/
+/** A long list, wanted beside the code that reads it. The skill holds it only there. */
+const LIST = "data/common-passwords.txt"
+const LIST_IN_CODE = "javascript/src/auth/common-passwords.txt"
 
 const read = (path: string) => readFileSync(join(root, path), "utf8")
 const filesIn = (folder: string): string[] =>
@@ -38,7 +41,7 @@ function links(text: string, from: string, up: string) {
     const inRepo = /^(?:blob|tree)\/main\/(.+)$/.exec(target.startsWith(REPO) ? target.slice(REPO.length) : "")?.[1]
     if (inRepo) {
       if (!existsSync(join(root, inRepo))) problems.push(`${from} links to ${inRepo}, which is not in the repo`)
-      return `](${up}assets/${inRepo})`
+      return `](${up}assets/${inRepo === LIST ? LIST_IN_CODE : inRepo})`
     }
     if (!target.startsWith("/") || target === "/llms.txt") return whole
     const [path = "", anchor] = target.split("#")
@@ -67,9 +70,8 @@ for (const page of pages) {
   const text = links(page.body, `docs/${page.source}`, "../")
   if (references.includes(page)) out[`${skill}/references/${page.name}`] = `# ${page.title}\n\n${text}\n`
 }
-for (const path of ASSETS.flatMap(filesIn)) out[`${skill}/assets/${path}`] = read(path)
-out["javascript/src/auth/common-passwords.txt"] = read("data/common-passwords.txt")
-out[`${skill}/assets/javascript/src/auth/common-passwords.txt`] = read("data/common-passwords.txt")
+out[LIST_IN_CODE] = out[`${skill}/assets/${LIST_IN_CODE}`] = read(LIST)
+for (const path of ASSETS.flatMap(filesIn)) if (path !== LIST && path !== LIST_IN_CODE) out[`${skill}/assets/${path}`] = read(path)
 // SKILL.md is written by hand, apart from the blocks between its markers.
 out[`${skill}/SKILL.md`] = read(`${skill}/SKILL.md`).replace(
   /(<!-- from the docs: (\w+) -->\n)[\s\S]*?(<!-- end -->)/g,

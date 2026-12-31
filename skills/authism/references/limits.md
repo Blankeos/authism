@@ -11,7 +11,7 @@ Counted in `auth_limit`, in fixed windows, **before** the work, with one stateme
 | `mail:<purpose>:<email>` | 5 in 1 hour | each of the three by itself: `sign_up`, `reset_password`, `change_email` |
 | `start_address:<address>` | 60 in 15 minutes | `/auth/:provider/start` |
 
-A correct password, or a finished reset, deletes the first and third key for that email. *Why both: the first stops one guesser without locking the owner out; the third stops thousands of machines guessing at one account. When it is full, Google, GitHub and a password reset still work, and that is why mail counts each purpose by itself: a stranger who uses up someone's resets has only filled their inbox with working links.* An email in a bad form counts against the address only.
+A correct password deletes the first key, for that email from that address. Only a finished reset deletes the third too. *Why not both after a correct password: the owner signing in would hand a guesser a new hundred each time. Why both limits: the first stops one guesser without locking the owner out; the third stops thousands of machines guessing at one account. When it is full, Google, GitHub and a password reset still work, and that is why mail counts each purpose by itself: a stranger who uses up someone's resets has only filled their inbox with working links.* An email in a bad form counts against the address only.
 
 Finishing a link has no limit: nobody guesses 256 bits.
 

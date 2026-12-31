@@ -23,9 +23,12 @@ export async function countSignIn(network: string, email: string | null) {
   if (email) await count({ key: `sign_in_email:${email}`, most: 100, seconds: 24 * HOUR })
 }
 
-export async function forgiveSignIn(network: string, email: string) {
-  await db.deleteFrom("auth_limit").where("key", "in", [`sign_in:${email}:${network}`, `sign_in_email:${email}`]).execute()
-}
+const forgive = (...keys: string[]) => db.deleteFrom("auth_limit").where("key", "in", keys).execute()
+
+/** A correct password clears this address only: otherwise the owner's sign-ins would hand a guesser a new hundred each time. */
+export const forgiveSignIn = (network: string, email: string) => forgive(`sign_in:${email}:${network}`)
+
+export const forgiveReset = (network: string, email: string) => forgive(`sign_in:${email}:${network}`, `sign_in_email:${email}`)
 
 export async function countMail(network: string, purpose: Purpose, email: string) {
   await count({ key: `mail_address:${network}`, most: 20, seconds: HOUR })

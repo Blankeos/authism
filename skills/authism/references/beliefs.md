@@ -11,7 +11,7 @@ What every version of Authism holds to, whatever the language. The [tests](../re
 7. **The browser that starts a sign-in finishes it.** A callback link someone else made cannot sign you in as them.
 8. **Only your own pages can act.** Requests sent from other sites are refused, even with the right cookie.
 9. **Opening a link changes nothing.** Mail scanners open every link. Something happens only when a person presses the button.
-10. **Guessing runs out.** Attempts are counted in the database before the password is checked, by account and by address.
+10. **Guessing runs out.** Attempts are counted in the database before the password is checked, by account and by address. Common passwords are refused from the start.
 11. **Big changes need a fresh sign-in.** Password, email, linked accounts and deletion ask you to sign in again first. A new password or email ends your other sessions.
 12. **Your settings decide the addresses.** Links, callbacks and redirects are never built from what a request claims.
 13. **Refuse rather than guess.** Half a setting stops the server from starting, and says which one.

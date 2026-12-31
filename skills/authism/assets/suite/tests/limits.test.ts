@@ -78,6 +78,14 @@ test("a hundred guesses from everywhere pause the password, not the account", as
   expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(200)
 })
 
+test("the owner signing in does not hand a guesser a new hundred", async () => {
+  const { email } = await app.member()
+  await count(`sign_in_email:${email}`, 98, now() + DAY)
+  expect((await app.browser().signIn(email)).status).toBe(200)
+  expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(401)
+  expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(429)
+})
+
 test("one address has its own limits", async () => {
   const { email, browser: member } = await app.member()
   const browser = app.browser()

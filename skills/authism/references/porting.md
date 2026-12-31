@@ -13,5 +13,5 @@ You need three things: the [spec](../references/spec.md), the [tables](../assets
 
 ## Take these along
 
-- [`data/common-passwords.txt`](../assets/data/common-passwords.txt), read at start
+- [`data/common-passwords.txt`](../assets/javascript/src/auth/common-passwords.txt), read at start
 - [`schema`](../assets/schema), unchanged: the same names in every language
