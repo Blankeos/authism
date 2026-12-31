@@ -8,7 +8,7 @@ import { countStart } from "./limits"
 import { mailNotice } from "./mail"
 import { type Person, authorizeUrl, extras, isCancel, isOn, nameOf, postsBack, whoIs } from "./providers"
 import { hashSecret, newSecret } from "./secrets"
-import { type Current, type NewSession, addUser, answerSignedIn, clearFlow, currentUser, holdUser, makeSession, mustProve, needFreshUser, readFlow, sendFlow, signIn } from "./sessions"
+import { type Current, type NewSession, addUser, answerSignedIn, clearFlow, currentUser, holdUser, makeSession, mustProve, needFreshUser, readFlows, sendFlow, signIn } from "./sessions"
 import { askToConfirm } from "./routes-email"
 import { isKnown, settings } from "./settings"
 
@@ -38,6 +38,7 @@ async function leave(c: Ctx, next: () => Promise<void>, purpose: "sign_in" | "li
   const name = c.req.param("provider")!
   if (!isKnown(name) || !isVisit(c)) return next()
   if (!isOn(name)) throw notSetUp()
+  if (isApp(c)) throw badRequest() // The phone's browser goes here, not the app.
   const asked = c.req.query("redirect_url")
   const toApp = isAppUrl(asked)
   // Another site can't sign anyone in here: its link leads to the page where the person chooses. A phone's
@@ -103,7 +104,7 @@ async function leaveFor(c: Ctx, going: Pick<Flow, "provider" | "purpose" | "redi
       })
       .execute()
   })
-  sendFlow(c, browser, TEN_MINUTES)
+  sendFlow(c, browser, TEN_MINUTES, going.code_challenge !== null)
   return url
 }
 
@@ -123,10 +124,11 @@ providerRoutes.get("/sign-in/:provider/callback", async (c, next) => {
   // A look with HEAD, as some previews and scanners do, must not use the visit up.
   if (!isKnown(name) || c.req.method === "HEAD") return next()
   if (!isOn(name)) throw notSetUp()
+  if (isApp(c)) throw badRequest()
   let flow: Flow | undefined
-  clearFlow(c)
   try {
     flow = await useFlow(c, name)
+    clearFlow(c, flow?.code_challenge != null)
     if (!flow) throw new Failed("sign_in_expired")
     const person = await askWho(c, name, flow)
     const { redirect_url, code_challenge, user_id } = flow
@@ -167,11 +169,11 @@ function withQuery(path: string, name: "error" | "code", value: string) {
 /** Only the browser that started has the cookie, and only its first visit gets the row. */
 async function useFlow(c: Ctx, name: string) {
   const state = c.req.query("state")
-  const browser = readFlow(c)
-  if (!state || !browser) return undefined
+  const browsers = readFlows(c)
+  if (!state || !browsers.length) return undefined
   return db
     .deleteFrom("auth_flow")
-    .where("state_hash", "=", hashSecret(state)).where("browser_hash", "=", hashSecret(browser))
+    .where("state_hash", "=", hashSecret(state)).where("browser_hash", "in", browsers.map(hashSecret))
     .where("provider", "=", name).where("expires_at", ">", now())
     .returningAll()
     .executeTakeFirst()

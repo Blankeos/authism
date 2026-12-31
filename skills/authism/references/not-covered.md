@@ -4,9 +4,9 @@ Passing the tests means these checks pass, not that nothing can go wrong.
 
 ## What was checked
 
-The rules around linking accounts and taking one back were revised on 1 January 2027, and the endpoints, the tables, codes and organizations are new. **Only the JavaScript version follows all of it so far.** Rust, Go and Blood passed every check of the rules before, and the rest is still on the way.
+The rules around linking accounts and taking one back were revised on 1 January 2027, and the endpoints, the tables, codes, phone apps and organizations are new. **Only the JavaScript version follows all of it so far.** Rust, Go and Blood passed every check of the rules before, and the rest is still on the way.
 
-**JavaScript**, on 1 January 2027, passed all 225 tests on PostgreSQL 17, and the 224 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 278 of 278 on PostgreSQL and 265 of 265 on SQLite. AI agents reviewed it several times, the last rounds only linking and recovery, then codes and organizations, each after the fixes of the one before. Everything they found is fixed or written down. The fixes of the last round were tested, but not reviewed afresh.
+**JavaScript**, on 1 January 2027, passed all 248 tests on PostgreSQL 17, and the 246 that apply on SQLite. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 318 of 318 on PostgreSQL and 305 of 305 on SQLite. AI agents reviewed it several times, the last rounds only linking and recovery, then codes, organizations and phone apps, each after the fixes of the one before. Everything they found is fixed or written down. The fixes of the last round were tested, but not reviewed afresh.
 
 **The other three** passed the 144 tests there were before on PostgreSQL, and the 143 that apply on SQLite, and were then broken on purpose too:
 

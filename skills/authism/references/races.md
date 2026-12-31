@@ -16,4 +16,6 @@
 - **What comes after the transaction can't undo it.** When clearing a limit or ending the replaced session fails, log it and answer as usual: the change is saved.
 - **A browser that hangs up** changes nothing about this: a change that began is finished, with its mail.
 - **A server that is told to stop** answers the requests it has and sends the mails that wait, for 10 seconds at most each.
+- **On SQLite, begin every transaction with `BEGIN IMMEDIATE`.** *One that reads first and then writes is otherwise refused at once when someone else wrote in between, however long you are ready to wait.*
+- **The hourly clean-up** can meet a reset at the same user's expired rows. PostgreSQL might then end one of the two as a deadlock. Nothing is lost: try again.
 - Hash passwords before the transaction, not inside it. ◦
