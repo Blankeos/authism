@@ -1,6 +1,6 @@
 // Breaks the code on purpose, one flaw at a time, and checks that the shared suite notices each.
 //
-//	go run ./breaks [part of a name]
+//	go run ./breaks [part of a name, or several with | between them]
 //
 // Run it in go/. It needs bun. AUTHISM_DATABASE picks the database, as for the suite.
 package main
@@ -21,7 +21,10 @@ import (
 
 func main() {
 	log.SetFlags(0)
-	part := strings.Join(os.Args[1:], " ")
+	part, err := regexp.Compile(strings.Join(os.Args[1:], " "))
+	if err != nil {
+		log.Fatal(err)
+	}
 	database := os.Getenv("AUTHISM_DATABASE")
 	onPostgres := database != "" && database != "sqlite"
 
@@ -31,13 +34,16 @@ func main() {
 		if _, err := broken(f); err != nil {
 			stale = errors.Join(stale, err)
 		}
-		if strings.Contains(f.name, part) && (onPostgres || !f.postgres) {
+		if part.MatchString(f.name) && (onPostgres || !f.postgres) && (!onPostgres || !f.sqlite) {
 			chosen = append(chosen, f)
 		}
 	}
 
 	if stale != nil {
 		log.Fatal(stale)
+	}
+	if len(chosen) == 0 {
+		log.Fatalf("No break here is called %q.", part)
 	}
 
 	// Without this, a broken machine would look like a very good suite.
@@ -135,7 +141,7 @@ func try(f flaw) (failed []string, passed int, output string) {
 	}
 	run := exec.Command("bun", append([]string{"run.ts"}, strings.Fields(f.tests)...)...)
 	run.Dir = "../suite"
-	run.Env = append(os.Environ(), "AUTHISM_CMD="+server, "AUTHISM_DIR="+here, "AUTHISM_AT_ONCE=2")
+	run.Env = append(os.Environ(), "AUTHISM_CMD="+server, "AUTHISM_DIR="+here, "AUTHISM_AT_ONCE=2", "AUTHISM_ORGANIZATIONS=on")
 	out, _ := run.Output() // it exits with 1 when tests fail
 	seen := map[string]bool{}
 	for _, match := range failure.FindAllStringSubmatch(string(out), -1) {
