@@ -308,7 +308,7 @@ export async function startApp(changes: Env = {}): Promise<App> {
 export const onlyRunning = Boolean(RUNNING)
 
 async function prepare() {
-  if (!COMMAND) throw new Error("Say how to start the server: AUTHISM_CMD=… (see suite/README.md)")
+  if (!COMMAND) throw new Error("Say how to start the server: AUTHISM_CMD=… (see docs/testing.md)")
   const [mail, providers, port, { url, db, drop }] = await Promise.all([
     new MailServer().start(), new Providers().start(), freePort(), newDatabase(),
   ])

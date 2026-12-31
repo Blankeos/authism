@@ -1,4 +1,4 @@
-// Everything under /auth. SPEC.md says what each part must do.
+// Everything under /auth. The spec (docs/spec) says what each part must do.
 import { Hono } from "hono"
 import { db, now } from "./db"
 import { type Env, answerError, readBody, report, sameSiteOnly } from "./http"
