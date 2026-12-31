@@ -1,9 +1,9 @@
 // Going to a provider, coming back, and deciding whose account that is.
 import { Hono } from "hono"
+import { waysOf, wayName } from "./accounts"
 import { type Tables, type Tx, type UserRow, db, now } from "./db"
 import { type Ctx, type Env, Refusal, addressOf, badRequest, bodyOf, networkOf, readSoon, report, tooLarge } from "./http"
 import { countStart } from "./limits"
-import { PASSWORD } from "./emails/notice"
 import { mailNotice } from "./mail"
 import { type Person, authorizeUrl, extras, isCancel, isOn, nameOf, postsBack, whoIs } from "./providers"
 import { hashSecret, newSecret } from "./secrets"
@@ -148,7 +148,7 @@ async function askWho(c: Ctx, name: string, flow: Tables["auth_flow"]): Promise<
 }
 
 const findIdentity = (tx: Tx | typeof db, name: string, person: Person) =>
-  tx.selectFrom("auth_identity").select("user_id").where("provider", "=", name).where("provider_user_id", "=", person.id).executeTakeFirst()
+  tx.selectFrom("auth_account").select("user_id").where("provider", "=", name).where("provider_user_id", "=", person.id).executeTakeFirst()
 
 /**
  * Known by the provider's permanent id. Someone new whose email has an account comes into that one only
@@ -178,19 +178,16 @@ async function comeInOnce(c: Ctx, name: string, person: Person) {
     if (person.claimed && (await hasAccount(tx, person.claimed))) throw new Failed("account_exists")
     const user = joined ?? (await addUser(tx, {
       email: person.email, email_confirmed_at: person.email ? now() : null, from_mail: 0, auto_link: 1,
-      name: person.name, picture: person.picture, password_hash: null,
+      name: person.name, picture: person.picture,
     }))
     // Taken, by an account that this may not open, or that has another one of this provider.
     if (!user || !(await addIdentity(tx, name, person, user.id))) throw new Failed("account_exists")
-    const others = joined ? (await identitiesOf(tx, user.id)).filter((one) => one !== name) : []
+    const others = joined ? (await waysOf(tx, user.id)).filter((one) => one !== name) : []
     return { user, joined: Boolean(joined), others, made: await makeSession(tx, c, user.id, name) }
   })
-  if (joined) mailNotice(user, `${nameOf(name)} was linked to your account, because it has the same email.`, "unlink", [...(user.password_hash ? [PASSWORD] : []), ...others.map(nameOf)])
+  if (joined) mailNotice(user, `${nameOf(name)} was linked to your account, because it has the same email.`, "unlink", others.map(wayName))
   return { user, made }
 }
-
-const identitiesOf = async (tx: Tx, userId: string) =>
-  (await tx.selectFrom("auth_identity").select("provider").where("user_id", "=", userId).orderBy("provider").execute()).map((one) => one.provider)
 
 /** The account a proven email opens. One write, so that it is still true while we hold the row. */
 const openAccount = (tx: Tx, email: string) =>
@@ -203,8 +200,8 @@ const hasAccount = (tx: Tx, email: string) => tx.selectFrom("auth_user").select(
 /** False when this identity, or this user's place for this provider, is taken. */
 async function addIdentity(tx: Tx, name: string, person: Person, userId: string) {
   const added = await tx
-    .insertInto("auth_identity")
-    .values({ provider: name, provider_user_id: person.id, user_id: userId, created_at: now() })
+    .insertInto("auth_account")
+    .values({ provider: name, provider_user_id: person.id, user_id: userId, password_hash: null, created_at: now() })
     .onConflict((clash) => clash.doNothing())
     .returning("user_id")
     .executeTakeFirst()

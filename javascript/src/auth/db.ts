@@ -7,9 +7,9 @@ import { settings } from "./settings"
 export type Tables = {
   auth_user: {
     id: string; email: string | null; email_confirmed_at: number | null; from_mail: 0 | 1; auto_link: 0 | 1
-    name: string | null; picture: string | null; password_hash: string | null; created_at: number; updated_at: number
+    name: string | null; picture: string | null; created_at: number; updated_at: number
   }
-  auth_identity: { provider: string; provider_user_id: string; user_id: string; created_at: number }
+  auth_account: { provider: string; provider_user_id: string; user_id: string; password_hash: string | null; created_at: number }
   auth_session: {
     id: string; token_hash: string; user_id: string; created_at: number; last_used_at: number; expires_at: number
     ip: string | null; user_agent: string | null; provider: string | null
@@ -20,7 +20,15 @@ export type Tables = {
     return_to: string; user_id: string | null; expires_at: number
   }
   auth_limit: { key: string; count: number; resets_at: number }
+  // Level 2, only there with AUTH_ORGANIZATIONS=on.
+  auth_organization: { id: string; name: string; created_at: number; updated_at: number }
+  auth_member: { organization_id: string; user_id: string; role: Role; created_at: number }
+  auth_invitation: {
+    id: string; token_hash: string; organization_id: string; email: string; role: Role; invited_by: string
+    created_at: number; expires_at: number
+  }
 }
+export type Role = "owner" | "admin" | "member"
 
 export type UserRow = Tables["auth_user"]
 export type SessionRow = Tables["auth_session"]
@@ -31,7 +39,7 @@ export const db = new Kysely<Tables>({ dialect: await dialect(settings.databaseU
 /** Whole unix seconds, as every table keeps them. */
 export const now = () => Math.floor(Date.now() / 1000)
 
-/** Did a write lose because the email or identity was taken a moment before? */
+/** Did a write lose because the email was taken a moment before? */
 export const isTaken = (error: unknown) =>
   error instanceof Error && "code" in error && ["23505", "SQLITE_CONSTRAINT_UNIQUE"].includes(String(error.code))
 
