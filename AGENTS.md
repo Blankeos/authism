@@ -10,7 +10,7 @@ Authism is code to copy, not a package to install. Read [BELIEFS.md](BELIEFS.md)
 4. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along, as `javascript/src/server.ts` does: without it, everyone shares one limit.
 5. **Set the environment** as in [SPEC.md](SPEC.md#settings). Behind a proxy, set `AUTH_TRUSTED_PROXIES` to how many there are. Too low and everyone shares one limit; too high and anyone can pretend to be anyone.
 6. **Guard the app's own endpoints** with `sameSiteOnly` and `needUser`. Use `needFreshUser` for the dangerous ones.
-7. **Bring the pages** in [Your frontend](SPEC.md#your-frontend), made with whatever the app uses. [`example/index.html`](example/index.html) shows every call.
+7. **Bring the pages** in [Your frontend](SPEC.md#your-frontend), made with whatever the app uses. [`demo/site/app.js`](demo/site/app.js) shows every call, without a framework. Never copy `demo/live` or `demo/start.ts`: they are pretend services.
 8. **Run the suite** against the app. Tell the person what passed, what failed, and what you did not run.
 
 Register the callbacks with Google and GitHub: `AUTH_URL/auth/google/callback`, `AUTH_URL/auth/github/callback`.
@@ -21,8 +21,9 @@ Register the callbacks with Google and GitHub: `AUTH_URL/auth/google/callback`, 
 2. No auth libraries. Fine to use: a web framework, a database driver, an Argon2 library, an SMTP client, the language's crypto.
 3. Get the suite running early ([how](suite/README.md)), then go file by file: `requests`, `sign-up`, `sign-in`, `sessions`, `reset`, `account`, `providers`, `limits`, `settings`, `token`.
 4. Run it on every database you support. PostgreSQL finds races and deadlocks that SQLite can't.
-5. Read the lines marked ◦ in the spec and check them by hand.
-6. Break your code on purpose, as [`javascript/breaks.ts`](javascript/breaks.ts) does, and see that the suite notices.
+5. Add one line to `LANGUAGES` in [`demo/start.ts`](demo/start.ts), and go through the demo with it.
+6. Read the lines marked ◦ in the spec and check them by hand.
+7. Break your code on purpose, as [`javascript/breaks.ts`](javascript/breaks.ts) does, and see that the suite notices.
 
 ## Change it
 

@@ -13,7 +13,7 @@ A small auth backend you copy into your app and keep, instead of a library you d
 | [schema](schema) | The tables, for PostgreSQL and SQLite |
 | [suite](suite) | The shared tests: they attack a running server over HTTP |
 | [javascript](javascript) | TypeScript on Bun, with Hono and Kysely |
-| [example](example/index.html) | Every page an app needs, in one plain HTML file |
+| [demo](demo) | Every page an app needs, in plain files, with a live view of what happens |
 
 Rust, Go and Blood come next.
 
@@ -26,15 +26,13 @@ Sponge is your stack. Jam is auth. The picture has [its own folder](cake), and n
 
 ## Try it
 
-You need [Bun](https://bun.sh). Mail is printed in the terminal.
+You need [Bun](https://bun.sh), and no keys or accounts:
 
 ```sh
-cd javascript && bun install
-export AUTH_URL=http://localhost:3000 DATABASE_URL=file:app.db
-bun run setup && bun run dev
+bun demo/start.ts
 ```
 
-Open http://localhost:3000/sign-up.
+Open http://localhost:4420/sign-up. Google, GitHub and mail are pretend. Beside each page you see the request, the answer, the cookie, and how deep into the cake it went.
 
 ## Use it
 

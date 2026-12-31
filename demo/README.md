@@ -1,0 +1,34 @@
+# The demo
+
+```sh
+bun demo/start.ts               # JavaScript answers
+bun demo/start.ts rust          # another language, once it is here
+```
+
+Open http://localhost:4420/sign-up. Ctrl+C stops it and deletes everything.
+
+| | |
+|---|---|
+| `site` | The pages: plain HTML, CSS and JavaScript. No framework, no build. Any backend can serve them. |
+| `start.ts` | Starts one backend with an empty database and stands in front of it |
+| `live` | The panel beside the page, and the pretend Google and GitHub |
+
+## Things to try
+
+- Sign up, open the mail beside the page, and pick `password12345678`.
+- Sign in with a wrong password six times.
+- Continue with Google as someone whose email already has an account.
+- Ask to reset an email that has no account: the page says the same, and no mail comes.
+- Sign in from a private window too, then change your password in the first.
+- Press "Skip 20 minutes", then delete the account.
+
+## Why it can't end up in production
+
+- The panel and the pretend services are never part of a backend. `start.ts` stands in front of an unchanged one and adds them to the page.
+- It listens on this machine only, answers only to `localhost`, and doesn't run with `NODE_ENV=production`.
+- Every backend refuses pretend providers when `AUTH_URL` is `https:`, and refuses `http:` for anything but this machine. The suite checks both.
+- Secrets are cut to four characters before the panel gets them.
+
+## Another language
+
+Add one line to `LANGUAGES` in `start.ts`: its name and how to run it. It gets the settings in [SPEC.md](../SPEC.md#settings).
