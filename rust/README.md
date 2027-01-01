@@ -12,6 +12,6 @@ To check it, from `rust`:
 
 ```sh
 cargo build --release
-(cd ../suite && AUTHISM_CMD=../rust/target/release/authism bun run.ts)
+(cd ../suite && AUTHISM_CMD=../rust/target/release/authism AUTHISM_ORGANIZATIONS=on bun run.ts)
 bun breaks.ts           # breaks the code on purpose, and checks that a test fails each time
 ```

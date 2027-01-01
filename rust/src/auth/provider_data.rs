@@ -28,6 +28,9 @@ pub struct Provider {
     pub pkce: bool,
     #[serde(default)]
     pub form_post: bool,
+    /// Its own errors for someone who says no, besides `access_denied`.
+    #[serde(default)]
+    pub cancelled: Vec<String>,
     #[serde(default)]
     pub callback: Vec<String>,
 
