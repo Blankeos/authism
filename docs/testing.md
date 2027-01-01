@@ -68,7 +68,7 @@ These tests make accounts, guess passwords and fill up limits. So:
 
 - **It proves which database your app uses, before anything else.** The app gets a new, empty one, which is deleted afterwards. In an app made from Authism, the test puts a made-up session into it and asks the app who that is. Any other app signs up one person, whose address must then be in the new database. If it isn't, everything stops.
 - **Only this machine.** Any other address is refused, unless you add a long option that says what it means. Only ever do that to an app that is yours, with data that may be lost.
-- **One mail must reach the pretend mail server before a second one is asked for.** If it doesn't, everything stops. Providers are pretend ones too, as far as [your app lets them](/testing#a-sign-in-that-isnt-authism).
+- **The first link or code that the test asks for must reach the pretend mail server** before it asks for another. If it doesn't, everything stops. Providers are pretend ones too, as far as [your app lets them](/testing#a-sign-in-that-isnt-authism).
 - **Settings that lead to something real are replaced.** That goes for databases, mail servers, and the keys of well-known mail services, in the `.env` files of the app's folder or in your shell. What `start` itself sets is left as it is.
 
 **What can still happen.** When the test starts your app, and only then, this is the most:
@@ -80,7 +80,7 @@ These tests make accounts, guess passwords and fill up limits. So:
 
 The test only looks at databases and mail. A payment service, a file store or a queue gets whatever your app sends to it when somebody signs up. Keep their keys out of `start` and `.env` while you test, or use test keys.
 
-With `"throwaway": true`, or for an app that already runs, you say yourself that the database may be lost, and nobody checks.
+With `"throwaway": true`, or for an app that already runs, you say yourself that the database may be lost, and the test doesn't check which one it is.
 
 ## The config
 

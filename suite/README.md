@@ -19,7 +19,7 @@ An app that isn't Authism says `"authism": false`. Then only the first row runs,
 
 **What a test can't do, it says.** It throws `NotChecked` with a reason: a provider the app doesn't have, a table that isn't there, a limit that came too early. That is never counted as a pass.
 
-**Nothing real is touched, and that is proven first.** Only this machine, unless a long option says otherwise. The app gets a database of its own. Before anything else, the command makes sure that the app really uses it: for Authism with a session planted in it, for others with one account, whose address must turn up in it. Then one mail must reach the pretend server before a second is asked for. If either can't be shown, it stops. [What can still happen](../docs/testing.md#what-it-does-to-your-app).
+**Nothing real is touched, and that is proven first.** Only this machine, unless a long option says otherwise. The app gets a database of its own. Before anything else, the command makes sure that the app really uses it: for Authism with a session planted in it, for others with one account, whose address must turn up in it. Then the first link or code it asks for must reach the pretend mail server before it asks for another. If either can't be shown, it stops. [What can still happen](../docs/testing.md#what-it-does-to-your-app).
 
 **Pretend mail and providers.** Authism takes both from its settings. Others get the same settings, and give them their own names in `start`. In JavaScript, `lib/reroute.mjs` also catches calls to the well-known providers and mail services, so the app's code stays as it is.
 
