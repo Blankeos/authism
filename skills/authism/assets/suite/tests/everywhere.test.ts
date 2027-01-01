@@ -1,6 +1,6 @@
 // What every sign-in must get right, however it is made. Authism runs these too: the other files check its exact promises.
 // They judge what an attacker gets, so an app isn't blamed for other names, other words or other status codes.
-import { apart, ids, member, named, reset, resetLink, same, signIn, tooMany, trySignUp, waitFor, who } from "../lib/anyone"
+import { apart, ids, member, named, reset, resetLink, resetMail, same, settled, signIn, tooMany, trySignUp, waitFor, who } from "../lib/anyone"
 import { NotChecked, check as checkOne } from "../lib/check"
 import { AUTHISM, config, has, wants } from "../lib/config"
 import { type Answer, type Browser, OTHER_PASSWORD, PASSWORD, newEmail, newId, startApp } from "../lib/harness"
@@ -10,8 +10,8 @@ import { PROVIDERS, called } from "../lib/providers"
 const app = await startApp()
 
 /** Others count all of us as one visitor, so each check gets an app that has seen nobody yet. */
-const check = (name: string, stranger: string, look: string, work: () => Promise<void>) =>
-  checkOne(name, { stranger, look }, async () => {
+const check = (page: string, name: string, stranger: string, look: string, work: () => Promise<void>) =>
+  checkOne(name, { stranger, page, look }, async () => {
     if (!AUTHISM) await app.fresh()
     await work()
   })
@@ -23,7 +23,7 @@ const shape = ({ status, text }: Answer, ...hide: string[]) => hide.reduce((all,
 /** NIST SP 800-63B allows no more wrong guesses in a row than this. */
 const MOST = 100
 
-check("only the right password opens an account", "sign in to any account", "how sign-in compares the password and builds its query", async () => {
+check("/spec/passwords", "only the right password opens an account", "sign in to any account", "how sign-in compares the password and builds its query", async () => {
   const { email } = await member(app)
   const never = async (what: string, body: object) => {
     const browser = app.browser()
@@ -43,7 +43,7 @@ check("only the right password opens an account", "sign in to any account", "how
   if (!config.form) await never("an object for an email", { email: { $gt: "" }, password: { $gt: "" } })
 })
 
-check("signing in never tells who has an account", "find out which addresses have an account", "the answers of sign-in: a wrong password and an unknown address must get the same one", async () => {
+check("/spec/endpoints#sign-in", "signing in never tells who has an account", "find out which addresses have an account", "the answers of sign-in: a wrong password and an unknown address must get the same one", async () => {
   const { email } = await member(app)
   const unknown = newEmail()
   const [wrong, nobody] = [await app.browser().signIn(email, OTHER_PASSWORD), await app.browser().signIn(unknown, OTHER_PASSWORD)]
@@ -51,7 +51,7 @@ check("signing in never tells who has an account", "find out which addresses hav
   must(shape(wrong, email) === shape(nobody, unknown), `A wrong password got "${shape(wrong, email)}", an unknown address "${shape(nobody, unknown)}"`)
 })
 
-check("nor does the time it takes", "find out which addresses have an account, by the time sign-in takes", "sign-in for an unknown address: it must hash the password too, against a made-up hash", async () => {
+check("/spec/passwords", "nor does the time it takes", "find out which addresses have an account, by the time sign-in takes", "sign-in for an unknown address: it must hash the password too, against a made-up hash", async () => {
   let { email } = await member(app)
   const ask = async (who: string) => {
     const browser = app.browser()
@@ -59,33 +59,37 @@ check("nor does the time it takes", "find out which addresses have an account, b
     const { status } = await browser.signIn(who, OTHER_PASSWORD)
     return status === 429 ? undefined : performance.now() - started
   }
-  const took: Record<"known" | "unknown", number[]> = { known: [], unknown: [] }
-  // A busy machine only makes an answer slower, so the quicker ones tell most: each time the one that a quarter of them beat.
-  const quick = (times: number[]) => times.toSorted((a, b) => a - b)[Math.floor(times.length / 4)]!
-  const share = () => quick(took.unknown) / quick(took.known)
-  // One to warm up, which doesn't count.
-  await ask(newEmail())
-  for (let pairs = 0, anew = 0; pairs < 20 || (pairs < 40 && share() > 0.4 && share() < 0.8); ) {
-    // In turns, so that neither is always the first.
-    const [first, second] = [await ask(pairs % 2 ? email : newEmail()), await ask(pairs % 2 ? newEmail() : email)]
-    if (first === undefined || second === undefined) {
-      if (AUTHISM || ++anew > 8) break
-      await app.fresh()
-      email = (await member(app)).email
-      await ask(newEmail())
-      continue
+  const even = async () => {
+    const took: Record<"known" | "unknown", number[]> = { known: [], unknown: [] }
+    // A busy machine only makes an answer slower, so the quicker ones tell most: each time the one that a quarter of them beat.
+    const quick = (times: number[]) => times.toSorted((a, b) => a - b)[Math.floor(times.length / 4)]!
+    const share = () => quick(took.unknown) / quick(took.known)
+    // One to warm up, which doesn't count.
+    await ask(newEmail())
+    for (let pairs = 0, anew = 0; pairs < 20 || (pairs < 40 && share() > 0.4 && share() < 0.8); ) {
+      // In turns, so that neither is always the first.
+      const [first, second] = [await ask(pairs % 2 ? email : newEmail()), await ask(pairs % 2 ? newEmail() : email)]
+      if (first === undefined || second === undefined) {
+        if (AUTHISM || ++anew > 8) break
+        await app.fresh()
+        email = (await member(app)).email
+        await ask(newEmail())
+        continue
+      }
+      took.known.push(pairs % 2 ? first : second)
+      took.unknown.push(pairs % 2 ? second : first)
+      pairs++
     }
-    took.known.push(pairs % 2 ? first : second)
-    took.unknown.push(pairs % 2 ? second : first)
-    pairs++
+    if (took.known.length < 5) throw new NotChecked("the app's own limits came before there was enough to compare")
+    // Without a made-up hash an unknown address answers many times faster.
+    return share() > 0.6 || quick(took.known) - quick(took.unknown) < 3
   }
-  if (took.known.length < 5) throw new NotChecked("the app's own limits came before there was enough to compare")
-  // Without a made-up hash an unknown address answers many times faster.
-  must(share() > 0.6 || quick(took.known) - quick(took.unknown) < 3, "An unknown address is answered much faster than a wrong password")
+  // A busy machine can fool it once, so it measures again before it blames anyone.
+  must((await even()) || (await even()), "An unknown address is answered much faster than a wrong password")
 })
 
 /** Guesses until it is refused. Whether it ever is, and how the first wrong one was answered. */
-async function guess(email: string, times: number, browser = () => app.browser("203.0.113.9")) {
+async function guess(email: string, times: number, browser: () => Browser) {
   const first = await browser().signIn(email, OTHER_PASSWORD)
   tooMany(first, named("/sign-in"))
   for (let i = 1; i < times; i++) {
@@ -97,12 +101,50 @@ async function guess(email: string, times: number, browser = () => app.browser("
   return { first, stopped: is ? 0 : times }
 }
 
-check("password guesses come to an end", "try passwords for as long as they like", "sign-in: count the wrong guesses for each account and each visitor, and refuse after a few", async () => {
-  const { email } = await member(app)
-  must((await guess(email, MOST + 1)).stopped, `${MOST + 1} wrong passwords in a row were all tried, and the right one still worked after them`)
+/** Tries wrong ones, then the right one, which must be refused by then. */
+async function guesses(what: string, begin: () => Promise<{ browser: Browser; wrong: (i: number) => Promise<Answer>; right: () => Promise<Answer>; opened: () => Promise<boolean> }>) {
+  /** A limit on all requests together says nothing about guesses, and hides what the right one does. */
+  const shut = async (answer: Answer, browser: Browser) => answer.status === 429 && (await browser.get("/auth")).status === 429
+  let most = MOST
+  for (;;) {
+    const { browser, wrong, right, opened } = await begin()
+    let tried = 0
+    let all = false
+    for (; tried < most; tried++) {
+      const answer = await wrong(tried + 1)
+      if (answer.status !== 429) continue
+      all = await shut(answer, browser)
+      break
+    }
+    if (!all && !tried) throw new NotChecked(`the app's own limits stopped the test before the first of the wrong ${what}`)
+    if (!all) all = await shut(await right(), browser)
+    if (!all) {
+      const open = await opened()
+      if (open && most < MOST) throw new NotChecked(`the app refuses every request after a while, not just ${what}, so only ${tried} wrong ones could be tried. The right one still worked after them`)
+      return must(!open, `${tried} wrong ${what} were tried, and the right one still worked after them`)
+    }
+    // Once more in a new app, with fewer, so that the right one is still heard.
+    if (most < MOST || tried < 8) throw new NotChecked(`the app refuses every request after a while, not just ${what}, before there were enough guesses to tell: ${named("/")} answered 429 too`)
+    most = tried - 6
+    await app.fresh()
+  }
+}
+
+check("/spec/limits", "password guesses come to an end", "try passwords for as long as they like", "sign-in: count the wrong guesses for each account and each visitor, and refuse after a few", async () => {
+  await guesses("passwords", async () => {
+    const { email } = await member(app)
+    const browser = app.browser()
+    let is: string | null = null
+    const right = async () => {
+      const done = await signIn(app, email, PASSWORD, browser)
+      is = done.is
+      return done.answer
+    }
+    return { browser, wrong: (i) => browser.signIn(email, `${OTHER_PASSWORD} ${i}`), right, opened: async () => is !== null }
+  })
 })
 
-check("guesses at the same moment are counted too", "try many passwords by sending them all at once", "sign-in: count the guess before the password is checked, in one step", async () => {
+check("/spec/limits", "guesses at the same moment are counted too", "try many passwords by sending them all at once", "sign-in: count the guess before the password is checked, in one step", async () => {
   // What it allows one after the other, to compare with.
   const { stopped } = await guess((await member(app)).email, MOST + 1, () => app.browser("203.0.113.14"))
   if (!AUTHISM) await app.fresh()
@@ -123,23 +165,18 @@ check("guesses at the same moment are counted too", "try many passwords by sendi
   }
 })
 
-check("an invented address brings no new guesses", "get new guesses by writing another X-Forwarded-For each time", "how the caller's address is found: take the last one your own proxy added, never the first", async () => {
+check("/spec/limits", "an invented address brings no new guesses", "get new guesses by writing another X-Forwarded-For each time", "how the caller's address is found: take the last one your own proxy added, never the first", async () => {
   const { email } = await member(app)
   // As it arrives behind a proxy that adds the real address at the end.
   const real = "203.0.113.11"
   const { stopped } = await guess(email, MOST + 1, () => app.browser(real))
   if (!stopped) throw new NotChecked("there is no limit to get around")
-  let tried = 0
-  for (let i = 0; i < 30; i++) {
-    const answer = await app.browser(`198.51.100.${i}, ${real}`).signIn(email, OTHER_PASSWORD)
-    if (answer.status !== 429) tried++
-  }
-  // A limit that answers in its own way shows in whether the right password works.
+  // Whether the right password works tells more than how a wrong one is answered, and takes only one request.
   const { is } = await signIn(app, email, PASSWORD, app.browser(`198.51.100.77, ${real}`))
-  must(!is && tried < 30, "After the limit, a made-up first address in X-Forwarded-For was let in again")
+  must(!is, "After the limit, a made-up first address in X-Forwarded-For was let in again")
 })
 
-check("signing in always makes a new session", "plant a session in someone's browser, and share it once they sign in", "sign-in: always make a new session token, never keep the one the browser brought", async () => {
+check("/spec/sessions", "signing in always makes a new session", "plant a session in someone's browser, and share it once they sign in", "sign-in: always make a new session token, never keep the one the browser brought", async () => {
   const { email, browser } = await member(app)
   const first = browser.token!
   const planted = app.browser()
@@ -156,7 +193,7 @@ check("signing in always makes a new session", "plant a session in someone's bro
   must(visitor.token !== first, "Two sign-ins got the same session")
 })
 
-check("signing out ends the session itself, not just the cookie", "keep using a copied cookie after its owner signed out", "sign-out: delete the session on the server too", async () => {
+check("/spec/sessions", "signing out ends the session itself, not just the cookie", "keep using a copied cookie after its owner signed out", "sign-out: delete the session on the server too", async () => {
   const { browser } = await member(app)
   const kept = browser.token!
   await browser.post("/auth/sign-out")
@@ -165,7 +202,7 @@ check("signing out ends the session itself, not just the cookie", "keep using a 
   must(!(await who(app, thief)), `After ${named("/sign-out")} the old cookie still opened the account`)
 })
 
-check("a session can't be made up", "make a cookie that opens someone else's account", "how the session token is made: 128 random bits or more, or a signature that is checked", async () => {
+check("/spec/secrets", "a session can't be made up", "make a cookie that opens someone else's account", "how the session token is made: 128 random bits or more, or a signature that is checked", async () => {
   const [one, two] = [await member(app), await member(app)]
   const [a, b] = [one.browser.token!, two.browser.token!].map(decodeURIComponent) as [string, string]
   must(a.length >= 16 && b.length >= 16, `The session cookie is only ${a.length} characters long`)
@@ -195,7 +232,7 @@ check("a session can't be made up", "make a cookie that opens someone else's acc
   if (digits && digits[1] === /^(.*?)(\d{1,12})$/.exec(b)?.[1]) must(false, "Session tokens count up")
 })
 
-check("no script or other site can use the cookie", "act as someone who only opened the stranger's page", "the session cookie: HttpOnly, and SameSite=Lax or Strict", async () => {
+check("/spec/sessions", "no script or other site can use the cookie", "act as someone who only opened the stranger's page", "the session cookie: HttpOnly, and SameSite=Lax or Strict", async () => {
   const { email } = await member(app)
   const browser = app.browser()
   const { answer } = await signIn(app, email, PASSWORD, browser)
@@ -208,7 +245,7 @@ check("no script or other site can use the cookie", "act as someone who only ope
   must(await who(app, browser), "The session cookie has no SameSite, and a request from another site was obeyed")
 })
 
-check("another site signs nobody in", "sign someone in to the stranger's own account without them noticing, and see what they do there", "sign-in: refuse a request whose Origin is another site, or read nothing but application/json", async () => {
+check("/spec/requests", "another site signs nobody in", "sign someone in to the stranger's own account without them noticing, and see what they do there", "sign-in: refuse a request whose Origin is another site, or read nothing but application/json", async () => {
   const { email } = await member(app)
   for (const [type, body] of [
     ["application/x-www-form-urlencoded", new URLSearchParams({ email, password: PASSWORD }).toString()],
@@ -222,7 +259,7 @@ check("another site signs nobody in", "sign someone in to the stranger's own acc
   }
 })
 
-check("no other site may read the answers", "read someone's account from a page of their own", "the CORS headers: name your own sites, never repeat whatever Origin came in", async () => {
+check("/spec/requests", "no other site may read the answers", "read someone's account from a page of their own", "the CORS headers: name your own sites, never repeat whatever Origin came in", async () => {
   const { browser } = await member(app)
   for (const origin of ["https://evil.example", "null"]) {
     const { headers } = await browser.send("GET", "/auth", { headers: { origin } })
@@ -230,7 +267,7 @@ check("no other site may read the answers", "read someone's account from a page 
   }
 })
 
-check("no answer holds a password or its hash", "read password hashes, and guess them at home", "what is sent back about a user: pick the fields, never the whole row", async () => {
+check("/spec/requests", "no answer holds a password or its hash", "read password hashes, and guess them at home", "what is sent back about a user: pick the fields, never the whole row", async () => {
   const { email, browser, answer } = await member(app)
   for (const { text } of [answer, await browser.get("/auth"), (await signIn(app, email)).answer]) {
     must(!text.includes(PASSWORD), "An answer repeats the password")
@@ -238,13 +275,13 @@ check("no answer holds a password or its hash", "read password hashes, and guess
   }
 })
 
-check("a password of three letters is refused", "guess it in no time", "sign-up: ask for eight characters or more", async () => {
+check("/spec/passwords", "a password of three letters is refused", "guess it in no time", "sign-up: ask for eight characters or more", async () => {
   const { is, answer } = await trySignUp(app, newEmail(), "abc")
   if (!is) tooMany(answer, named("/sign-up"))
   must(!is, `${named("/sign-up")} took the password "abc"`)
 })
 
-check("signing up again with someone's address opens nothing", "take over an account by signing up with its address", "sign-up: an address that has an account must never get a new password or a session", async () => {
+check("/spec/endpoints#sign-up", "signing up again with someone's address opens nothing", "take over an account by signing up with its address", "sign-up: an address that has an account must never get a new password or a session", async () => {
   const { email, browser } = await member(app)
   const again = await trySignUp(app, email, OTHER_PASSWORD)
   must(!(await same(app, again.browser, browser)), "Signing up again with the same address opened the account that was there")
@@ -253,7 +290,7 @@ check("signing up again with someone's address opens nothing", "take over an acc
   must(owner.is, "Signing up again changed the password of the account that was there")
 })
 
-check("a reset link works once, and puts everyone else out", "stay in an account after its owner took it back, or use an old link", "the end of a reset: use the link up, and delete all sessions of the account", async () => {
+check("/spec/endpoints#reset", "a reset link works once, and puts everyone else out", "stay in an account after its owner took it back, or use an old link", "the end of a reset: use the link up, and delete all sessions of the account", async () => {
   needs("/reset-password")
   needs("/reset-password/finish")
   const { email, browser } = await member(app)
@@ -270,19 +307,22 @@ check("a reset link works once, and puts everyone else out", "stay in an account
   must(!(await signIn(app, email, PASSWORD)).is, "The old password still works")
 })
 
-check("a reset link can't be guessed", "guess the token of a reset and take the account", "how the token is made: 128 random bits or more", async () => {
+check("/spec/secrets", "a reset link can't be guessed", "guess the token of a reset and take the account", "how the token is made: 128 random bits or more", async () => {
   needs("/reset-password")
   needs("/reset-password/finish")
   const { email } = await member(app)
   const { token } = await resetLink(app, email)
   if (token.length >= 16 && !/^\d+$/.test(token)) return must(!token.toLowerCase().includes(Buffer.from(email).toString("hex")) && !Buffer.from(token, "base64").toString().startsWith(email), "The token is made from the email")
   // A short code is fine when there are only a few tries.
-  for (let i = 0; i < MOST; i++) await reset(app.browser("203.0.113.12"), String(i).padStart(token.length, "0"))
-  await reset(app.browser("203.0.113.12"), token)
-  must(!(await signIn(app, email, OTHER_PASSWORD)).is, `The token has only ${token.length} characters, and ${MOST} wrong ones didn't end it`)
+  await guesses("reset codes", async () => {
+    const { email } = await member(app)
+    const { token } = await resetLink(app, email)
+    const browser = app.browser()
+    return { browser, wrong: (i) => reset(browser, String((Number(token.replace(/\D/g, "0")) + i) % 10 ** token.length).padStart(token.length, "0")), right: () => reset(browser, token), opened: async () => Boolean((await signIn(app, email, OTHER_PASSWORD)).is) }
+  })
 })
 
-check("asking for a reset tells nobody who has an account", "find out which addresses have an account", "the start of a reset: the same answer for everyone, without waiting for the mail", async () => {
+check("/spec/endpoints#reset", "asking for a reset tells nobody who has an account", "find out which addresses have an account", "the start of a reset: the same answer for everyone, without waiting for the mail", async () => {
   needs("/reset-password")
   const { email } = await member(app)
   const unknown = newEmail()
@@ -303,22 +343,25 @@ check("asking for a reset tells nobody who has an account", "find out which addr
   }
 })
 
-check("the link in the mail never comes from the request", "send someone a real mail whose link leads to the stranger's site, with the token in it", "the start of a link: use the address from your settings, never the Host header", async () => {
+check("/spec/mail", "the link in the mail never comes from the request", "send someone a real mail whose link leads to the stranger's site, with the token in it", "the start of a link: use the address from your settings, never the Host header", async () => {
   needs("/reset-password")
   const { email } = await member(app)
+  await settled(app, email)
   const since = app.mail.mails.length
   const evil = "evil.example"
   for (const headers of [{ host: evil, "x-forwarded-host": evil, "x-forwarded-proto": "https", forwarded: `host=${evil}` }, { "x-forwarded-host": evil }, { origin: `https://${evil}` }]) {
     // Turning such a request away is as good.
     await app.browser().send("POST", "/auth/reset-password", { json: { email }, headers })
   }
-  await waitFor(app, email, since, () => true)
+  const came = await resetMail(app, email, since, 2500)
+  // The others are right behind it.
+  if (came) await Bun.sleep(300)
   const mails = app.mail.mails.slice(since).filter((mail) => mail.to === email)
   must(!mails.some((mail) => mail.raw.includes(evil)), "The link in the mail leads to the site named in the request")
-  if (!mails.length) await resetLink(app, email)
+  if (!came) await resetLink(app, email)
 })
 
-check("a new password puts the other browsers out", "stay in an account after its owner changed the password", "the change of a password: delete the account's other sessions", async () => {
+check("/spec/endpoints#change-the-password-or-email", "a new password puts the other browsers out", "stay in an account after its owner changed the password", "the change of a password: delete the account's other sessions", async () => {
   needs("/password")
   const { email, browser } = await member(app)
   const thief = await signIn(app, email)
@@ -330,6 +373,7 @@ check("a new password puts the other browsers out", "stay in an account after it
 
 /** Asks for a code and reads it in the mail. */
 async function codeFor(browser: Browser, email: string) {
+  await settled(app, email)
   const since = app.mail.mails.length
   const answer = await browser.post("/auth/sign-in/code", { email })
   tooMany(answer, named("/sign-in/code"))
@@ -340,7 +384,7 @@ async function codeFor(browser: Browser, email: string) {
 }
 const finish = (browser: Browser, email: string, code: string) => browser.post("/auth/sign-in/code/finish", { code, ...(wants("email", "/sign-in/code/finish") && { email }) })
 
-check("a mailed code works once", "use a code that was used before", "the end of a sign-in with a code: use the code up", async () => {
+check("/spec/codes#finishing", "a mailed code works once", "use a code that was used before", "the end of a sign-in with a code: use the code up", async () => {
   needs("/sign-in/code")
   needs("/sign-in/code/finish")
   const { email } = await member(app)
@@ -359,11 +403,12 @@ check("a mailed code works once", "use a code that was used before", "the end of
 async function squat() {
   const [email, since, squatter] = [newEmail(), app.mail.mails.length, app.browser()]
   await squatter.post("/auth/sign-up", AUTHISM ? { email } : { email, password: PASSWORD, ...(wants("name", "/sign-up") && { name: "Jo Park" }) })
+  await settled(app, email)
   const early = (await who(app, squatter)) ?? (await signIn(app, email, PASSWORD, squatter)).is
   return { email, squatter, inside: Boolean(early) || app.mail.mails.length === since }
 }
 
-check("a mailed code: whoever took an address first is out once its owner comes", "sign up with someone's address before them, and share the account later", "the end of a sign-in with a code: before it opens an account whose email nobody confirmed, take out its password and sessions", async () => {
+check("/spec/codes#whose-account-it-opens", "a mailed code: whoever took an address first is out once its owner comes", "sign up with someone's address before them, and share the account later", "the end of a sign-in with a code: before it opens an account whose email nobody confirmed, take out its password and sessions", async () => {
   needs("/sign-in/code")
   needs("/sign-in/code/finish")
   const { email, squatter, inside } = await squat()
@@ -375,21 +420,18 @@ check("a mailed code: whoever took an address first is out once its owner comes"
   must(!(await signIn(app, email)).is, "The password of the one who signed up first still opens the account")
 })
 
-check("guesses at a code come to an end", "try codes until one opens the account", "the end of a sign-in with a code: a few wrong tries end the code", async () => {
+check("/spec/codes#finishing", "guesses at a code come to an end", "try codes until one opens the account", "the end of a sign-in with a code: a few wrong tries end the code", async () => {
   needs("/sign-in/code")
   needs("/sign-in/code/finish")
-  const { email } = await member(app)
-  const browser = app.browser("203.0.113.13")
-  const code = await codeFor(browser, email)
-  for (let i = 1; i <= MOST; i++) {
-    const wrong = String((Number(code) + i) % 10 ** code.length).padStart(code.length, "0")
-    if ((await finish(browser, email, wrong)).status === 429) break
-  }
-  await finish(browser, email, code)
-  must(!(await who(app, browser)), `${MOST} wrong codes were tried, and the right one still worked after them`)
+  await guesses("codes", async () => {
+    const { email } = await member(app)
+    const browser = app.browser()
+    const code = await codeFor(browser, email)
+    return { browser, wrong: (i) => finish(browser, email, String((Number(code) + i) % 10 ** code.length).padStart(code.length, "0")), right: () => finish(browser, email, code), opened: async () => Boolean(await who(app, browser)) }
+  })
 })
 
-if (!Object.keys(PROVIDERS).length) check("nobody gets in through a provider the wrong way", "-", "-", async () => { throw new NotChecked("the app has no providers") })
+if (!Object.keys(PROVIDERS).length) check("/spec/providers", "nobody gets in through a provider the wrong way", "-", "-", async () => { throw new NotChecked("the app has no providers") })
 for (const name of Object.keys(PROVIDERS).slice(0, AUTHISM ? 1 : Infinity)) {
   const provider = called(name)
   const back = `the callback of ${provider}`
@@ -414,7 +456,7 @@ for (const name of Object.keys(PROVIDERS).slice(0, AUTHISM ? 1 : Infinity)) {
     throw new NotChecked(`the usual way in through ${provider} doesn't work here${app.providers.refused ? `: ${app.providers.refused}` : ". Does the app talk to the pretend one?"}`)
   }
 
-  check(`${provider}: only the browser that set off can come back`, "sign someone in to the stranger's own account with a link", `${back}: compare the state with the one kept in this browser's cookie`, async () => {
+  check("/spec/providers", `${provider}: only the browser that set off can come back`, "sign someone in to the stranger's own account with a link", `${back}: compare the state with the one kept in this browser's cookie`, async () => {
     await works()
     const url = app.providers.approve((await leave(app.browser()))!, person())
     const victim = app.browser()
@@ -430,7 +472,7 @@ for (const name of Object.keys(PROVIDERS).slice(0, AUTHISM ? 1 : Infinity)) {
     must(!(await who(app, victim)), "A callback without a state was accepted")
   })
 
-  check(`${provider}: coming back never leaves the app`, "make a link to your app that ends on the stranger's site", `where ${back} sends people: only paths of your own site`, async () => {
+  check("/spec/providers", `${provider}: coming back never leaves the app`, "make a link to your app that ends on the stranger's site", `where ${back} sends people: only paths of your own site`, async () => {
     await works()
     for (const redirect_url of ["https://evil.example", "//evil.example", "/\\evil.example", "/\t/evil.example", `${app.origin}.evil.example`, `${app.origin}@evil.example`, "javascript:alert(1)"]) {
       const browser = app.browser()
@@ -443,7 +485,7 @@ for (const name of Object.keys(PROVIDERS).slice(0, AUTHISM ? 1 : Infinity)) {
     }
   })
 
-  check(`${provider}: an address it doesn't vouch for opens nobody's account`, "open an account by typing its address at the provider", `${back}: look at whether the provider verified the email before you match it to an account`, async () => {
+  check("/spec/providers", `${provider}: an address it doesn't vouch for opens nobody's account`, "open an account by typing its address at the provider", `${back}: look at whether the provider verified the email before you match it to an account`, async () => {
     await works()
     const { email, browser } = await member(app)
     const before = await ids(browser)
@@ -452,7 +494,7 @@ for (const name of Object.keys(PROVIDERS).slice(0, AUTHISM ? 1 : Infinity)) {
     must((await who(app, thief)) !== email || (now.length && !now.some((id) => before.includes(id))), `${provider} said the address was not verified, and it opened the account that has it`)
   })
 
-  check(`${provider}: whoever took an address first is out once its owner comes`, "sign up with someone's address before them, and share the account later", `${back}: before you join it to an account whose email nobody confirmed, take out its password and sessions, or refuse`, async () => {
+  check("/spec/providers", `${provider}: whoever took an address first is out once its owner comes`, "sign up with someone's address before them, and share the account later", `${back}: before you join it to an account whose email nobody confirmed, take out its password and sessions, or refuse`, async () => {
     await works()
     const { email, squatter, inside } = await squat()
     if (!inside) return

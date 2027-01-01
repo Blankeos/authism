@@ -20,8 +20,11 @@ const { AUTH_TEST_PROVIDERS, ...keys } = providerSettings("", ALL)
 const say = (what: object) => new Promise<void>((done) => process.stdout.write(`authism:${JSON.stringify(what)}\n`, () => done()))
 
 try {
-  // Any answer will do here.
-  const app = await open(keys, true)
+  // Any answer will do here. An app made from Authism may need its tables to start. Another may trip over them, and gets none.
+  const app = await open(keys, true, ["1-sign-in", "2-organizations"]).catch((error: Error) => {
+    if (!error.message.startsWith("The app stopped by itself")) throw error
+    return open(keys, true).catch(() => { throw error })
+  })
   try {
     /** One at a time, as an app may count us. When it has had enough, it starts anew. */
     const ask = async (method: string, path: string, again = true): Promise<{ status: number; text: string; type: string; to: string | null }> => {

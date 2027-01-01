@@ -9,17 +9,21 @@ In your app's folder:
 npx github:Blankeos/authism test
 ```
 
-It starts your app with an empty database, plays the browser, the mail server and the providers, and attacks the sign-in. No AI is involved, so you get the same answer every time. It takes about a minute, and needs [Node](https://nodejs.org) or [Bun](https://bun.sh).
+It starts your app with an empty database, plays the browser, the mail server and the providers, and attacks the sign-in. No AI is involved, so you get the same answer every time. It takes about a minute, and needs [Node](https://nodejs.org). With only [Bun](https://bun.sh), write `bunx --bun` in place of `npx`.
 
-It starts the app with the `start` script in `package.json`. No such script, as in Rust, Go or Blood? Build the app, then say how:
+It starts the app with the `start` script in `package.json`, and says so. No such script, or an app in Rust, Go, Blood or another language with a `package.json` beside it? Then it doesn't guess. Build the app, and say how:
 
 ```sh
 npx github:Blankeos/authism test --start "./server"
 ```
 
+It uses SQLite. An app that only knows PostgreSQL also needs `--database`, with [a server where databases may be made](/testing#the-config).
+
+After a fix, build again before you test again.
+
 ## If your app is different
 
-Is Authism at `/auth`, as it comes? Then you need no config. Otherwise put an `authism.json` in the app's folder, with only what differs:
+Is Authism at `/auth`, as it comes? Then it runs without a config, but checks no providers, organizations or phone app. For those, or when something differs, put an `authism.json` in the app's folder, with only what the test must know:
 
 ```json title="authism.json"
 {
@@ -31,7 +35,7 @@ Is Authism at `/auth`, as it comes? Then you need no config. Otherwise put an `a
 
 A route takes everything under it along: here `/sign-in/google` is at `/api/auth/login/google`.
 
-`npx github:Blankeos/authism init` looks at your app and writes a first one. It says what it found and what it didn't, so read it before you trust it.
+`npx github:Blankeos/authism init` looks at your app and writes a first one. It says what it found and what it didn't, so read it before you trust it. It takes `--start` and `--database` too, and writes down the first. Like `test`, it starts the app with an empty database that has the auth tables.
 
 ## Read the result
 
@@ -43,7 +47,8 @@ FAILED
 
 ✗ a reset link works once
     A stranger could: use an old reset link again
-    Look at: https://authism.pages.dev/spec/endpoints
+    Look at: https://authism.pages.dev/spec/endpoints#reset
+    In the code: the end of a reset: use the link up, and delete all sessions of the account
     Seen: The link worked a second time
 
 NOT CHECKED
@@ -51,8 +56,8 @@ NOT CHECKED
 - https: everything ran over http, so nobody looked at whether the real site marks its cookie Secure
 ```
 
-- **Failed:** what a stranger could do, and where to look. In an app made from Authism the [spec](/spec) is right and the code is wrong. Never loosen a test to get past it.
-- **Not checked:** what it couldn't look at, and why. That is not a pass. It is no advice either: you don't need more providers, or phone apps, to be done.
+- **Failed:** what a stranger could do, and the page that says what is right. In an app made from Authism the [spec](/spec) is right and the code is wrong. Never loosen a test to get past it.
+- **Not checked:** what it couldn't look at, and why. One reason is a limit of your app on all requests together, which can hide what a check wants to see. That is not a pass. It is no advice either: you don't need more providers, or phone apps, to be done.
 - **Passed:** these checks pass, and no more than that. [What no test can see](/not-covered).
 
 A last line tells you when a newer recipe is out, and [what changed](/changes). It is only a warning, and so is not being able to look, as when you are offline.
@@ -105,7 +110,7 @@ What each route is sent. Only a name that differs goes in the config.
 
 - **Read `PORT` and `DATABASE_URL` from the environment**, and Authism's other [settings](/spec/settings). What is set there must win over the app's `.env`.
 - **Answer on `127.0.0.1`.**
-- **Leave the auth tables to the test.** It makes them from [`schema`](https://github.com/Blankeos/authism/tree/main/schema). Your own tables are yours to make: use `IF NOT EXISTS`, and don't fail when only the auth tables are there.
+- **Leave the auth tables to the test**, when it starts the app. It makes them from [`schema`](https://github.com/Blankeos/authism/tree/main/schema). Your own tables are yours to make: use `IF NOT EXISTS`, and don't fail when only the auth tables are there.
 
 Test it the way it runs in production: built, and with `NODE_ENV=production` in `start`. Many apps switch their limits off otherwise.
 
@@ -149,7 +154,7 @@ The app is started anew for each check, so `start` must also make its tables. It
 
 ## An app that already runs
 
-Better let the test start it, since then it can check more. If it can't, for example because the app needs a debugger, start it with the test's settings and an empty database that may be lost:
+Better let the test start it, since then it can check more. If it can't, for example because the app needs a debugger, start it with the test's settings and an empty database that may be lost. Here nobody makes the auth tables for you, so let the app make them first, the way it does for a new database. Put your own command in place of `npm start`:
 
 ```sh
 eval "$(npx github:Blankeos/authism env)"
