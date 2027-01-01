@@ -9,9 +9,9 @@ In your app's folder:
 npx github:Blankeos/authism test
 ```
 
-It starts your app with an empty database, plays the browser, the mail server and the providers, and attacks the sign-in. No AI is involved, so you get the same answer every time. It takes about a minute, and needs [Node](https://nodejs.org) or [Bun](https://bun.sh).
+It starts your app with an empty database, plays the browser, the mail server and the providers, and attacks the sign-in. No AI is involved, so you get the same answer every time. It takes about a minute, and needs [Node](https://nodejs.org). With only [Bun](https://bun.sh), write `bunx --bun` in place of `npx`.
 
-It starts the app with the `start` script in `package.json`. No such script, as in Rust, Go or Blood? Build the app, then say how:
+It starts the app with the `start` script in `package.json`, and says so. No such script, or an app in Rust, Go, Blood or another language with a `package.json` beside it? Then it doesn't guess. Build the app, and say how:
 
 ```sh
 npx github:Blankeos/authism test --start "./server"
@@ -35,17 +35,7 @@ Is Authism at `/auth`, as it comes? Then it runs without a config, but checks no
 
 A route takes everything under it along: here `/sign-in/google` is at `/api/auth/login/google`.
 
-`npx github:Blankeos/authism init` looks at your app and writes a first one. It says what it found and what it didn't, so read it before you trust it. Without a `start` script in `package.json`, it needs `--start` too.
-
-**Does the app stop when its tables aren't there?** Our Go example does. `test` makes the auth tables first, but `init` doesn't, so it can't start that app. Write the file by hand then, with the newest `version` from [what changed](/changes):
-
-```json title="authism.json"
-{
-  "version": "0.1.0",
-  "start": "./server",
-  "providers": ["google"]
-}
-```
+`npx github:Blankeos/authism init` looks at your app and writes a first one. It says what it found and what it didn't, so read it before you trust it. It takes `--start` and `--database` too, and writes down the first. Like `test`, it starts the app with an empty database that has the auth tables.
 
 ## Read the result
 
@@ -57,7 +47,8 @@ FAILED
 
 ✗ a reset link works once
     A stranger could: use an old reset link again
-    Look at: https://authism.pages.dev/spec/endpoints
+    Look at: https://authism.pages.dev/spec/endpoints#reset
+    In the code: the end of a reset: use the link up, and delete all sessions of the account
     Seen: The link worked a second time
 
 NOT CHECKED
@@ -65,8 +56,8 @@ NOT CHECKED
 - https: everything ran over http, so nobody looked at whether the real site marks its cookie Secure
 ```
 
-- **Failed:** what a stranger could do, and where to look. In an app made from Authism the [spec](/spec) is right and the code is wrong. Never loosen a test to get past it.
-- **Not checked:** what it couldn't look at, and why. That is not a pass. It is no advice either: you don't need more providers, or phone apps, to be done.
+- **Failed:** what a stranger could do, and the page that says what is right. In an app made from Authism the [spec](/spec) is right and the code is wrong. Never loosen a test to get past it.
+- **Not checked:** what it couldn't look at, and why. One reason is a limit of your app on all requests together, which can hide what a check wants to see. That is not a pass. It is no advice either: you don't need more providers, or phone apps, to be done.
 - **Passed:** these checks pass, and no more than that. [What no test can see](/not-covered).
 
 A last line tells you when a newer recipe is out, and [what changed](/changes). It is only a warning, and so is not being able to look, as when you are offline.
