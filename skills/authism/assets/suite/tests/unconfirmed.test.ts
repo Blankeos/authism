@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "../lib/check"
 import { type App, type Browser, NO_PROVIDERS, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp } from "../lib/harness"
+import { ANY } from "../lib/providers"
 
 const NO_MAIL = { SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_TLS: undefined, SMTP_FROM: undefined, AUTH_CODE_KEY: undefined }
 const NOTHING = {
@@ -58,7 +59,7 @@ describe.skipIf(onlyRunning)("with email confirmation off", () => {
     const app = await startApp({ AUTH_CONFIRM_EMAIL: "off" })
     const { email, browser: squatter } = await signUp(app)
     const google = { id: newId(), email: newEmail("squatter") }
-    await app.through(squatter, "google", google, { link: true })
+    await app.through(squatter, ANY, google, { link: true })
     // An address nobody proved may be a stranger's: no notices.
     expect(await app.mail.none(email)).toBe(true)
 
@@ -69,18 +70,18 @@ describe.skipIf(onlyRunning)("with email confirmation off", () => {
     expect(await squatter.user()).toBeNull()
     expect((await app.browser().signIn(email)).status).toBe(401)
     const back = app.browser()
-    await app.through(back, "google", google)
+    await app.through(back, ANY, google)
     expect((await back.user())?.email).toBe(google.email)
   })
 
   test("whoever took an address cannot kill the links its owner gets", async () => {
     const app = await startApp({ AUTH_CONFIRM_EMAIL: "off" })
     const { email, browser: squatter } = await signUp(app)
-    await app.through(squatter, "google", { id: newId(), email: newEmail() }, { link: true })
+    await app.through(squatter, ANY, { id: newId(), email: newEmail() }, { link: true })
     const owner = app.browser()
     const { token } = await app.link(owner, "/auth/reset-password", email)
     expect((await squatter.post("/auth/password", { password: "a stone in the soup" })).status).toBe(200)
-    expect((await squatter.delete("/auth/providers/google")).status).toBe(200)
+    expect((await squatter.delete(`/auth/providers/${ANY}`)).status).toBe(200)
     expect((await owner.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
     expect(await squatter.user()).toBeNull()
   })
@@ -129,7 +130,7 @@ describe.skipIf(onlyRunning)("turning confirmation on later", () => {
     const app = await startApp({ AUTH_CONFIRM_EMAIL: "off", ...NO_MAIL })
     const { email, browser: squatter } = await signUp(app)
     const google = { id: newId(), email: newEmail("squatter") }
-    await app.through(squatter, "google", google, { link: true })
+    await app.through(squatter, ANY, google, { link: true })
     await app.restart({ AUTH_CONFIRM_EMAIL: "on", SMTP_HOST: "127.0.0.1", SMTP_PORT: String(app.mail.port), SMTP_TLS: "none", SMTP_FROM: "app@example.com" })
 
     expect((await app.browser().signIn(email, OTHER_PASSWORD)).status).toBe(401)
@@ -140,7 +141,7 @@ describe.skipIf(onlyRunning)("turning confirmation on later", () => {
     expect(refused.cookies).toEqual([])
     const link = linkIn(await app.mail.wait(email, since))!
     app.secret(link.token)
-    expect(errorIn(await app.through(again, "google", google))).toBe("confirm_email")
+    expect(errorIn(await app.through(again, ANY, google))).toBe("confirm_email")
     expect(await again.user()).toBeNull()
 
     // The real owner opens the mail. Knowing the old password is worth nothing after that.

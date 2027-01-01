@@ -15,7 +15,7 @@ Add Discord sign-in using https://github.com/Blankeos/authism
 2. **Add its button** to the sign-in, sign-up and account pages. Pages that draw a button for each one that `/auth/methods` names have it already.
 3. **Name its keys**, `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`, in `.env` and `.env.example`, empty until the person has them, and wherever the app's README lists them. A few providers need more: [the list](/provider-list#the-list) says which. `AUTH_URL` is needed once they are filled in: until then its line can stay commented out.
 4. **Say which callback to register** at the provider: `AUTH_URL/auth/sign-in/<id>/callback`, such as `https://app.example.com/auth/sign-in/google/callback`.
-5. **Run the tests** [with the whole list](/testing#when-your-app-has-only-some-providers), then start the app. `/auth/methods` names the provider once its keys are set, and not before.
+5. **Test it.** Add its id to `providers` in the app's `authism.json`, and run `npx github:Blankeos/authism test` in the app's folder. [More on that](/testing). Then start the app: `/auth/methods` names the provider once its keys are set, and not before.
 6. **Sign in with it once.** The entries were checked against the providers' docs, not with real keys.
 
 ```sh title=".env"

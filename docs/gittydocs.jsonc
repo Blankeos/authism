@@ -38,7 +38,8 @@
         { "label": "Add it by hand", "path": "/add" },
         { "label": "The beliefs", "path": "/beliefs" },
         { "label": "What it does not cover", "path": "/not-covered" },
-        { "label": "JWT add-on", "path": "/tokens" }
+        { "label": "JWT add-on", "path": "/tokens" },
+        { "label": "What changed", "path": "/changes" }
       ]
     },
     {

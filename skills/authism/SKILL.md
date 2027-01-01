@@ -17,16 +17,16 @@ It is only a backend. Pages are the app's own, in whatever it already uses.
 
 <!-- from the docs: add -->
 1. **Pick the example** in the app's language, and read its page: [JavaScript and TypeScript](references/javascript.md), [Rust](references/rust.md), [Go](references/go.md) or [Blood](references/blood.md). If there is none, [port it](references/porting.md).
-2. **Copy the auth folder**, whole: [`javascript/src/auth`](assets/javascript/src/auth) or [`rust/src/auth`](assets/rust/src/auth) to `src/auth`, [`go/auth`](assets/go/auth) to `auth`, or [`blood/src`](assets/blood/src) and [`blood/native`](assets/blood/native). Install what it uses; the language page lists it. Its `providers.json` still holds every provider: the last step cuts it down.
+2. **Copy the auth folder**, whole: [`javascript/src/auth`](assets/javascript/src/auth) or [`rust/src/auth`](assets/rust/src/auth) to `src/auth`, [`go/auth`](assets/go/auth) to `auth`, or [`blood/src`](assets/blood/src) and [`blood/native`](assets/blood/native). Install what it uses; the language page lists it. Its `providers.json` still holds every provider: step 9 cuts it down.
 3. **Use what the app already has:** its framework, its database library and its database. The libraries in our examples are only our picks. Don't add Hono or Kysely, say, to an app that uses something else: change just the lines that touch them, file by file, with the original beside you. Everything else stays as it is, such as the order of the checks, the transactions and the answers. The tests show whether it still follows the spec. Where the app has nothing yet, take our picks.
 4. **Make the tables** from [`schema`](assets/schema): `1-sign-in.sql` for its database, in the app's own database and with its own migrations. Don't rename anything. An app that makes its tables when it starts makes these only if `auth_user` isn't there. The app's columns go in its own tables, pointing at `auth_user.id`.
 5. **Mount it** at `/auth`, on the same origin as the pages. Pass the connection's address along: without it, everyone shares one limit.
 6. **Set the environment.** `DATABASE_URL` and `AUTH_CONFIRM_EMAIL=off` are enough for a first run: no mail server, no keys. Tell the app's owner it is off, and [what that costs](references/unconfirmed.md). Put them in a `.env` that the app reads by itself, so it starts with the same command as before; what is already set wins over the file, even when it is empty. On any port but 3000, set `PORT` or `AUTH_URL` there too. Keep `.env` and the database file out of git, and add a `.env.example`.
 7. **Guard the app's own endpoints** with the same session check, and those that change things with the same cross-site check. Ask for a fresh sign-in before anything dangerous.
 8. **Bring the pages** in [Your frontend](references/frontend.md), with buttons only for the providers that `/auth/methods` names, made with whatever the app uses and in its look. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
-9. **Run the tests** [against the app](references/testing.md), while `providers.json` is still whole: they sign in with every provider.
-10. **Keep only the chosen providers.** Cut the app's `providers.json` down to [the chosen ones](SKILL.md#which-providers), their entries unchanged. With none, the file is `{}`. Build again if the app is built, then run [the one test for a short list](references/testing.md#when-your-app-has-only-some-providers).
-11. **Start it and sign up once**, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused. `/auth/methods` must name only chosen providers, and only those with keys.
+9. **Keep only the chosen providers.** Cut the app's `providers.json` down to [the chosen ones](SKILL.md#which-providers), their entries unchanged. With none, the file is `{}`.
+10. **Start it and sign up once**, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused. `/auth/methods` must name only chosen providers, and only those with keys.
+11. **Test it, as the last step.** Build the app if it is built. In its folder, run `npx github:Blankeos/authism init` once, which writes down the recipe's version and the providers, then `npx github:Blankeos/authism test`. [How to read the result](references/testing.md#read-the-result). Fix what fails and run it again, until nothing does. Keep `authism.json` in git.
 <!-- end -->
 
 ### Turn on email confirmation
@@ -71,7 +71,7 @@ Change nothing else in the app.
 2. **Add its button** to the sign-in, sign-up and account pages. Pages that draw a button for each one that `/auth/methods` names have it already.
 3. **Name its keys**, `<ID>_CLIENT_ID` and `<ID>_CLIENT_SECRET`, in `.env` and `.env.example`, empty until the person has them, and wherever the app's README lists them. A few providers need more: [the list](references/provider-list.md#the-list) says which. `AUTH_URL` is needed once they are filled in: until then its line can stay commented out.
 4. **Say which callback to register** at the provider: `AUTH_URL/auth/sign-in/<id>/callback`, such as `https://app.example.com/auth/sign-in/google/callback`.
-5. **Run the tests** [with the whole list](references/testing.md#when-your-app-has-only-some-providers), then start the app. `/auth/methods` names the provider once its keys are set, and not before.
+5. **Test it.** Add its id to `providers` in the app's `authism.json`, and run `npx github:Blankeos/authism test` in the app's folder. [More on that](references/testing.md). Then start the app: `/auth/methods` names the provider once its keys are set, and not before.
 6. **Sign in with it once.** The entries were checked against the providers' docs, not with real keys.
 
 ```sh title=".env"
@@ -121,13 +121,17 @@ Read the docs named here from `references/`, and copy the tables and the tests f
 
 ## Run the tests
 
-From `assets/suite`, with [Bun](https://bun.sh). They start the app themselves, with an empty database of their own.
+The last step, after every change to the auth. In the app's folder, with Node or [Bun](https://bun.sh). It starts the app itself, with an empty database of its own.
 
 ```sh
-AUTHISM_CMD="bun src/server.ts" AUTHISM_DIR=/path/to/the/app bun run.ts
+node /path/to/this/skill/assets/suite/authism.js init   # once: writes authism.json
+node /path/to/this/skill/assets/suite/authism.js test
 ```
 
-If the server doesn't start, or a test fails for no clear reason, read [what the app must do](references/testing.md#what-your-app-must-do).
+This is the same as `npx github:Blankeos/authism test`, from the files that are here. Exit code `0` means that nothing failed, `1` that something did, `2` that it could not test. Then it says why.
+
+- **Moved or renamed something?** Say so in `authism.json`. [The config](references/testing.md#the-config).
+- **Something is "not checked"?** Pass that on. Never add a provider or a feature to make it go away.
 
 ## Never
 
@@ -146,6 +150,7 @@ Load only what the step needs.
 <!-- from the docs: references -->
 - [The beliefs](references/beliefs.md): The thirteen rules every version holds to, and never breaks.
 - [Blood](references/blood.md): Blood with its own web server and database drivers, for SQLite and PostgreSQL.
+- [What changed](references/changes.md): Every version of the recipe, newest first, and what to do when your app was made from an older one.
 - [Your frontend](references/frontend.md): The pages you bring, what they send, and what to do with each answer.
 - [Go](references/go.md): The standard library with pgx or a pure Go SQLite, for PostgreSQL and SQLite.
 - [JavaScript](references/javascript.md): TypeScript on Bun, with Hono and Kysely, for PostgreSQL and SQLite.
@@ -170,6 +175,6 @@ Load only what the step needs.
 - [Sessions and cookies](references/sessions.md): Cookie names and attributes, how long a session lives, and what fresh means.
 - [Settings](references/settings.md): Environment variables, and when the server must refuse to start.
 - [Unconfirmed emails](references/unconfirmed.md): Letting people in before they prove their email, what that costs, and how to turn it back on.
-- [Test your app](references/testing.md): Run the shared tests against your own app, and read the result.
+- [Test your app](references/testing.md): One command attacks your app's sign-in and says what happened. How to run it, and how to tell it what is different in your app.
 - [JWT add-on](references/tokens.md): Trade a session for a five-minute token that another service can check.
 <!-- end -->

@@ -1,0 +1,27 @@
+{
+  "authism": false,
+  "start": "DB_FILE=$THROWAWAY/sample.db SITE_URL=$AUTH_URL G_ID=$GOOGLE_CLIENT_ID G_SECRET=$GOOGLE_CLIENT_SECRET bun server.ts",
+  "path": "/api",
+  "routes": {
+    "/": "/me",
+    "/sign-up": "/join",
+    "/sign-in": "/login",
+    "/sign-out": "/leave",
+    "/reset-password": "/lost",
+    "/reset-password/finish": "PUT /new",
+    "/password": "/change",
+    "/sign-in/code": "/digits",
+    "/sign-in/code/finish": "/digits/check",
+    "/sign-in/:provider": "/with/:provider",
+    "/sign-in/:provider/callback": "/with/:provider/back"
+  },
+  "fields": {
+    "email": "mail",
+    "password": "pass",
+    "current_password": "old",
+    "redirect_url": "next",
+    "/reset-password/finish": { "token": "t", "password": "secret" },
+    "/sign-in/code/finish": { "email": "mail" }
+  },
+  "providers": ["google"]
+}

@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test"
+import { expect, test } from "../lib/check"
 import { DAY, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp } from "../lib/harness"
+import { ANY, ONE, PROVIDERS } from "../lib/providers"
 
 const app = await startApp()
 const count = (key: string, n: number, until = now() + 600) =>
@@ -97,12 +98,12 @@ test("one address has its own limits", async () => {
   expect((await browser.signIn(email)).status).toBe(429)
   expect((await browser.post("/auth/sign-up", { email: newEmail() })).status).toBe(429)
   expect((await browser.post("/auth/reset-password", { email })).status).toBe(429)
-  expect((await browser.leave("google")).url).toEndWith("/sign-in?error=too_many_requests")
+  if (ANY in PROVIDERS) expect((await browser.leave(ANY)).url).toEndWith("/sign-in?error=too_many_requests")
   // Refusing writes nothing, so it can go on all day without keeping the database busy.
   expect(await rows()).toBe(before)
   member.address = browser.address
   expect((await member.post("/auth/email", { email: newEmail() })).status).toBe(429)
-  expect((await member.leave("google", { link: true })).status).toBe(429)
+  if (ANY in PROVIDERS) expect((await member.leave(ANY, { link: true })).status).toBe(429)
 })
 
 test("a sign-in counts for the address it came from, whoever it is for", async () => {
@@ -161,7 +162,7 @@ test("an inbox gets at most five mails an hour of each kind, and the answer neve
 test("sign-ups asked for while someone else has the address do not use up the owner's", async () => {
   const email = newEmail()
   const squatter = app.browser()
-  await app.through(squatter, "discord", { id: newId(), email })
+  await app.through(squatter, ANY, { id: newId(), email })
   const since = app.mail.mails.length
   for (let i = 0; i < 5; i++) await app.browser().post("/auth/sign-up", { email })
   expect(await came(email, `${app.origin}/sign-in`, since)).toBe(5)
@@ -187,7 +188,7 @@ test("nobody can use up someone's resets before there is an account, nor their c
   const since = app.mail.mails.length
   for (let i = 0; i < 6; i++) await stranger.post("/auth/email", { email })
   expect(await came(email, "/change-email/finish#", since)).toBe(5)
-  await app.through(owner, "github", { id: newId(), email: null })
+  await app.through(owner, ONE, { id: newId(), email: null })
   const { token } = await app.link(owner, "/auth/email", email)
   expect((await owner.post("/auth/email/finish", { token })).status).toBe(200)
   await app.link(app.browser(), "/auth/reset-password", email)

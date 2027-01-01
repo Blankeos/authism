@@ -30,7 +30,7 @@ Anything your role doesn't cover is `403 not_allowed`.
 
 **The mail names neither the organization nor who invited.** *Why: anyone can make one, and call it what they like. Your server would be sending their words to strangers.* The page behind the link asks `POST /auth/invitation`, which shows the name.
 
-`POST /auth/invitation/finish` takes someone in. They must be signed in, with exactly the address it was sent to (`403 other_email`) and that address proven (`403 confirm_email`, and the confirm mail). Refusing uses nothing up. One `DELETE … RETURNING` decides who used it. Someone who is a member by then keeps their role.
+`POST /auth/invitation/finish` takes someone in. They must be signed in, with exactly the address it was sent to (`403 other_email`) and that address proven (`403 confirm_email`, and the confirm mail; without mail the same answer, and nothing is sent or printed). Refusing uses nothing up. One `DELETE … RETURNING` decides who used it. Someone who is a member by then keeps their role.
 
 ## At the same moment
 

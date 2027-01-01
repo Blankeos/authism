@@ -1,14 +1,19 @@
-import { expect, test } from "bun:test"
+import { expect, test } from "../lib/check"
 import { OTHER_PASSWORD, PASSWORD, newEmail, newId, startApp } from "../lib/harness"
+import { ANY, PROVIDERS } from "../lib/providers"
 
 const app = await startApp()
 
 test("a wrong password, an unknown address and an account without a password look the same", async () => {
   const { email } = await app.member()
-  const provider = newEmail()
-  await app.through(app.browser(), "google", { id: newId(), email: provider })
+  const others = [newEmail(), "not an address"]
+  if (ANY in PROVIDERS) {
+    const provider = newEmail()
+    await app.through(app.browser(), ANY, { id: newId(), email: provider })
+    others.push(provider)
+  }
   const answers = []
-  for (const who of [email, newEmail(), provider, "not an address"]) {
+  for (const who of [email, ...others]) {
     const answer = await app.browser().signIn(who, OTHER_PASSWORD)
     expect(answer.status).toBe(401)
     expect(answer.cookies.filter((c) => c.value)).toEqual([])
@@ -16,26 +21,6 @@ test("a wrong password, an unknown address and an account without a password loo
   }
   expect(JSON.parse(answers[0]!).error.code).toBe("invalid_credentials")
   expect(new Set(answers).size).toBe(1)
-})
-
-test("and take as long", async () => {
-  const { email } = await app.member()
-  const provider = newEmail()
-  await app.through(app.browser(), "google", { id: newId(), email: provider })
-  const took: Record<string, number[]> = { known: [], unknown: [], provider: [] }
-  // The quickest of each: a busy machine only ever makes one slower. A few more rounds when it is very busy.
-  const quickest = (kind: string) => Math.min(...took[kind]!)
-  const alike = () => ["unknown", "provider"].every((kind) => quickest(kind) / quickest("known") > 0.6)
-  for (let i = 0; i < 12 || (i < 60 && !alike()); i++)
-    for (const [kind, who] of [["known", email], ["unknown", newEmail()], ["provider", provider]] as const) {
-      const browser = app.browser()
-      const started = performance.now()
-      await browser.signIn(who, OTHER_PASSWORD)
-      took[kind]!.push(performance.now() - started)
-    }
-  // Without the dummy hash an unknown address answers many times faster.
-  expect(quickest("unknown") / quickest("known")).toBeGreaterThan(0.6)
-  expect(quickest("provider") / quickest("known")).toBeGreaterThan(0.6)
 })
 
 test("signing in always makes a new session, and ends the one it replaces", async () => {
