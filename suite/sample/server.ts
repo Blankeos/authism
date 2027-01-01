@@ -1,9 +1,13 @@
 // A small sign-in that isn't Authism, with other paths, other fields and other answers. It is here to test the tests.
-// HOLES="endless,short" opens some holes on purpose: see holes.ts. Never copy this into an app.
+// HOLES="endless,short" opens some holes on purpose: see holes.ts. HABITS are harmless, and may confuse a test. Never copy this into an app.
 import { Database } from "bun:sqlite"
 
 const holes = new Set((process.env.HOLES ?? "").split(","))
 const hole = (name: string) => holes.has(name)
+/** "greets" and "greets late": a mail after signing up, before or long after the next one. "crowded": a limit on all requests together. */
+const habits = new Set((process.env.HABITS ?? "").split(","))
+const greets = habits.has("greets") ? 400 : habits.has("greets late") ? 2200 : 0
+let asked = 0
 const db = new Database(process.env.DB_FILE ?? ":memory:")
 db.run(`CREATE TABLE IF NOT EXISTS people (nr INTEGER PRIMARY KEY, mail TEXT UNIQUE, pass_hash TEXT, proven INTEGER DEFAULT 0, google TEXT UNIQUE)`)
 db.run(`CREATE TABLE IF NOT EXISTS tickets (ticket TEXT PRIMARY KEY, nr INTEGER)`)
@@ -78,6 +82,7 @@ const routes: Record<string, (req: Request, body: Body, url: URL) => Promise<Res
     if (old) db.query("UPDATE people SET pass_hash = ? WHERE nr = ?").run(hash, old.nr)
     else db.query("INSERT INTO people (mail, pass_hash) VALUES (?, ?)").run(mail, hash)
     const one = byMail(mail)!
+    if (greets) setTimeout(() => send(mail, "Is this you?", `<p>Welcome. <a href="${SITE}/hello?t=${random()}">Yes, it is</a>, or type ${digits()}.</p>`).catch(() => {}), greets)
     return answer(201, { person: about(one) }, [enter(req, one.nr)])
   },
   "POST /api/login": async (req, { mail, pass }) => {
@@ -104,7 +109,7 @@ const routes: Record<string, (req: Request, body: Body, url: URL) => Promise<Res
     const site = hole("host") ? `http://${req.headers.get("x-forwarded-host") ?? req.headers.get("host")}` : SITE
     if (byMail(mail)) {
       note("lost", mail, token)
-      const sent = send(mail, "A new password", `<p>Choose one: <a href="${site}/new?for=pass&amp;t=${token}">here</a></p>`)
+      const sent = Bun.sleep(habits.has("greets") ? 700 : 0).then(() => send(mail, "A new password", `<p>Choose one: <a href="${site}/new?for=pass&amp;t=${token}">here</a></p>`))
       if (hole("lost waits")) await sent
       else sent.catch(() => {})
     }
@@ -137,7 +142,7 @@ const routes: Record<string, (req: Request, body: Body, url: URL) => Promise<Res
     return answer(202, { sent: true })
   },
   "POST /api/digits/check": (req, { mail, code }) => {
-    if (!hole("digits endless") && full(`digits ${mail}`)) return no(429, "later")
+    if (!hole("digits endless") && full(`digits ${mail}`)) return habits.has("crowded") ? no(400, "that is not right") : no(429, "later")
     count(`digits ${mail}`)
     if (!noteFor("digits", `${mail} ${code}`)) return no(400, "that is not right")
     if (!hole("digits twice")) db.query("DELETE FROM notes WHERE kind = 'digits' AND mail = ?").run(mail)
@@ -178,6 +183,7 @@ const routes: Record<string, (req: Request, body: Body, url: URL) => Promise<Res
 Bun.serve({
   hostname: "127.0.0.1", port: Number(process.env.PORT ?? 4000),
   async fetch(req) {
+    if (habits.has("crowded") && ++asked > 40) return no(429, "too many requests")
     const url = new URL(req.url)
     const route = routes[`${req.method} ${url.pathname}`]
     if (!route) return no(404, "nothing here")

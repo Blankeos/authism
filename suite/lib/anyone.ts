@@ -16,7 +16,7 @@ const named = (route: string) => {
 /** Who the app says this browser is: an email, "someone" when it names none, or null. */
 export async function who(app: App, browser: Browser, emails: string[] = []): Promise<string | null> {
   const [answer, nobody] = [await browser.get("/auth"), await app.browser().get("/auth")]
-  tooMany(answer, named("/"))
+  if (answer.status === 429 && !AUTHISM) throw new NotChecked(`the app's limit on all requests together stopped the test: ${named("/")} answered 429 too`)
   if (answer.status >= 300 || !answer.text || answer.text === nobody.text) return null
   return emails.find((email) => answer.text.toLowerCase().includes(email.toLowerCase())) ?? /[\w.+-]+@example\.com/.exec(answer.text)?.[0] ?? "someone"
 }
@@ -58,6 +58,41 @@ const waitFor = (app: App, email: string, since: number, which: (mail: Mail) => 
   }
   look()
 })
+
+/** Whether the app writes to whoever signs up, once we know, and what the links in those mails open. */
+let greets: boolean | undefined
+const greetings = new Set<string>()
+/** What a link opens, without what is new each time. */
+const opens = ({ page, token }: { page: string; token: string }) => {
+  const url = new URL(page)
+  const words = [url.searchParams, new URLSearchParams(url.hash.slice(1))].flatMap((all) => [...all].map(([name, value]) => `${name}=${/^[a-z_-]{1,20}$/i.test(value) ? value : ""}`))
+  return [url.pathname.replace(token, ""), ...words].join(" ")
+}
+
+/** Waits until the mail about signing up is in, so that nobody takes it for a later one. */
+export async function settled(app: App, email: string) {
+  if (AUTHISM || greets === false) return
+  const mail = await waitFor(app, email, 0, () => true, greets ? 5000 : 1500)
+  greets ??= Boolean(mail)
+  const link = mail && linkIn(mail)
+  if (link) greetings.add(opens(link))
+}
+
+/** The mail with the reset link. One about signing up may come late: what its link opens tells them apart. */
+export async function resetMail(app: App, email: string, since: number, ms = 8000) {
+  const like = (mail: Mail) => {
+    const link = linkIn(mail)
+    if (!link) return 0
+    const what = opens(link)
+    if (greetings.has(what)) return 1
+    return /reset|forg[eo]t|recover|lost|pass/i.test(what) ? 3 : /verif|confirm|activat|welcome|sign-?up/i.test(what) ? 1 : 2
+  }
+  const sure = await waitFor(app, email, since, (mail) => like(mail) > (greets ? 1 : 2), 1000)
+  if (sure) return sure
+  const maybe = await waitFor(app, email, since, (mail) => like(mail) > 1, ms - 1000)
+  // The one about signing up was in before, so this is another one, whatever it opens.
+  return maybe ?? (greets ? waitFor(app, email, since, (mail) => like(mail) > 0, 0) : undefined)
+}
 
 /** Tries to sign up, through the mail if the app wants that. `is` is null when it didn't work. */
 export async function trySignUp(app: App, email = newEmail(), password = PASSWORD, browser = app.browser()) {
@@ -107,12 +142,13 @@ async function findCookie(app: App, browser: Browser) {
 
 /** Asks for a mail and reads the link in it. */
 export async function resetLink(app: App, email: string, browser = app.browser()) {
+  await settled(app, email)
   const since = app.mail.mails.length
   const answer = await browser.post("/auth/reset-password", { email })
   tooMany(answer, named("/reset-password"))
-  const mail = await waitFor(app, email, since, (one) => linkIn(one) !== null, 8000)
+  const mail = await resetMail(app, email, since)
   if (!mail) throw new NotChecked(app.mail.mails.length > since || answer.status >= 400
-    ? `${named("/reset-password")} answered ${asked(answer)}, and no link came`
+    ? `${named("/reset-password")} answered ${asked(answer)}, and no reset link came`
     : `no mail came from ${named("/reset-password")}. Does the app send to the pretend mail server?`)
   return { answer, mail, ...linkIn(mail)! }
 }

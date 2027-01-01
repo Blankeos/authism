@@ -15,10 +15,10 @@ export type Result = {
   file: string; name: string; result: "passed" | "failed" | "not checked"
   /** Why it failed, or why it was not checked. */
   why?: string
-  stranger?: string; look?: string
+  stranger?: string; page?: string; look?: string
 }
-/** What a stranger could do if this fails, and where to look. */
-type About = { stranger?: string; look?: string }
+/** What a stranger could do if this fails, the page that says what is right, and what to look at in the code. */
+type About = { stranger?: string; page?: string; look?: string }
 type Work = (...args: any[]) => unknown
 
 const OUT = process.env.AUTHISM_RESULTS
