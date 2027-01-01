@@ -268,13 +268,20 @@ fn app_urls(own: &str) -> Result<Vec<String>, String> {
                         https://phone.example.com/signed-in or com.example.app:/signed-in, without ? # * @ or \\"
                 .into());
         }
-        if Url::parse(url).is_ok_and(|url| url.origin().ascii_serialization() == own) {
+        if place(url) == place(own) {
             return Err("AUTH_APP_URLS must not be on the address of AUTH_URL: a script there could read what comes \
                         back. Give the app a host of its own"
                 .into());
         }
     }
     Ok(list)
+}
+
+/// The scheme, host and port, however they are written. A dot at the end of a host names the same one.
+fn place(address: &str) -> Option<(String, String, Option<u16>)> {
+    let url = Url::parse(address).ok()?;
+    let host = url.host_str()?;
+    Some((url.scheme().into(), host.strip_suffix('.').unwrap_or(host).into(), url.port_or_known_default()))
 }
 
 /// `https://` with a host and a path, or a scheme of the app's own: a domain it owns, backwards.

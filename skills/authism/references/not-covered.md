@@ -12,11 +12,11 @@ The rules around linking accounts and taking one back were revised on 1 January 
 
 | | PostgreSQL | SQLite |
 |---|---|---|
-| Rust, with all the new rules and their 260 tests (258 on SQLite) | 336 of 336 caught | 321 of 321 |
+| Rust, with all the new rules and their 286 tests (284 on SQLite) | 345 of 345 caught | 330 of 330 |
 | Go | 160 of 160 | 154 of 154 |
 | Blood, on macOS only | 136 of 136 | 132 of 132 |
 
-One of Go's, a deadlock at sign-up, depends on timing: a busy machine can miss it. Three reviews of the Rust version by AI agents found 18 problems, and 17 are fixed. The last one waits for the spec, where two pages differ: a phone app's visit that has run out also ends a page's own visit in the same browser. The fixes of the last review were tested, but not reviewed afresh.
+One of Go's, a deadlock at sign-up, depends on timing: a busy machine can miss it. Three reviews of the Rust version by AI agents found 18 problems, and all are fixed. The fixes of the last review, and the few rules that came after it, were tested, but not reviewed afresh.
 
 What was left as it is, is written down where it belongs: [what linking by email costs](../references/providers.md#what-this-costs), [what unconfirmed emails cost](../references/unconfirmed.md), what a full [limit](../references/limits.md) does to an account that has only a password, and a Microsoft setting in [the list](../references/provider-list.md).
 
