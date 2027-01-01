@@ -17,7 +17,7 @@ The rules around linking accounts and taking one back were revised on 1 January 
 |---|---|---|
 | Rust | 164 of 164 caught | 157 of 157 |
 | Go | 160 of 160 | 154 of 154 |
-| Blood, on macOS only | 136 of 136 | 132 of 132 |
+| Blood, on macOS only. This row is with all the rules of 1 January 2027: 286 tests on PostgreSQL 18, 284 on SQLite | 300 of 300 | 289 of 289 |
 
 One of Go's, a deadlock at sign-up, depends on timing: a busy machine can miss it. Two reviews of the Rust version by AI agents found 13 problems, all fixed.
 
