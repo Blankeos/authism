@@ -25,7 +25,7 @@ use super::{
     routes_apps::{self, Opens},
     secrets,
     sessions::{self, Fresh, SignedIn},
-    visit::{Cookie, Fields, Text, Visit, small_body, was_sent_from_elsewhere},
+    visit::{Cookie, Fields, Text, Visit, is_from_app, small_body, was_sent_from_elsewhere},
     words,
 };
 
@@ -250,10 +250,8 @@ pub async fn callback(name: Name, RawQuery(query): RawQuery, visit: Visit) -> Re
     let query = Query(query.unwrap_or_default());
     let flow = match take_flow(&visit, &client.name, query.get("state")).await {
         Ok(flow) => flow,
-        Err(trouble) => {
-            visit.clear_cookie(Cookie::Flow);
-            return Ok(see(auth, &with_query("/sign-in", "error", trouble.code())));
-        }
+        // Any site can send someone here. Another visit of theirs, still under way, must not end with it.
+        Err(trouble) => return Ok(see(auth, &with_query("/sign-in", "error", trouble.code()))),
     };
     // An app's visit has its own cookie, and must not end a page's visit in the same browser.
     visit.clear_cookie(if flow.code_challenge.is_some() { Cookie::AppFlow } else { Cookie::Flow });
@@ -489,6 +487,9 @@ pub async fn form_back(State(auth): State<Auth>, request: Request, next: Next) -
     let name = request.uri().path().strip_prefix("/auth/sign-in/").and_then(|path| path.strip_suffix("/callback"));
     let client = name.and_then(|name| auth.settings.client(name)).filter(|client| client.provider.form_post);
     let Some(client) = client.filter(|_| request.method() == Method::POST) else { return next.run(request).await };
+    if is_from_app(request.headers()) {
+        return Refusal::InvalidRequest.into_response();
+    }
 
     let body = match small_body(request.into_body()).await {
         Ok(body) => body,
