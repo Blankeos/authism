@@ -53,31 +53,35 @@ check("signing in never tells who has an account", "find out which addresses hav
 
 check("nor does the time it takes", "find out which addresses have an account, by the time sign-in takes", "sign-in for an unknown address: it must hash the password too, against a made-up hash", async () => {
   let { email } = await member(app)
-  // Two answers right after each other are slowed down alike, however busy the machine is. So count the pairs, not the time.
-  let [pairs, faster, anew] = [0, 0, 0]
   const ask = async (who: string) => {
     const browser = app.browser()
     const started = performance.now()
     const { status } = await browser.signIn(who, OTHER_PASSWORD)
-    return { time: performance.now() - started, refused: status === 429 }
+    return status === 429 ? undefined : performance.now() - started
   }
+  const took: Record<"known" | "unknown", number[]> = { known: [], unknown: [] }
+  // A busy machine only makes an answer slower, so the quicker ones tell most: each time the one that a quarter of them beat.
+  const quick = (times: number[]) => times.toSorted((a, b) => a - b)[Math.floor(times.length / 4)]!
+  const share = () => quick(took.unknown) / quick(took.known)
   // One to warm up, which doesn't count.
   await ask(newEmail())
-  while (pairs < 12 || (pairs < 40 && faster > pairs * 0.4 && faster < pairs * 0.8)) {
-    const [unknown, known] = pairs % 2 ? [await ask(newEmail()), await ask(email)] : [await ask(email), await ask(newEmail())].reverse() as [Awaited<ReturnType<typeof ask>>, Awaited<ReturnType<typeof ask>>]
-    if (unknown.refused || known.refused) {
-      if (AUTHISM || ++anew > 6) break
+  for (let pairs = 0, anew = 0; pairs < 20 || (pairs < 40 && share() > 0.4 && share() < 0.8); ) {
+    // In turns, so that neither is always the first.
+    const [first, second] = [await ask(pairs % 2 ? email : newEmail()), await ask(pairs % 2 ? newEmail() : email)]
+    if (first === undefined || second === undefined) {
+      if (AUTHISM || ++anew > 8) break
       await app.fresh()
       email = (await member(app)).email
       await ask(newEmail())
       continue
     }
+    took.known.push(pairs % 2 ? first : second)
+    took.unknown.push(pairs % 2 ? second : first)
     pairs++
-    if (unknown.time < known.time * 0.6 && known.time - unknown.time > 3) faster++
   }
-  if (pairs < 5) throw new NotChecked("the app's own limits came before there was enough to compare")
+  if (took.known.length < 5) throw new NotChecked("the app's own limits came before there was enough to compare")
   // Without a made-up hash an unknown address answers many times faster.
-  must(faster < pairs * 0.7, "An unknown address is answered much faster than a wrong password")
+  must(share() > 0.6 || quick(took.known) - quick(took.unknown) < 3, "An unknown address is answered much faster than a wrong password")
 })
 
 /** Guesses until it is refused. Whether it ever is, and how the first wrong one was answered. */
