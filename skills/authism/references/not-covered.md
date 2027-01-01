@@ -10,7 +10,7 @@ Then each was broken on purpose, one flaw at a time, to see whether the tests no
 
 | | Caught on PostgreSQL | On SQLite |
 |---|---|---|
-| JavaScript | 349 of 349 | 334 of 334 |
+| JavaScript | 351 of 351 | 336 of 336 |
 | Rust | 345 of 345 | 330 of 330 |
 | Go | 330 of 330 | 314 of 314 |
 | Blood, on macOS only | 300 of 300 | 289 of 289 |

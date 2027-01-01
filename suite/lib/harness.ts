@@ -53,9 +53,10 @@ export const newEmail = (name = "ana") => `${name}.${(count++).toString(36)}@exa
 export const newId = () => String(count++)
 const newAddress = () => `10.${crypto.getRandomValues(new Uint8Array(3)).join(".")}`
 
-/** Where the pretend phone app waits: a link that only it can open, and an address of its own making. */
-export const APP_LINK = config.app_url ?? "https://phone.example.com/signed-in"
-export const APP_SCHEME = "com.example.phone:/signed-in"
+const LINK = "https://phone.example.com/signed-in"
+/** Where the pretend phone app waits. One of the two is a link that only it can open, the other an address of its own making. */
+export const APP_LINK = config.app_url ?? LINK
+export const APP_OTHER = APP_LINK.startsWith("https:") ? "com.example.phone:/signed-in" : LINK
 
 /** Calls to well-known providers and mail services come to the pretend ones, in an app that runs on Node or Bun. */
 const rerouted = (url: string): Env => {
@@ -82,7 +83,7 @@ function settings(port: number, database: string, mail: MailServer, providers: P
     AUTH_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64"),
     AUTH_TOKEN_AUDIENCE: "pretend-service",
     AUTH_CODE_KEY: Buffer.alloc(32, 9).toString("base64"),
-    AUTH_APP_URLS: `${APP_LINK}, ${APP_SCHEME}`,
+    AUTH_APP_URLS: `${APP_LINK}, ${APP_OTHER}`,
   }
 }
 

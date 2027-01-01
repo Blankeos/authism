@@ -1,5 +1,5 @@
 import { describe, expect, test } from "../lib/check"
-import { type Answer, APP_LINK, APP_SCHEME, NO_PROVIDERS, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp, tryToStart } from "../lib/harness"
+import { type Answer, APP_LINK, APP_OTHER, NO_PROVIDERS, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp, tryToStart } from "../lib/harness"
 import { codeIn } from "../lib/mail"
 import { ANY, ONE, TWO, called, need } from "../lib/providers"
 
@@ -17,7 +17,7 @@ async function signedIn(person = { id: newId(), email: newEmail() }, provider = 
 
 describe("signing in through the phone's browser", () => {
   test("the app gets a code, trades it for its token, and the browser stays signed out", async () => {
-    for (const redirect_url of [APP_LINK, APP_SCHEME]) {
+    for (const redirect_url of [APP_LINK, APP_OTHER]) {
       const phone = app.phone()
       const person = { id: newId(), email: newEmail() }
       const { back, code, verifier } = await phone.through(ANY, person, { redirect_url })
@@ -53,7 +53,7 @@ describe("signing in through the phone's browser", () => {
   }
 
   test("only an address that is on the list, letter by letter", async () => {
-    const real = [APP_LINK, APP_SCHEME]
+    const real = [APP_LINK, APP_OTHER]
     const wrong = ["https://evil.example/", real.join(", "), "*", "", ...real.flatMap(near)]
     if (wrong.some((one) => real.includes(one))) throw new Error("The test is wrong: it took a real address for a near one")
     const phone = app.phone()
@@ -145,8 +145,8 @@ describe("signing in through the phone's browser", () => {
     const { email } = await app.member()
     expect((await phone.through("gitlab", { id: newId(), email, verified: false })).error).toBe("account_exists")
     await app.db`INSERT INTO auth_limit (key, count, resets_at) VALUES (${`start_address:${phone.browser.address}`}, 60, ${now() + 600}) ON CONFLICT (key) DO UPDATE SET count = 60`
-    const full = await phone.open("google", { redirect_url: APP_SCHEME, code_challenge: phone.secret().challenge })
-    expect(full.headers.get("location")).toBe(`${APP_SCHEME}?error=too_many_requests`)
+    const full = await phone.open("google", { redirect_url: APP_OTHER, code_challenge: phone.secret().challenge })
+    expect(full.headers.get("location")).toBe(`${APP_OTHER}?error=too_many_requests`)
   })
 })
 
