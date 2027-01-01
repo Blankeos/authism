@@ -69,7 +69,7 @@ npx github:Blankeos/authism test --start "./server"
 
 It makes the tables itself, in a new SQLite database. If your `main.go` imports only the PostgreSQL driver, add `--database` with [a server where databases may be made](../references/testing.md#the-config).
 
-To check your providers, organizations and phone app too, write an `authism.json` beside `go.mod`, with only what your app has. `authism init` can't write it here, because `auth.New` stops an app without tables.
+To check your providers, organizations and phone app too, put an `authism.json` beside `go.mod`. `npx github:Blankeos/authism init --start "./server"` writes a first one. Leave in it only what your app has:
 
 ```json title="authism.json"
 {
