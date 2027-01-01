@@ -72,10 +72,13 @@ function options(argv: string[]) {
   return { given, rest }
 }
 
+/** Files of an app in another language. A package.json beside one of these may be only its frontend. */
+const OTHERS = ["go.mod", "Cargo.toml", "package.blood", "pyproject.toml", "requirements.txt", "Gemfile", "composer.json", "mix.exs", "pom.xml", "build.gradle", "build.gradle.kts"]
+
 const isLocal = (host: string) => /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(host)
 
 /** The config, what was said on the command line, and what the folder gives away. */
-function prepare(folder: string, given: Record<string, string | boolean>, address?: string) {
+function prepare(command: "test" | "init", folder: string, given: Record<string, string | boolean>, address?: string) {
   const found = read(folder)
   const config: Config = { ...found }
   if (address) {
@@ -93,7 +96,8 @@ function prepare(folder: string, given: Record<string, string | boolean>, addres
   if (!config.url && !config.start) {
     const file = join(folder, "package.json")
     const script = existsSync(file) && JSON.parse(readFileSync(file, "utf8")).scripts?.start
-    if (!script) throw new Stop(`How does this app start? Say: ${ME} test --start "<command>"\nOr start it yourself, and give its address: ${ME} test http://localhost:3000`)
+    const other = OTHERS.find((name) => existsSync(join(folder, name)))
+    if (!script || other) throw new Stop(`How does this app start? ${script ? `There is a ${other} here, and the start script in package.json, \`${script}\`, may be only its frontend. ` : ""}Say: ${ME} ${command} --start "<command>"\nOr start it yourself, and give its address: ${ME} ${command} http://localhost:3000`)
     config.start = script
     from = "package.json"
   }
@@ -111,6 +115,8 @@ function prepare(folder: string, given: Record<string, string | boolean>, addres
   return { config, found: Boolean(found), from }
 }
 
+const starting = (config: Config, from: string) => `Starting the app with \`${config.start}\`, from ${from}`
+
 const settingsFor = (config: Config, folder: string, more: string[] = []) => ({
   ...process.env,
   AUTHISM_CONFIG: JSON.stringify(config),
@@ -124,7 +130,8 @@ const settingsFor = (config: Config, folder: string, more: string[] = []) => ({
   // An app that isn't Authism starts anew for each check, and may take its time.
   AUTHISM_TIMEOUT: config.authism === false ? "240000" : undefined,
   // The app's programs, as a package script finds them.
-  PATH: [join(folder, "node_modules/.bin"), process.env.PATH].join(":"),
+  // `bunx --bun` puts a "node" that is Bun first. A real one wins, as it does when the app runs.
+  PATH: [join(folder, "node_modules/.bin"), ...(process.env.PATH ?? "").split(":").sort((a, b) => Number(/\/bun-node-/.test(a)) - Number(/\/bun-node-/.test(b)))].join(":"),
 })
 
 /** One look at the app, in a process of its own, before any test: does it start, is the database ours, can we sign up? */
@@ -167,12 +174,12 @@ const indent = (text: string, by: string) => text.split("\n").map((line, i) => (
 async function test(argv: string[]) {
   const { given, rest } = options(argv)
   const folder = process.cwd()
-  const { config, found, from } = prepare(folder, given, rest[0])
+  const { config, found, from } = prepare("test", folder, given, rest[0])
   const json = Boolean(given["--json"])
   const say = (text = "") => { if (!json) console.log(text) }
   const ours = config.authism !== false
   const mine = config.providers ?? []
-  say(`${config.url ? `Testing ${config.url}` : `Starting the app with \`${config.start}\`, from ${from}`}, on ${config.database && config.database !== "sqlite" ? "PostgreSQL" : config.url ? "its own database" : "SQLite"}`)
+  say(`${config.url ? `Testing ${config.url}` : starting(config, from)}, on ${config.database && config.database !== "sqlite" ? "PostgreSQL" : config.url ? "its own database" : "SQLite"}`)
 
   const started = Date.now()
   const { providers = [], cookie } = await look(config, folder)
@@ -188,9 +195,9 @@ async function test(argv: string[]) {
   const order = files()
   all.sort((a, b) => order.indexOf(a.file) - order.indexOf(b.file))
 
-  const failures = all.filter((one) => one.result === "failed").map(({ file, name, why = "", stranger, look }) => {
-    const [does, page] = MEANS[file] ?? ["", "/spec"]
-    return { test: name, stranger_could: stranger ?? does, look_at: look ?? `${SITE}${page}`, seen: steady(why), file: `suite/tests/${file}.test.ts` }
+  const failures = all.filter((one) => one.result === "failed").map(({ file, name, why = "", stranger, page, look }) => {
+    const [does, its] = MEANS[file] ?? ["", "/spec"]
+    return { test: name, stranger_could: stranger ?? does, look_at: `${SITE}${page ?? its}`, in_the_code: look, seen: steady(why), file: `suite/tests/${file}.test.ts` }
   })
   // A test of a provider the app never chose is nothing the app lacks.
   const [others, unchecked] = [true, false].map((yes) => all.filter((one) => one.result === "not checked" && /^needs (a |.*which this app doesn't have)|^the app has no providers/.test(one.why ?? "") === yes)) as [Result[], Result[]]
@@ -225,7 +232,7 @@ async function test(argv: string[]) {
   say(`\n${totals.passed} passed, ${totals.failed} failed, ${totals.not_checked} not checked. ${Math.round((Date.now() - started) / 1000)} seconds, tests of ${VERSION}.`)
   say(mine.length ? `Providers checked: ${mine.join(", ")}.` : more.length ? "No providers checked." : "This app has no providers, so none were checked.")
   if (failures.length) say(`\nFAILED`)
-  for (const one of failures) say(`\n✗ ${one.test}\n    A stranger could: ${one.stranger_could}\n    Look at: ${one.look_at}\n    Seen: ${indent(one.seen, "      ")}`)
+  for (const one of failures) say(`\n✗ ${one.test}\n    A stranger could: ${one.stranger_could}\n    Look at: ${one.look_at}${one.in_the_code ? `\n    In the code: ${one.in_the_code}` : ""}\n    Seen: ${indent(one.seen, "      ")}`)
   say(`\nNOT CHECKED`)
   for (const { what, why } of parts) say(`- ${what.length > 6 ? `${what.slice(0, 3).join(", ")} and ${what.length - 3} more` : what.join(", ")}: ${why}`)
   for (const { what, why } of skipped) say(`- ${what.length > 4 ? `${what.length} tests` : what.map((one) => `"${one}"`).join(", ")}: ${why}`)
@@ -241,8 +248,8 @@ async function init(argv: string[]) {
   const folder = process.cwd()
   if (existsSync(join(folder, FILE))) throw new Stop(`There is a ${FILE} already. Change it by hand, or move it away first`)
   // It only looks: nothing here signs up or in, so any database will do.
-  const { config, from } = prepare(folder, { ...given, "--throwaway": true }, rest[0])
-  console.log(`Looking at ${config.url ?? `the app, started with \`${config.start}\``}`)
+  const { config, from } = prepare("init", folder, { ...given, "--throwaway": true }, rest[0])
+  console.log(config.url ? `Looking at ${config.url}` : starting(config, from))
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "lib/find.ts")], { env: settingsFor({ ...config, authism: false }, folder), stdout: "pipe", stderr: "pipe" })
   const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
   const answer = /^authism:(.*)$/m.exec(out)?.[1]
