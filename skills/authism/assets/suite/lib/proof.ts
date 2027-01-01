@@ -1,4 +1,5 @@
 // Keeps an app's real database and its real mail service out of a test, and proves it before anything else happens.
+import { SQL } from "bun"
 import { Database } from "bun:sqlite"
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync } from "node:fs"
 import { join, sep } from "node:path"
@@ -57,10 +58,10 @@ const isSqlite = (file: string) => {
 }
 
 const real = (path: string) => { try { return realpathSync(path) } catch { return path } }
-const DATABASE_PORTS = /->(.+:(5432|5433|6543|3306|27017|1433|26257))$/
+const DATABASE_PORTS = [5432, 5433, 6543, 3306, 27017, 1433, 26257].map(String)
 
-/** What the app and all it started have open: SQLite files, and lines to database servers. Undefined when this machine won't say. */
-function opened(group: number): { files: string[]; servers: string[] } | undefined {
+/** What the app and all it started have open: SQLite files, and lines to others. Undefined when this machine won't say. */
+function opened(group: number): { files: string[]; lines: { to: string; port: string }[] } | undefined {
   const names = new Set<string>()
   try {
     const { stdout } = Bun.spawnSync(["lsof", "-w", "-n", "-P", "-g", String(group), "-Fn"], { stderr: "ignore", timeout: 10_000 })
@@ -74,7 +75,8 @@ function opened(group: number): { files: string[]; servers: string[] } | undefin
       } catch {} // Gone by now, or not ours to see.
   if (!names.size) return undefined
   const files = [...new Set([...names].filter((name) => name.startsWith("/")).map((name) => real(name.replace(/-(wal|shm|journal)$/, ""))))].filter(isSqlite)
-  return { files, servers: [...new Set([...names].flatMap((name) => DATABASE_PORTS.exec(name)?.[1] ?? []))] }
+  const lines = [...names].flatMap((name) => { const [, to, port] = /->(.+):(\d+)$/.exec(name) ?? []; return to && port ? [{ to, port }] : [] })
+  return { files, lines }
 }
 
 /** Where in this SQLite file these words are: the names of the tables. */
@@ -100,9 +102,14 @@ export type Place = { group: number; folder: string; url: string; ask?: (query: 
 /** Whether this address is a row in the throwaway database. A log or another file that mentions it proves nothing. */
 export async function holds({ folder, ask }: Place, email: string) {
   if (!ask) return filesIn(folder).some((file) => isSqlite(file) && tablesWith(email, file).length > 0)
+  return (await tablesOn(ask, email)).length > 0
+}
+
+async function tablesOn(ask: NonNullable<Place["ask"]>, email: string) {
   const tables = await ask("SELECT quote_ident(table_schema) || '.' || quote_ident(table_name) AS name FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')")
-  for (const { name } of tables) if ((await ask(`SELECT 1 FROM ${name} AS one WHERE strpos(lower(one::text), '${email}') > 0 LIMIT 1`)).length) return true
-  return false
+  const found: string[] = []
+  for (const { name } of tables) if ((await ask(`SELECT 1 FROM ${name} AS one WHERE strpos(lower(one::text), '${email}') > 0 LIMIT 1`)).length) found.push(name.replace(/^public\./, ""))
+  return found
 }
 
 /** What the app has open that isn't the throwaway database, and whether it has that one open. */
@@ -110,9 +117,26 @@ function elsewhere({ group, folder, url }: Place) {
   const open = opened(group)
   if (!open) return undefined
   const home = real(folder) + sep
-  const ours = url.startsWith("postgres") ? new URL(url).port || "5432" : ""
-  const servers = open.servers.filter((one) => !ours || !one.endsWith(`:${ours}`))
-  return { files: open.files.filter((file) => !file.startsWith(home)), servers, ours: open.files.some((file) => file.startsWith(home)) || servers.length < open.servers.length }
+  const our = url.startsWith("postgres") ? new URL(url).port || "5432" : ""
+  const servers = new Set(open.lines.filter(({ port }) => port !== our && DATABASE_PORTS.includes(port)).map(({ to, port }) => `a database at ${to}:${port}`))
+  const files = open.files.filter((file) => !file.startsWith(home))
+  // Which database it is in on the server that we share, nobody can say from here. So that is no reason to stop yet.
+  return { files, others: [...files, ...servers], ours: files.length < open.files.length || open.lines.some(({ port }) => port === our) }
+}
+
+/** The same server's other databases that somebody is in: does one of them have this address? Only reads. */
+async function onServer({ url, ask }: Place, email: string) {
+  if (!ask) return []
+  const names = await ask("SELECT DISTINCT datname AS name FROM pg_stat_activity WHERE datname <> current_database()")
+  const found = await Promise.all(names.map(async ({ name }) => {
+    const address = new URL(url)
+    address.pathname = `/${encodeURIComponent(name)}`
+    const db = new SQL(address.toString(), { max: 1, connection: { default_transaction_read_only: "on", statement_timeout: "5000" } })
+    const tables = await tablesOn(async (query) => db.unsafe(query), email).catch(() => [])
+    await db.close()
+    return tables.length ? [{ file: `the PostgreSQL database "${name}"`, tables }] : []
+  }))
+  return found.flat()
 }
 
 const HOW = `Point it at the throwaway one in "start": as a file in $THROWAWAY, or $DATABASE_URL. For example: "DB_FILE=$THROWAWAY/app.db bun server.ts"`
@@ -127,8 +151,8 @@ export function refuseNamed({ start, throwaway }: Config) {
 /** Before anything is sent: does the app have another database open, and not ours? */
 export function refuseOpen(place: Place) {
   const other = elsewhere(place)
-  if (other && !other.ours && (other.files.length || other.servers.length))
-    throw new Stop(`The app opened ${[...other.files, ...other.servers.map((one) => `a database at ${one}`)].join(" and ")}, and not the throwaway database, so nothing was sent to it. ${HOW}\n${LOST}`)
+  if (other && !other.ours && other.others.length)
+    throw new Stop(`The app opened ${other.others.join(" and ")}, and not the throwaway database, so nothing was sent to it. ${HOW}\n${LOST}`)
 }
 
 /** Once somebody has signed up: the account must be in the throwaway database. If not, says where it may be. */
@@ -138,14 +162,14 @@ export async function prove(place: Place, email: string) {
     if (Date.now() > end) break
     await Bun.sleep(100)
   }
-  throw new Stop(`The app doesn't keep its accounts in the throwaway database, so the test stopped after one. ${trace(place, email)}\n${HOW}\n${LOST}`)
+  throw new Stop(`The app doesn't keep its accounts in the throwaway database, so the test stopped after one. ${await trace(place, email)}\n${HOW}\n${LOST}`)
 }
 
 /** Where the one account is, as far as this machine can tell. */
-export function trace(place: Place, email: string) {
+export async function trace(place: Place, email: string) {
   const other = elsewhere(place)
-  const found = (other?.files ?? []).map((file) => ({ file, tables: tablesWith(email, file) })).filter(({ tables }) => tables.length)
+  const found = [...(other?.files ?? []).map((file) => ({ file, tables: tablesWith(email, file) })).filter(({ tables }) => tables.length), ...(await onServer(place, email))]
   if (found.length) return found.map(({ file, tables }) => `That one, ${email}, is now in ${file}, in ${tables.length > 1 ? "the tables" : "the table"} ${tables.join(", ")}. Remove it there, with whatever belongs to it, such as its session.`).join("\n")
-  const places = [...(other?.files ?? []), ...(other?.servers ?? [])]
+  const places = other?.others ?? []
   return `If it was kept, it is in ${places.length ? places.join(" or ") : "whichever database the app uses"}: look for ${email}, and remove it with whatever belongs to it, such as its session.`
 }

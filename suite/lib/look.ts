@@ -49,7 +49,7 @@ try {
         // One account, and not a second one before it is found.
         await member(app, email).catch(async (error: Error) => {
           if (await holds(app.place, email)) throw error
-          throw new Stop(`${error.message}\n${trace(app.place, email)}${app.without()}`)
+          throw new Stop(`${error.message}\n${await trace(app.place, email)}${app.without()}`)
         })
         await prove(app.place, email)
       } else await member(app, email)
