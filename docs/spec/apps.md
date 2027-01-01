@@ -19,7 +19,7 @@ Another kind of `Authorization`, such as `Basic` in front of a site that isn't o
 
 The token is the one a cookie would hold: 43 characters, one row in `auth_session`, the same ends, and in the same list. Keep it in the phone's secure storage, the Keychain or the Keystore, never in preferences or a file.
 
-**What a cookie does elsewhere**, for a [mailed code](/spec/codes): `POST /auth/sign-in/code` answers an app `{"ok": true, "request": "…"}`, and `finish` takes `{"code", "request"}`.
+**What a cookie does elsewhere**, for a [mailed code](/spec/codes): `POST /auth/sign-in/code` answers an app `{"ok": true, "request": "…"}`, and `finish` takes `{"code", "request"}`. Without `request` it is `400 invalid_request`: a field is missing.
 
 ## Signing in with a provider
 
@@ -31,7 +31,7 @@ The token is the one a cookie would hold: 43 characters, one row in `auth_sessio
 
 **`redirect_url` is one of `AUTH_APP_URLS`, letter by letter**, or [a path for a page](/spec/providers). Anything else is `400 invalid_request`, or your own `/sign-in` when [another site](/spec/providers) sent it, and never a redirect to that address. With an app's address, `code_challenge` must be there: 43 characters of base64url. `code_challenge_method` may be left out, and is `S256` if not. With a path, both must be missing: a page never gets a code in its address. `Sec-Fetch-Site` isn't looked at for an app's address. *Why: browsers don't agree on what to say when an app opens them, and Firefox says `cross-site`. What comes back is worth nothing to whoever only sees it. What it costs: another site can send someone through their own provider, which makes their account here, or [links it by email](/spec/providers#who-comes-in), without them choosing to.*
 
-**A visit for an app has a cookie of its own**, `__Host-auth_app_flow` (`auth_app_flow` on `http:`), like the one [for a page](/spec/providers). The callback takes either, and clears the one whose visit it found. No visit found: it clears neither. *Why: it must not end a page's own visit in the same browser.* The start and the callback are for browsers: an app's request there is `400 invalid_request`.
+**A visit for an app has a cookie of its own**, `__Host-auth_app_flow` (`auth_app_flow` on `http:`), like the one [for a page](/spec/providers). The callback takes either, and clears the one whose visit it found. No visit found: it clears neither. *Why: it must not end a page's own visit in the same browser.* The start and the callback are for browsers: an app's request there is `400 invalid_request`, also a `POST` to the callback of [a provider that posts a form](/spec/providers).
 
 **The code** is a [secret](/spec/secrets) like any other, stored as a hash in `auth_token` with `purpose` `app_sign_in`, the user, the challenge and the provider. The account is found or made in the callback, in the same transaction. The trade, in this order:
 
@@ -57,7 +57,7 @@ The app is signed in, but the browser it opens is not. **So the browser only fin
 
 `AUTH_APP_URLS` is a list with commas: `https://phone.example.com/signed-in,com.example.app:/signed-in`. Empty by default. Then no app can sign in with a provider, and everything else on this page still works.
 
-- **Take an `https` address that the app has claimed** (Universal Links on iOS, App Links on Android). The phone checks with that host that it is your app. **Give it a host of its own, with no page that runs a script**: at most a plain one that says "open the app". *Why: where nothing has claimed the address, as on a computer, the browser opens it as a page. A script on the same host could start a visit, read the code, and have a token.* An address on `AUTH_URL` itself is refused.
+- **Take an `https` address that the app has claimed** (Universal Links on iOS, App Links on Android). The phone checks with that host that it is your app. **Give it a host of its own, with no page that runs a script**: at most a plain one that says "open the app". *Why: where nothing has claimed the address, as on a computer, the browser opens it as a page. A script on the same host could start a visit, read the code, and have a token.* An address on `AUTH_URL` itself is refused, however it is written: `:443` and `:0443` are the same port, and a dot at the end of a host names the same host.
 - **A scheme of your own** needs no setup on your site, but **any other app can claim the same one.** The verifier keeps it from trading a code that your app asked for. It can still start a visit of its own, look like yours, and get into the account of whoever goes through with it. If you take one, it must be a domain you own, backwards: `com.example.app:/signed-in`. One without a dot, such as `myapp:`, is refused, as RFC 8252 asks.
 
 The setting is refused when an address is not whole: `https://` with a host and a path, or a scheme in lower case with a dot in it, then `:/`. Only the characters `!` to `~`, without `?`, `#`, `*`, `@` or `\`.

@@ -338,6 +338,8 @@ test("Apple's form brings no cookies, and only leads to the usual visit", async 
   expect((await browser.user()).name).toBe("Ana Cole")
   const huge = await send("/auth/sign-in/apple/callback", { code: "x".repeat(20_000), state: "y" })
   expect([huge.status, huge.body.error.code]).toEqual([413, "too_large"])
+  const app_s = await app.phone().post("/auth/sign-in/apple/callback", { code: "x", state: "y" })
+  expect([app_s.status, app_s.body.error.code]).toEqual([400, "invalid_request"])
   // Nobody else may post there.
   expect((await send("/auth/sign-in/google/callback", { code: "x", state: "y" })).status).toBe(403)
 })

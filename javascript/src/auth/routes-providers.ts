@@ -312,6 +312,7 @@ export const formCallback = new Hono<Env>()
 formCallback.post("/sign-in/:provider/callback", async (c, next) => {
   const name = c.req.param("provider")
   if (!postsBack(name)) return next()
+  if (isApp(c)) throw badRequest()
   const bytes = c.req.raw.body ? await readSoon(c.req.raw.body) : new Uint8Array()
   if (!bytes) throw tooLarge()
   const form = new URLSearchParams(new TextDecoder().decode(bytes))

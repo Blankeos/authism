@@ -331,8 +331,11 @@ test.skipIf(onlyRunning)("a dangerous or careless app address stops the server",
   }))
   // On the site itself, a script in one of its pages could read the code.
   const https = { ...NO_PROVIDERS, AUTH_URL: "https://app.example.com" }
-  const same = await tryToStart({ ...https, AUTH_APP_URLS: "https://app.example.com/phone" })
-  expect([same.code === null, same.output.includes("AUTH_APP_URLS")]).toEqual([false, true])
+  // Also when the same place is written in another way.
+  await Promise.all([["", ""], ["", ":443"], ["", ":0443"], ["", "."], [".", ""]].map(async ([ours, theirs]) => {
+    const same = await tryToStart({ ...https, AUTH_URL: `${https.AUTH_URL}${ours}`, AUTH_APP_URLS: `https://app.example.com${theirs}/phone` })
+    expect([ours, theirs, same.code === null, same.output.includes("AUTH_APP_URLS")]).toEqual([ours, theirs, false, true])
+  }))
   expect((await tryToStart({ ...https, AUTH_APP_URLS: "https://phone.example.com/a" })).code).toBeNull()
   const none = await startApp({ AUTH_APP_URLS: undefined })
   const phone = none.phone()

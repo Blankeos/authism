@@ -206,12 +206,15 @@ function organizations() {
  * Where a phone app may be sent back to. Compared letter by letter, so nothing here is a pattern. Never this
  * site itself: a script in one of its pages could read the code there. A scheme with a dot is nobody else's.
  */
+/** The host and port. A dot at the end of a host names the same one. */
+const samePlace = (address: string) => new URL(address).origin.replace(/\.(?=:\d+$|$)/, "")
+
 function appUrls() {
   const all = (env("AUTH_APP_URLS") ?? "").split(",").map((one) => one.trim()).filter(Boolean)
   for (const one of all) {
     const whole = /^(https:\/\/[a-z0-9.-]+(:\d+)?\/|[a-z][a-z0-9+-]*\.[a-z0-9+.-]*:\/)[!-~]*$/.test(one) && !/[?#*@\\]/.test(one) && URL.canParse(one)
     if (!whole) refuse("AUTH_APP_URLS", "must be whole addresses with commas between them, like https://phone.example.com/signed-in or com.example.app:/signed-in, without ? # * @")
-    if (new URL(one).origin === url) refuse("AUTH_APP_URLS", "must not be on the address of AUTH_URL: a script there could read what comes back. Give the app a host of its own")
+    if (samePlace(one) === samePlace(url)) refuse("AUTH_APP_URLS", "must not be on the address of AUTH_URL: a script there could read what comes back. Give the app a host of its own")
   }
   return all
 }

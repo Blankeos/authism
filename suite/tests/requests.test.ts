@@ -165,7 +165,7 @@ test("what needs a session says signed_out without one", async () => {
   for (const [method, path, json] of [
     ["GET", "/auth/sessions"], ["DELETE", "/auth/sessions"], ["DELETE", "/auth/sessions/x"],
     ["POST", "/auth/password", { password: PASSWORD }], ["POST", "/auth/email", { email: newEmail() }],
-    ["POST", "/auth/email/finish", { token }], ["DELETE", "/auth/user"], ["POST", "/auth/token", {}],
+    ["POST", "/auth/email/finish", { token }], ["DELETE", "/auth/user"], ["POST", "/auth/token", {}], ["DELETE", "/auth/providers/nobody"],
     ...(ANY in PROVIDERS ? [["DELETE", `/auth/providers/${ANY}`], ["POST", `/auth/providers/${ANY}`, {}]] : []),
   ] as [string, string, unknown?][]) {
     const answer = await browser.send(method, path, json === undefined ? {} : { json })
