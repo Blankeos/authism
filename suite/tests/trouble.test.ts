@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test"
+import { expect, test } from "../lib/check"
 import { OTHER_PASSWORD, newEmail, newId, onlyRunning, startApp } from "../lib/harness"
+import { ANY, need } from "../lib/providers"
 import { MailServer } from "../lib/mail"
 
 const app = await startApp()
@@ -57,6 +58,17 @@ test("a mail server that takes only a few mails per connection gets the others o
   app.mail.each = Infinity
 })
 
+test("a connection that the mail server closed without a word loses no mail", async () => {
+  try {
+    for (const silent of ["at first", "at last"] as const) {
+      Object.assign(app.mail, { each: 1, silent })
+      for (let i = 0; i < 4; i++) await app.link(app.browser(), "/auth/sign-up", newEmail("silent"))
+    }
+  } finally {
+    Object.assign(app.mail, { each: Infinity, silent: undefined })
+  }
+})
+
 test("a mail server that is too busy for a moment gets the mail a moment later", async () => {
   // A server that has just started has no connection yet, so none can be reused.
   const email = newEmail("busy")
@@ -108,6 +120,8 @@ test("whoever hangs up leaves nothing half done", async () => {
 })
 
 test.skipIf(onlyRunning)("an issuer that says nothing keeps nobody longer than the first, and is asked again", async () => {
+  need("oidc")
+  need("google")
   const fresh = await startApp()
   fresh.providers.silent = true
   const started = Date.now()
@@ -138,6 +152,7 @@ test.skipIf(onlyRunning)("a server that is told to stop sends its last mails fir
 })
 
 test("someone else writing to the database at that moment is no trouble", async () => {
+  need(ANY)
   let writing = true
   const writer = (async () => {
     for (let i = 0; writing; i++) {
@@ -147,7 +162,7 @@ test("someone else writing to the database at that moment is no trouble", async 
   })()
   const ends = new Set<string | null>()
   for (let i = 0; i < 10; i++)
-    for (const answer of await Promise.all(Array.from({ length: 15 }, () => app.through(app.browser(), "google", { id: newId(), email: newEmail() })))) ends.add(answer.headers.get("location"))
+    for (const answer of await Promise.all(Array.from({ length: 15 }, () => app.through(app.browser(), ANY, { id: newId(), email: newEmail() })))) ends.add(answer.headers.get("location"))
   writing = false
   await writer
   expect([...ends]).toEqual([`${app.origin}/`])

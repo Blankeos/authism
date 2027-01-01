@@ -128,8 +128,9 @@ providerRoutes.get("/sign-in/:provider/callback", async (c, next) => {
   let flow: Flow | undefined
   try {
     flow = await useFlow(c, name)
-    clearFlow(c, flow?.code_challenge != null)
+    // Any site can send someone here. Another visit of theirs, still under way, must not end with it.
     if (!flow) throw new Failed("sign_in_expired")
+    clearFlow(c, flow.code_challenge !== null)
     const person = await askWho(c, name, flow)
     const { redirect_url, code_challenge, user_id } = flow
     if (user_id) await linkTo(c, name, person, user_id)
@@ -311,6 +312,7 @@ export const formCallback = new Hono<Env>()
 formCallback.post("/sign-in/:provider/callback", async (c, next) => {
   const name = c.req.param("provider")
   if (!postsBack(name)) return next()
+  if (isApp(c)) throw badRequest()
   const bytes = c.req.raw.body ? await readSoon(c.req.raw.body) : new Uint8Array()
   if (!bytes) throw tooLarge()
   const form = new URLSearchParams(new TextDecoder().decode(bytes))

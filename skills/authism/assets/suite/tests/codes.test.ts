@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "../lib/check"
 import { type App, OTHER_PASSWORD, PASSWORD, newEmail, newId, now, onlyRunning, startApp, tryToStart } from "../lib/harness"
+import { ANY, ONE, called } from "../lib/providers"
 
 const app = await startApp()
 const codeOf = (answer: { status: number; body: any }) => [answer.status, answer.body?.error?.code]
@@ -122,23 +123,23 @@ test("tries with made-up cookies count for the address", async () => {
 describe("an account that a provider made", () => {
   test("opens with a code, keeps its provider, and tells the owner about it", async () => {
     const [email, google] = [newEmail(), app.browser()]
-    await app.through(google, "google", { id: newId(), email, name: "Ana Cole" })
+    await app.through(google, ANY, { id: newId(), email, name: "Ana Cole" })
     const browser = app.browser()
     const since = app.mail.mails.length
-    expect((await finish(browser, await app.code(browser, email))).body.user.providers).toEqual(["google"])
-    expect((await app.mail.wait(email, since, (mail) => mail.text.includes("Google"))).text).toContain("can still open this account")
+    expect((await finish(browser, await app.code(browser, email))).body.user.providers).toEqual([ANY])
+    expect((await app.mail.wait(email, since, (mail) => mail.text.includes(called(ANY)))).text).toContain("can still open this account")
     expect((await google.user())?.email).toBe(email)
     // A password still takes a link, which puts everyone else out.
     expect(codeOf(await browser.post("/auth/password", { password: PASSWORD }))).toEqual([403, "confirm_email"])
-    expect(codeOf(await browser.delete("/auth/providers/google"))).toEqual([409, "last_way_in"])
+    expect(codeOf(await browser.delete(`/auth/providers/${ANY}`))).toEqual([409, "last_way_in"])
   })
 })
 
 test("a code is a way in: what was linked later can go", async () => {
   const [email, browser] = [newEmail(), app.browser()]
   await finish(browser, await app.code(browser, email))
-  await app.through(browser, "github", { id: newId(), email: null }, { link: true })
-  expect((await browser.delete("/auth/providers/github")).status).toBe(200)
+  await app.through(browser, ONE, { id: newId(), email: null }, { link: true })
+  expect((await browser.delete(`/auth/providers/${ONE}`)).status).toBe(200)
   expect((await finish(browser, await app.code(browser, email))).body.user).toMatchObject({ email, providers: [] })
 })
 
@@ -152,7 +153,7 @@ test("the tables refuse a password without a hash, a provider with one, and a se
   const { id } = await app.member()
   const add = (provider: string, key: string, hash: string | null) =>
     app.db`INSERT INTO auth_account (provider, provider_user_id, user_id, password_hash, created_at) VALUES (${provider}, ${key}, ${id}, ${hash}, ${now()})`.then(() => "taken", () => "refused")
-  expect(await add("github", newId(), "a hash")).toBe("refused")
+  expect(await add(ONE, newId(), "a hash")).toBe("refused")
   expect(await add("password", newId(), "a hash")).toBe("refused")
   expect(await add("password", id, "a hash")).toBe("refused")
   await app.db`DELETE FROM auth_account WHERE user_id = ${id}`
@@ -165,16 +166,16 @@ describe.skipIf(onlyRunning)("with other settings", () => {
     const [email, squatter] = [newEmail(), fresh.browser()]
     await squatter.post("/auth/sign-up", { email, password: PASSWORD })
     const google = { id: newId(), email: newEmail() }
-    await fresh.through(squatter, "google", google, { link: true })
+    await fresh.through(squatter, ANY, google, { link: true })
     const owner = fresh.browser()
     const code = await fresh.code(owner, email)
     const since = fresh.mail.mails.length
     expect((await finish(owner, code)).body.user).toMatchObject({ email, email_confirmed: true, has_password: false, providers: [] })
     expect(await squatter.user()).toBeNull()
     expect((await fresh.browser().signIn(email)).status).toBe(401)
-    expect((await fresh.mail.wait(email, since)).text).toContain("the old password and Google taken out")
+    expect((await fresh.mail.wait(email, since)).text).toContain(`the old password and ${called(ANY)} taken out`)
     // It doesn't link itself again, even when it brings this address now.
-    const back = await fresh.through(fresh.browser(), "google", { ...google, email })
+    const back = await fresh.through(fresh.browser(), ANY, { ...google, email })
     expect(back.headers.get("location")).toContain("error=account_exists")
     // It is proven from the inbox now, so a password needs no link.
     expect((await owner.post("/auth/password", { password: OTHER_PASSWORD })).status).toBe(200)

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "../lib/check"
 import { type App, type Browser, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp, tryToStart, withOrganizations } from "../lib/harness"
 
 const codeOf = (answer: { status: number; body: any }) => (answer.status === 200 ? 200 : answer.body?.error?.code)
@@ -47,6 +47,15 @@ describe.skipIf(!withOrganizations || onlyRunning)("organizations", async () => 
     expect(members.map((one: any) => [one.id, one.role])).toContainEqual([owner.id, "owner"])
     expect(Object.keys(members[0]).sort()).toEqual(["created_at", "email", "email_confirmed", "id", "name", "picture", "role"])
     for (const name of ["", " ", "x".repeat(101), "two\nlines"]) expect(codeOf(await owner.browser.post(place, { name }))).toBe("invalid_request")
+  })
+
+  test("an id that can't be one is nowhere, signed in or not", async () => {
+    const { owner, place } = await team()
+    for (const browser of [owner.browser, app.browser()])
+      for (const [method, path] of [["GET", "/auth/organizations/no.such.id"], ["DELETE", "/auth/organizations/no.such.id"], ["GET", "/auth/organizations/no.such.id/members"], ["DELETE", `${place}/members/no.such.id`], ["DELETE", `${place}/invitations/no.such.id`]] as const) {
+        const { status, body } = await browser.send(method, path)
+        expect([path, status, body.error.code]).toEqual([path, 404, "not_found"])
+      }
   })
 
   test("from outside it looks like one that doesn't exist, whatever is asked", async () => {
@@ -312,6 +321,15 @@ describe.skipIf(!withOrganizations || onlyRunning)("organizations with other set
   test("without mail nobody is invited, whatever was typed", async () => {
     const app = await startApp({ AUTH_ORGANIZATIONS: "on", AUTH_CONFIRM_EMAIL: "off", SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_TLS: undefined, SMTP_FROM: undefined, AUTH_CODE_KEY: undefined })
     for (const json of [{}, { email: newEmail(), role: "boss" }]) expect(codeOf(await app.browser().post("/auth/organizations/x/invitations", json))).toBe("method_off")
+    // One from before, to an address that nobody proved. Nothing can be sent, and a link in the log would open the account.
+    const [browser, email, token, place] = [app.browser(), newEmail(), "t".repeat(43), newId()]
+    const { user } = (await browser.post("/auth/sign-up", { email, password: PASSWORD })).body
+    await app.db`INSERT INTO auth_organization (id, name, created_at, updated_at) VALUES (${place}, 'Team', ${now()}, ${now()})`
+    await app.db`INSERT INTO auth_invitation (id, token_hash, organization_id, email, role, invited_by, created_at, expires_at)
+      VALUES (${newId()}, ${new Bun.CryptoHasher("sha256").update(token).digest("hex")}, ${place}, ${email}, 'member', ${user.id}, ${now()}, ${now() + 600})`
+    expect(codeOf(await browser.post("/auth/invitation/finish", { token }))).toBe("confirm_email")
+    await Bun.sleep(300)
+    expect(app.output).not.toContain("#token=")
   })
 
   test("switched off there is nothing, and only on or off will do", async () => {

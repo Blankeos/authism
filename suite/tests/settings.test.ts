@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "../lib/check"
 import { NO_PROVIDERS, PASSWORD, linkIn, newEmail, onlyRunning, startApp, tryToStart } from "../lib/harness"
-import { PROVIDERS, clientOf } from "../lib/providers"
+import { ALL, PROVIDERS, clientOf, need, providerSettings } from "../lib/providers"
 
 /** An app on https, where pretend providers are not allowed. */
 const HTTPS = { AUTH_URL: "https://app.example.com", AUTH_TEST_PROVIDERS: undefined }
@@ -43,7 +43,10 @@ describe.skipIf(onlyRunning)("settings", () => {
       ["AUTH_TOKEN_AUDIENCE", { AUTH_TOKEN_AUDIENCE: undefined }],
     ]
     const secrets = Object.keys(PROVIDERS).map((name) => clientOf(name).secret)
-    const results = await inTurns(wrong, 4, async ([name, changes]) => ({ name, changes, ...(await tryToStart(changes)) }))
+    // What an app says about a provider it doesn't have is nothing.
+    const theirs = new Set(Object.keys(providerSettings("", ALL)).filter((name) => name !== "AUTH_TEST_PROVIDERS" && !(name in providerSettings(""))))
+    const asked = wrong.filter(([, changes]) => !Object.keys(changes).some((name) => theirs.has(name)))
+    const results = await inTurns(asked, 4, async ([name, changes]) => ({ name, changes, ...(await tryToStart(changes)) }))
     for (const { name, changes, code, output } of results) {
       expect([changes, code === null ? "kept running" : code === 0 ? "ended quietly" : "refused"]).toEqual([changes, "refused"])
       expect(output).toContain(name)
@@ -53,6 +56,7 @@ describe.skipIf(onlyRunning)("settings", () => {
   })
 
   test("spaces around a value are not part of it", async () => {
+    need("github")
     const app = await startApp({ AUTH_CONFIRM_EMAIL: " on ", GITHUB_CLIENT_SECRET: ` ${clientOf("github").secret}\t`, AUTH_LINK_BY_EMAIL: " " })
     const browser = app.browser()
     await app.through(browser, "github", { email: newEmail() })
