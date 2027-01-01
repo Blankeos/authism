@@ -105,6 +105,25 @@ Take the user's id from `need_user`, never from the request. `user.email` is `No
 | `desk.blood` `peers.blood` | Two things Blood's web server doesn't do yet: giving a worker the database, and telling who is connected |
 | `native/` | The C |
 
+## Test it
+
+Build the app, put an `authism.json` in its folder, and run [the tests](/testing) there. Name only what your app has:
+
+```json title="authism.json"
+{
+  "version": "0.1.0",
+  "start": "./server",
+  "providers": ["google"]
+}
+```
+
+```sh
+blood build authism.main -o server
+npx github:Blankeos/authism test
+```
+
+Write the file by hand. `authism init` starts the app on a database without tables, and this one stops then.
+
 ## Host it
 
 - **Keep PostgreSQL on a private network.** Its driver is the one place that uses Blood's own crypto and TLS. With SQLite nothing does.
