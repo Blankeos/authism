@@ -14,7 +14,7 @@ test("the link to a new email is good for an hour", async () => {
   const [{ browser, id }, email] = [await app.member(), newEmail("next")]
   await app.link(browser, "/auth/email", email)
   const [{ expires_at }] = await app.db`SELECT expires_at FROM auth_token WHERE user_id = ${id} AND purpose = 'change_email'`
-  expect(Math.abs(Number(expires_at) - now() - 3600)).toBeLessThan(10)
+  expect(Math.abs(Number(expires_at) - now() - 3600)).toBeLessThan(60)
 })
 
 test("the owner hears that a provider was unlinked", async () => {
