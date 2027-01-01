@@ -537,9 +537,9 @@ async function newDatabase(levels: string[]) {
 export const at = (path: string) => translate("GET", path).path
 
 /** A server that runs, for whoever stops it. */
-export async function open(changes: Env = {}, anything = false): Promise<App> {
+export async function open(changes: Env = {}, anything = false, levels?: string[]): Promise<App> {
   if (RUNNING) return attach(anything)
-  const { app, env } = await prepare(changes)
+  const { app, env } = await prepare(changes, levels)
   app.run({ ...env, ...changes })
   try {
     await app.ready(anything)
@@ -579,10 +579,12 @@ function hook(mail: MailServer, providers: Providers, origin: string) {
 }
 
 /** The tables of level 2 are there only when it is on: whatever needs them without it breaks. */
-async function prepare(changes: Env) {
+const tablesFor = (changes: Env) => (OWN_TABLES ? [] : ["1-sign-in", ...(changes.AUTH_ORGANIZATIONS === "on" ? ["2-organizations"] : [])])
+
+async function prepare(changes: Env, levels = tablesFor(changes)) {
   if (!COMMAND) throw new Error("Say how to start the server: AUTHISM_CMD=… (see references/testing.md)")
   const [mail, providers, port, { url, db, drop, folder }] = await Promise.all([
-    new MailServer().start(), new Providers().start(), freePort(), newDatabase(OWN_TABLES ? [] : ["1-sign-in", ...(changes.AUTH_ORGANIZATIONS === "on" ? ["2-organizations"] : [])]),
+    new MailServer().start(), new Providers().start(), freePort(), newDatabase(levels),
   ])
   const app = new App(db, mail, providers, drop, folder)
   hook(mail, providers, `http://localhost:${port}`)
