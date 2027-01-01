@@ -288,6 +288,8 @@ const BREAKS: Break[] = [
   b("codes", "a short key for codes", "settings.ts", "key.length === 32 && ", ""),
   b("codes", "codes with nothing to send them", "settings.ts", `if (!env("SMTP_HOST") && env("AUTH_CONFIRM_EMAIL") !== "terminal") refuse`, "if (false) refuse"),
   b("apps", "an app address may only start like one on the list", "routes-providers.ts", "settings.appUrls.includes(asked)", "settings.appUrls.some((one) => asked.startsWith(one))"),
+  b("apps", "http will do for an app's https address", "routes-providers.ts", "settings.appUrls.includes(asked)", `settings.appUrls.includes(asked.replace(/^http:/, "https:"))`),
+  b("apps", "a dot in an app's own scheme stands for anything", "routes-providers.ts", "settings.appUrls.includes(asked)", 'settings.appUrls.some((one) => one === asked || (!one.startsWith("https:") && new RegExp(`^${one}$`).test(asked)))'),
   b("apps", "any address may be an app's", "routes-providers.ts", `typeof asked === "string" && settings.appUrls.includes(asked)`, `typeof asked === "string" && URL.canParse(asked)`),
   b("apps", "an app needs no challenge", "routes-providers.ts", `if (!toApp || !/^[A-Za-z0-9_-]{43}$/.test(challenge ?? "") ||`, `if (!toApp ||`),
   b("apps", "a plain challenge will do", "routes-providers.ts", `(method ?? "S256") !== "S256"`, "false"),
