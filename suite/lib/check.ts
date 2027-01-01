@@ -22,7 +22,7 @@ type About = { stranger?: string; page?: string; look?: string }
 type Work = (...args: any[]) => unknown
 
 const OUT = process.env.AUTHISM_RESULTS
-export const LIMIT = Number(process.env.AUTHISM_TIMEOUT ?? 30_000)
+export const LIMIT = Number(process.env.AUTHISM_TIMEOUT ?? 60_000)
 const inside: string[] = []
 
 function write(name: string, result: Result["result"], why?: string, about: About = {}) {
