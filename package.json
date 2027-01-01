@@ -4,5 +4,5 @@
   "private": true,
   "repository": "github:Blankeos/authism",
   "bin": "suite/authism.js",
-  "files": ["suite", "data", "schema", "releases.json", "!suite/holes.ts", "!suite/sample", "!suite/node_modules", "!suite/bun.lock"]
+  "files": ["suite", "data", "schema", "releases.json", "!suite/holes.ts", "!suite/untouched.ts", "!suite/sample", "!suite/node_modules", "!suite/bun.lock"]
 }

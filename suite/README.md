@@ -4,7 +4,7 @@ One set of tests for every language, and the `authism` command that runs it. [Te
 
 ## The design
 
-**One command, no AI, the same answer every time.** `authism test` starts the app with an empty database, plays the browser, the mail server and the providers, attacks it over HTTP, and says what happened.
+**One command, no AI, the same checks every time.** `authism test` starts the app with an empty database, plays the browser, the mail server and the providers, attacks it over HTTP, and says what happened.
 
 **No config for Authism as it is.** `authism.json` lists only what differs. A moved parent takes one line, and a route takes everything under it along. A wrong key stops the run and names the nearest right one.
 
@@ -19,11 +19,13 @@ An app that isn't Authism says `"authism": false`. Then only the first row runs,
 
 **What a test can't do, it says.** It throws `NotChecked` with a reason: a provider the app doesn't have, a table that isn't there, a limit that came too early. That is never counted as a pass.
 
-**Nothing real is touched.** Only this machine, unless a long option says otherwise. The app gets a database of its own. Before anything else, the command checks that the app really uses it: for Authism with a session planted in it, for others by looking for something in it. If it can't tell, it stops.
+**Nothing real is touched, and that is proven first.** Only this machine, unless a long option says otherwise. The app gets a database of its own. Before anything else, the command makes sure that the app really uses it: for Authism with a session planted in it, for others with one account, whose address must turn up in it. Then one mail must reach the pretend server before a second is asked for. If either can't be shown, it stops. [What can still happen](../docs/testing.md#what-it-does-to-your-app).
 
 **Pretend mail and providers.** Authism takes both from its settings. Others get the same settings, and give them their own names in `start`. In JavaScript, `lib/reroute.mjs` also catches calls to the well-known providers and mail services, so the app's code stays as it is.
 
 **An honest app may be odd.** `bun holes.ts` runs the checks on [a small app](sample) with one hole at a time, and with habits that once confused a test: a mail after signing up, or a limit on all requests together.
+
+**An app may be set up wrong.** `bun untouched.ts` runs the command on copies of that app whose database or mail service is the real one: set in `.env`, in the start command, or fixed in the code. It counts what ends up there.
 
 **The version is written once,** in [`releases.json`](../releases.json), newest first. The command reads its own copy, compares it with the `version` in `authism.json`, and asks GitHub whether there is a newer one.
 
