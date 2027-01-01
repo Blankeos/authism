@@ -241,10 +241,14 @@ func readKey32(env func(string) string, name string) ([]byte, error) {
 // An https address, or a scheme that has a dot in it: without one, any app could have taken it.
 var goodAppURL = regexp.MustCompile(`^(https://[a-z0-9.-]+(:[0-9]+)?/|[a-z][a-z0-9+-]*\.[a-z0-9+.-]*:/)[!-~]*$`)
 
-// isOn compares with AUTH_URL.
+// isOn compares with AUTH_URL. A dot at the end of a host names the same one, and :0443 is the port 443.
 func isOn(own, host string, port int) bool {
 	u, err := url.Parse(own)
-	return err == nil && u.Scheme == "https" && u.Hostname() == host && or(u.Port(), "443") == strconv.Itoa(port)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	ownPort, err := strconv.Atoi(or(u.Port(), "443"))
+	return err == nil && ownPort == port && strings.TrimRight(u.Hostname(), ".") == strings.TrimRight(host, ".")
 }
 
 // readAppURLs returns whole addresses, which are compared letter by letter. None is on this site: a script in

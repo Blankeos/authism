@@ -307,7 +307,7 @@ func (a *Auth) postInvitations(w http.ResponseWriter, r *http.Request) error {
 		if err := a.askToConfirm(ctx, network, who.user); err != nil {
 			return err
 		}
-		return confirmFirst()
+		return a.confirmFirst()
 	}
 	email, ok := readEmail(*body.Email)
 	if !ok {

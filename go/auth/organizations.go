@@ -294,7 +294,7 @@ func (a *Auth) accept(ctx context.Context, who *signedIn, token string) (o *Orga
 			return &refusal{status: 403, code: "other_email", message: "This invitation is for another email address. Sign in with that one."}
 		}
 		if user.isUnproven() {
-			return confirmFirst()
+			return a.confirmFirst()
 		}
 		var role Role
 		err = tx.QueryRowContext(ctx, "DELETE FROM auth_invitation WHERE token_hash = $1 AND expires_at > $2 RETURNING role",

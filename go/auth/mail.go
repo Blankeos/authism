@@ -97,8 +97,11 @@ func (a *Auth) sendTaken(ctx context.Context, user *userRow) error {
 }
 
 // askToConfirm mails the owner of an address that nobody has shown the inbox of. When a limit is full,
-// nothing is sent, and the answer is the same.
+// or there is no mail, nothing is sent, and the answer is the same.
 func (a *Auth) askToConfirm(ctx context.Context, network string, user *userRow) error {
+	if !a.settings.hasMail() {
+		return nil
+	}
 	if err := a.countAsker(ctx, network); err != nil {
 		var full *refusal
 		if errors.As(err, &full) {

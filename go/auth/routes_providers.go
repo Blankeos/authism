@@ -224,7 +224,10 @@ func (a *Auth) getCallback(w http.ResponseWriter, r *http.Request) error {
 		return badRequest()
 	}
 	visit, err := a.useFlow(r, p)
-	a.setCookie(w, a.flowCookie(visit != nil && visit.challenge != nil), "", -1)
+	// Any site can send someone here. Another visit of theirs, still under way, must not end with it.
+	if visit != nil {
+		a.setCookie(w, a.flowCookie(visit.challenge != nil), "", -1)
+	}
 	to := ""
 	if err == nil {
 		to, err = a.finishVisit(w, r, p, visit)
@@ -545,6 +548,9 @@ func (a *Auth) postCallback(w http.ResponseWriter, r *http.Request) error {
 			no = methodOff()
 		}
 		return a.checked(func(http.ResponseWriter, *http.Request) error { return no })(w, r)
+	}
+	if isApp(r) {
+		return badRequest()
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, largestBody+1))
 	if err != nil {

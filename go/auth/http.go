@@ -56,8 +56,12 @@ func wrongPassword() error {
 func signInAgain() error {
 	return &refusal{status: 403, code: "sign_in_again", message: "Sign in again to do this."}
 }
-func confirmFirst() error {
-	return &refusal{status: 403, code: "confirm_email", message: "Confirm your email first. We sent you a link."}
+func (a *Auth) confirmFirst() error {
+	message := "Confirm your email first. We sent you a link."
+	if !a.settings.hasMail() {
+		message = "Your email has to be confirmed first."
+	}
+	return &refusal{status: 403, code: "confirm_email", message: message}
 }
 func tooLarge() error {
 	return &refusal{status: 413, code: "too_large", message: "This request is too large."}
