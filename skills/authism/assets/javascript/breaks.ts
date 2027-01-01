@@ -372,6 +372,13 @@ const BREAKS: Break[] = [
   b("organizations", "endless organizations", "routes-organizations.ts", "  await countOrganization(current.user.id)\n", ""),
   b("organizations", "organizations that nobody switched on", "routes-organizations.ts", "if (!settings.organizations) throw", "if (false) throw"),
   b("token", "a JWT that lives a day", "routes-token.ts", "exp: time + 300", "exp: time + 86400"),
+
+  // What the last outside review got past the tests.
+  b("gaps", "codes with two digits that count", "codes.ts", "randomInt(1e8)", "randomInt(100)"),
+  b("gaps", "a link to a new email that is good for a week", "links.ts", "change_email: 1 }", "change_email: 168 }"),
+  b("gaps", "no mail after an unlink", "routes-account.ts", "  mailNotice(user, `${nameOf(provider)} was unlinked from your account.`, \"reset\")\n", ""),
+  b("gaps", "what broke, told to whoever asked", "http.ts", "message: \"Something went wrong. Try again.\"", "message: String(error)"),
+  b("gaps", "an organization deleted with the role from before", "routes-organizations.ts", "    needRank(role, \"owner\")\n    await tx.deleteFrom(\"auth_organization\")", "    await tx.deleteFrom(\"auth_organization\")"),
 ]
 
 const here = import.meta.dir

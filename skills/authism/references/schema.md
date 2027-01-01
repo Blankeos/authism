@@ -39,7 +39,7 @@ No table says which organization is open: [the request does](../references/organ
 
 ## Coming from `auth_identity`
 
-The first version had a table `auth_identity`, and kept the `password_hash` in `auth_user`. `auth_token` and `auth_flow` had fewer columns. Make `auth_account` as the file does, then run this in one transaction, with the app stopped:
+The first version had a table `auth_identity`, and kept the `password_hash` in `auth_user`. Try this on a copy of your database first. Then stop the app, make a backup, and run all of it in one transaction. Start with `auth_account`, as the file makes it. Then:
 
 ```sql
 INSERT INTO auth_account (provider, provider_user_id, user_id, created_at)
@@ -48,11 +48,41 @@ INSERT INTO auth_account (provider, provider_user_id, user_id, password_hash, cr
   SELECT 'password', id, id, password_hash, created_at FROM auth_user WHERE password_hash IS NOT NULL;
 DROP TABLE auth_identity;
 ALTER TABLE auth_user DROP COLUMN password_hash;
+DELETE FROM auth_session;
+ALTER TABLE auth_session ADD COLUMN provider TEXT;
 DROP TABLE auth_token;
 DROP TABLE auth_flow;
 ```
 
-Then make `auth_token` and `auth_flow` as the file does, with their indexes. Links that are out stop working, and people ask for new ones.
+Then make `auth_token` and `auth_flow` as the file does, with their indexes.
+
+**GitLab, Microsoft, Cognito and your own OpenID Connect server** need one more step, in the same transaction. Their ids now [start with the server or tenant](../references/provider-data.md), because an id is unique only there. Without this step these people are not recognised. Run the lines of the providers you have:
+
+```sql
+-- GitLab: your GITLAB_DOMAIN, or gitlab.com when you never set it.
+UPDATE auth_account SET provider_user_id = 'gitlab.com:' || provider_user_id WHERE provider = 'gitlab';
+-- Your COGNITO_ISSUER and OIDC_ISSUER, exactly as they are set, but with %3A for every ":" in them.
+UPDATE auth_account SET provider_user_id = 'https%3A//cognito.example.com/pool:' || replace(replace(provider_user_id, '%', '%25'), ':', '%3A') WHERE provider = 'cognito';
+UPDATE auth_account SET provider_user_id = 'https%3A//id.example.com:' || replace(replace(provider_user_id, '%', '%25'), ':', '%3A') WHERE provider = 'oidc';
+-- Microsoft, when MICROSOFT_TENANT is the id of one tenant.
+UPDATE auth_account SET provider_user_id = '00000000-0000-0000-0000-000000000000:' || provider_user_id WHERE provider = 'microsoft';
+-- Microsoft otherwise: nobody wrote down which tenant they came from.
+DELETE FROM auth_account WHERE provider = 'microsoft';
+```
+
+After that last line, people who used Microsoft are linked again at their next visit if Microsoft proves their email and `auto_link` is 1. Others are told `account_exists`: they come in with a password reset, and link Microsoft again. An account without an email has neither way, so look for those before you start, and ask these people to add an email first:
+
+```sql
+SELECT id, name FROM auth_user WHERE email IS NULL AND id IN (SELECT user_id FROM auth_identity WHERE provider = 'microsoft');
+```
+
+Register the new callback address at every provider before you start the new code: it was `AUTH_URL/auth/:provider/callback`, and is `AUTH_URL/auth/sign-in/:provider/callback` now. Your pages need the [new paths](../references/endpoints.md) too.
+
+What people notice:
+
+- **Everyone signs in once more.** *Why: the old sessions don't say what opened them, which a reset now looks at, and some may have been left open by rules that are stricter now.*
+- **Passwords keep working**, and so do linked providers, confirmed emails and accounts.
+- **Links that were mailed stop working.** People ask for new ones.
 
 ## In every table
 
