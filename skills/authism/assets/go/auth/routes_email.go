@@ -209,7 +209,7 @@ func (a *Auth) postSignIn(w http.ResponseWriter, r *http.Request) error {
 		if err := a.askToConfirm(ctx, network, user); err != nil {
 			return err
 		}
-		return confirmFirst()
+		return a.confirmFirst()
 	}
 	return a.answerSignedIn(w, r, user, made)
 }

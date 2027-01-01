@@ -160,7 +160,7 @@ func (a *Auth) postPassword(w http.ResponseWriter, r *http.Request) error {
 		if err := a.askToConfirm(ctx, networkOf(a.addressOf(r)), who.user); err != nil {
 			return err
 		}
-		return confirmFirst()
+		return a.confirmFirst()
 	}
 	if a.common.isWeak(*body.Password, who.user.email) {
 		return weakPassword()
@@ -222,7 +222,7 @@ func (a *Auth) postEmail(w http.ResponseWriter, r *http.Request) error {
 		if err := a.askToConfirm(ctx, network, who.user); err != nil {
 			return err
 		}
-		return confirmFirst()
+		return a.confirmFirst()
 	}
 	email, ok := readEmail(*body.Email)
 	if !ok {
