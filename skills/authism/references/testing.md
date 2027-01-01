@@ -32,7 +32,7 @@ Is Authism at `/auth`, as it comes? Then it runs without a config, but checks no
 
 A route takes everything under it along: here `/sign-in/google` is at `/api/auth/login/google`.
 
-`npx github:Blankeos/authism init` looks at your app and writes a first one. It says what it found and what it didn't, so read it before you trust it. It takes `--start` and `--database` too, and writes down the first. Like `test`, it starts the app with an empty database that has the auth tables.
+`npx github:Blankeos/authism init` looks at your app and writes a first one. It says what it found and what it didn't, so read it before you trust it. It takes `--start` and `--database` too, and writes down the first. If your app still has the whole list of providers, it writes down only those with keys. Like `test`, it starts the app with an empty database that has the auth tables.
 
 ## Read the result
 

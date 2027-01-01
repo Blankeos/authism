@@ -1,4 +1,6 @@
 // Looks at a running app for `authism init`: asks for likely paths, signs nobody up, and says what it couldn't tell.
+import { readFileSync, readdirSync } from "node:fs"
+import { join } from "node:path"
 import { type Config, Stop } from "./config"
 import { open } from "./harness"
 import { ALL, providerSettings } from "./providers"
@@ -17,6 +19,13 @@ const PEOPLE = ["/", "/me", "/user", "/session", "/current-user", "/whoami"]
 const PARENTS = ["/auth", "/api/auth", "/api", "/api/v1/auth", "/v1/auth", "/api/v1", "/v1", "/users", "/api/users", ""]
 /** Every key at once, to see which providers the app knows. */
 const { AUTH_TEST_PROVIDERS, ...keys } = providerSettings("", ALL)
+/** Whether the app has keys for this one: set here, in its start command, or in a .env of its folder. Only whether, never which. */
+function hasKeys(id: string) {
+  const name = `${id}_client_id`.toUpperCase()
+  const folder = process.env.AUTHISM_DIR ?? process.cwd()
+  const files = readdirSync(folder).filter((file) => /^\.env(\.(local|development|production))*$/.test(file)).map((file) => readFileSync(join(folder, file), "utf8").replace(/^\s*#.*$/gm, ""))
+  return Boolean(process.env[name]) || [process.env.AUTHISM_CMD ?? "", ...files].some((text) => new RegExp(`(^|\\s)${name}[ \\t]*=[ \\t]*(?!""|'')[^\\s#]`, "m").test(text))
+}
 const say = (what: object) => new Promise<void>((done) => process.stdout.write(`authism:${JSON.stringify(what)}\n`, () => done()))
 
 try {
@@ -46,9 +55,13 @@ try {
     const ours = (await inTurn(PARENTS, async (parent) => ({ parent, ...(await ask("GET", `${parent}/methods`)) }))).find(({ status, text }) => status === 200 && text.includes(`"confirm_email"`))
     if (ours) {
       const { providers, organizations } = JSON.parse(ours.text)
-      const ids = providers.map((one: { id: string }) => one.id)
+      const known: string[] = providers.map((one: { id: string }) => one.id)
+      // The whole list is nobody's choice. A shorter one is, with or without keys.
+      const whole = known.length === Object.keys(ALL).length
+      const ids = whole ? known.filter(hasKeys) : known
       found = { ...(ours.parent !== "/auth" && { path: ours.parent }), ...(ids.length && { providers: ids }), ...(organizations && { organizations }) }
-      notes.push(`This is Authism, at ${ours.parent}.`, ids.length ? `Its providers: ${ids.join(", ")}. Take out those the app doesn't really use.` : "It has no providers.")
+      notes.push(`This is Authism, at ${ours.parent}.`, whole ? `It still has the whole list of ${known.length} providers. Written down: ${ids.join(", ") || "none"}. The others have no keys here, so they are left out.`
+        : ids.length ? `Its providers: ${ids.join(", ")}. Take out those the app doesn't really use.` : "It has no providers.")
       const gone = ({ status, text }: { status: number; text: string }) => status === 404 && !text.includes("method_off")
       const routes: NonNullable<Config["routes"]> = {}
       for (const route of Object.keys(LIKELY).filter((one) => !one.endsWith("/finish") && one !== "/sign-in/code")) {
