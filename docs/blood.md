@@ -107,22 +107,15 @@ Take the user's id from `need_user`, never from the request. `user.email` is `No
 
 ## Test it
 
-Build the app, put an `authism.json` in its folder, and run [the tests](/testing) there. Name only what your app has:
-
-```json title="authism.json"
-{
-  "version": "0.1.0",
-  "start": "./server",
-  "providers": ["google"]
-}
-```
+Build the app, then run [the tests](/testing) in its folder:
 
 ```sh
 blood build authism.main -o server
+npx github:Blankeos/authism init --start "./server"
 npx github:Blankeos/authism test
 ```
 
-Write the file by hand. `authism init` starts the app on a database without tables, and this one stops then.
+`init` writes an `authism.json` with the start command and the providers it found. Take out those your app doesn't use. Build again after a change: the test runs what is built.
 
 ## Host it
 
