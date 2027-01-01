@@ -1,7 +1,9 @@
 // The first look at an app, before any test. Prints one line of JSON.
-import { member } from "./anyone"
+import { firstMail, member, waitFor } from "./anyone"
 import { AUTHISM, Stop, config, has, translate } from "./config"
-import { newEmail, newId, now, open } from "./harness"
+import { newEmail, open } from "./harness"
+import { holds, prove, refuseNamed, refuseOpen, trace } from "./proof"
+import { isOld, knows } from "./planted"
 import { ALL, providerSettings } from "./providers"
 
 const say = (what: object) => new Promise<void>((done) => process.stdout.write(`authism:${JSON.stringify(what)}\n`, () => done()))
@@ -10,21 +12,19 @@ const say = (what: object) => new Promise<void>((done) => process.stdout.write(`
 const { AUTH_TEST_PROVIDERS, ...keys } = providerSettings("", ALL)
 
 try {
+  if (!AUTHISM) refuseNamed(config)
   const app = await open(AUTHISM ? keys : {})
   try {
     if (AUTHISM) {
-      // Someone we put into the database ourselves: if the app doesn't know them, it reads another one.
-      if (config.start || process.env.DATABASE_URL) {
-        const [id, token, email] = [newId(), Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url"), newEmail("planted")]
-        const [user, session] = [`u${id}`, `s${id}`]
-        await app.db`INSERT INTO auth_user (id, email, created_at, updated_at) VALUES (${user}, ${email}, ${now()}, ${now()})`
-        await app.db`INSERT INTO auth_session (id, token_hash, user_id, created_at, last_used_at, expires_at) VALUES (${session}, ${new Bun.CryptoHasher("sha256").update(token).digest("hex")}, ${user}, ${now()}, ${now()}, ${now() + 600})`
+      const known = !(config.start || process.env.DATABASE_URL) || (await knows(app, async (token) => {
         const browser = app.browser()
         browser.token = token
-        const known = await browser.user()
-        await app.db`DELETE FROM auth_user WHERE id = ${user}`
-        if (known?.id !== user) throw new Stop("The app uses another database than the one in DATABASE_URL, so nothing was tested. It must read that setting, and what is set must win over its .env.")
-      }
+        return (await browser.user())?.id
+      }).catch((error: Error) => error))
+      // Its tables had other columns then.
+      if (known !== true && isOld((await app.browser().get("/auth/methods")).body)) throw new Stop("This app was made before the recipe's versions had numbers. Its tables are others than these tests know, so they can't run, and it lacks security fixes. Bring it up to date first: https://authism.pages.dev/changes")
+      if (known instanceof Error) throw known
+      if (!known) throw new Stop("The app uses another database than the one in DATABASE_URL, so nothing was tested. It must read that setting, and what is set must win over its .env.")
       // Better one clear word now than a hundred failures that look like holes.
       for (const route of ["/sign-up", "/sign-in", "/sign-out", "/reset-password", "/password", "/email"]) {
         if (!has(route)) continue
@@ -34,11 +34,26 @@ try {
           throw new Stop(`This is Authism, but ${method} ${path} answers 404. Is "${route}" somewhere else? Say where in authism.json: "routes": { "${route}": "/…" }. Doesn't the app have it? Then: false`)
         }
       }
-      await say({ providers: (await app.browser().get("/auth/methods")).body.providers.map((one: { id: string }) => one.id) })
+      const methods = (await app.browser().get("/auth/methods")).body
+      // And one mail, before hundreds.
+      if (methods.mail && methods.confirm_email && has("/sign-up")) {
+        const email = newEmail("first")
+        const { status } = await app.browser().post("/auth/sign-up", { email })
+        if (status === 200 && !(await waitFor(app, email, 0, () => true, 10_000))) throw new Stop(`The app was asked for a mail to ${email}, which is nobody's, and none came to the pretend mail server within 10 seconds. It may have gone to a real one, so nothing more was sent. The app must send to SMTP_HOST and SMTP_PORT, as they are set when it starts.${app.without()}`)
+      }
+      await say({ providers: methods.providers.map((one: { id: string }) => one.id), old: isOld(methods) })
     } else {
-      if (config.start && !config.throwaway && !(await app.usesOurs()))
-        throw new Stop(`Can't tell which database the app uses, so nothing was tested. Point it at a throwaway one in "start": as a file in $THROWAWAY, or $DATABASE_URL. For example: "DB_FILE=$THROWAWAY/app.db bun server.ts"\nDoes it keep everything in memory, or is its database one that may be lost? Then say so: "throwaway": true`)
-      await member(app)
+      const email = newEmail("first")
+      if (config.start && !config.throwaway) {
+        refuseOpen(app.place)
+        // One account, and not a second one before it is found.
+        await member(app, email).catch(async (error: Error) => {
+          if (await holds(app.place, email)) throw error
+          throw new Stop(`${error.message}\n${trace(app.place, email)}${app.without()}`)
+        })
+        await prove(app.place, email)
+      } else await member(app, email)
+      await firstMail(app, email)
       await say({ cookie: config.cookie })
     }
   } finally {

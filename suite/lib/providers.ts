@@ -199,7 +199,7 @@ export class Providers {
 
   private async answer(req: Request_): Promise<Response> {
     const { pathname, searchParams, origin } = new URL(req.url)
-    if (!AUTHISM && pathname === "/mail") return this.mail(await req.text(), !req.headers.get("content-type")?.includes("json")).then(() => Response.json({ id: "pretend", message: "OK" }))
+    if (!AUTHISM && /^\/mail(\/|$)/.test(pathname)) return this.mail(await req.text(), !req.headers.get("content-type")?.includes("json")).then(() => Response.json({ id: "pretend", message: "OK" }))
     const address = this.usual(origin + pathname)
     if (!AUTHISM) {
       const real = address.replace(`${this.url}/`, "https://")
