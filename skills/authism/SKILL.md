@@ -26,7 +26,7 @@ It is only a backend. Pages are the app's own, in whatever it already uses.
 8. **Bring the pages** in [Your frontend](references/frontend.md), with buttons only for the providers that `/auth/methods` names, made with whatever the app uses and in its look. [`demo/site/app.js`](assets/demo/site/app.js) shows every call.
 9. **Keep only the chosen providers.** Cut the app's `providers.json` down to [the chosen ones](SKILL.md#which-providers), their entries unchanged. With none, the file is `{}`.
 10. **Start it and sign up once**, the way a person would, at `localhost` and not `127.0.0.1`: changes from any address but `AUTH_URL` are refused. `/auth/methods` must name only chosen providers, and only those with keys.
-11. **Test it, as the last step.** Build the app if it is built. In its folder, run `npx github:Blankeos/authism init` once, which writes down the recipe's version and the providers, then `npx github:Blankeos/authism test`. [How to read the result](references/testing.md#read-the-result). Fix what fails and run it again, until nothing does. Keep `authism.json` in git.
+11. **Test it, as the last step.** Build the app if it is built. In its folder, run `npx github:Blankeos/authism init` once, which writes down the recipe's version and the providers, then `npx github:Blankeos/authism test`. [How to read the result](references/testing.md#read-the-result). Fix what fails, build again, and run it again, until nothing does. Keep `authism.json` in git. In Rust, Go or Blood both need `--start "<command>"`, unless `authism.json` has it. When `init` can't start the app because its tables aren't there, [write the file by hand](references/testing.md#if-your-app-is-different).
 <!-- end -->
 
 ### Turn on email confirmation
