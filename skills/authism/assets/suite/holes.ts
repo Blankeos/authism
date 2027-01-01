@@ -18,7 +18,7 @@ const HOLES: Record<string, string> = {
 /** What an honest app may do that once confused a test: a habit of the sample app, a hole beside it, and the check that must still find it. */
 const HABITS: [habit: string, hole: string, check: string][] = [
   ["greets", "twice", "a reset link works once"], ["greets", "host", "never comes from the request"], ["greets late", "lost stays", "a reset link works once"],
-  ["crowded", "forwarded", "invented address"],
+  ["crowded", "forwarded", "invented address"], ["ticks", "tells", "never tells who"], ["ticks", "stays", "signing out ends"], ["ticks,locks", "burst", "same moment"],
 ]
 const only = process.argv[2]
 const chosen = Object.entries(HOLES).filter(([hole]) => !only || hole.includes(only))
@@ -42,7 +42,7 @@ async function fine(habit: string) {
 await fine("")
 const queue: [hole: string, check: string, habit?: string][] = [...chosen, ...HABITS.filter(([habit, hole]) => !only || `${habit} ${hole}`.includes(only)).map(([habit, hole, check]) => [hole, check, habit] as [string, string, string])]
 if (!only) {
-  await Promise.all(["greets", "greets late", "crowded"].map(fine))
+  await Promise.all(["greets", "greets late", "crowded", "ticks,locks"].map(fine))
   // Guesses without an end, in an app that soon refuses everything: nobody can tell, and the result says why.
   await Promise.all([["digits endless", "guesses at a code"], ["endless", "password guesses"]].map(async ([hole = "", check = ""]) => {
     const why = (await ask(hole, "crowded")).not_checked.find(({ what }) => what.some((one) => one.includes(check)))?.why ?? ""

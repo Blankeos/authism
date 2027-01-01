@@ -6,7 +6,7 @@ Two levels, like [the tables](../references/schema.md). Anyone may call these, u
 
 | Endpoint | What it does |
 |---|---|
-| `GET /auth/methods` | `{"confirm_email": true, "mail": true, "code": true, "organizations": false, "providers": [{"id": "google", "name": "Google"}]}`. `providers`: the ones that are on, in the order of [the file](../references/provider-data.md). `mail`: reset and changing an email work. `code`: signing in with a code works. `confirm_email`: which kind of sign-up to show. |
+| `GET /auth/methods` | `{"confirm_email": true, "mail": true, "code": true, "organizations": false, "providers": [{"id": "google", "name": "Google"}]}`. `providers`: the ones that are on, in the order of [the app's own list](../references/provider-data.md). `mail`: reset and changing an email work. `code`: signing in with a code works. `confirm_email`: which kind of sign-up to show. |
 | `GET /auth` | Who is signed in: `{"user": …, "session": …}`, or `{"user": null, "session": null}` when signed out. |
 | `POST /auth/sign-up` | `{"email"}` → sends a link. With [confirmation off](../references/unconfirmed.md): `{"email", "password", "name"?}` → makes the account, signs in. |
 | `POST /auth/sign-up/finish` | `{"token", "password", "name"?}` → makes the account, signs in. |

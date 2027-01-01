@@ -4,7 +4,8 @@ import { Database } from "bun:sqlite"
 
 const holes = new Set((process.env.HOLES ?? "").split(","))
 const hole = (name: string) => holes.has(name)
-/** "greets" and "greets late": a mail after signing up, before or long after the next one. "crowded": a limit on all requests together. */
+/** "greets" and "greets late": a mail after signing up, before or long after the next one. "crowded": a limit on all requests together.
+ * "ticks": every answer holds the time and a number of its own. "locks": an account with too many guesses answers 423. */
 const habits = new Set((process.env.HABITS ?? "").split(","))
 const greets = habits.has("greets") ? 400 : habits.has("greets late") ? 2200 : 0
 let asked = 0
@@ -38,7 +39,7 @@ async function send(mail: string, subject: string, html: string) {
   })
 }
 
-const answer = (status: number, body: object, headers: [string, string][] = []) => new Response(JSON.stringify(body), { status, headers: [["content-type", "application/json"], ...headers] })
+const answer = (status: number, body: object, headers: [string, string][] = []) => new Response(JSON.stringify(habits.has("ticks") ? { ...body, time: Date.now(), request: crypto.randomUUID() } : body), { status, headers: [["content-type", "application/json"], ...headers] })
 const no = (status: number, problem: string) => answer(status, { problem })
 const cookie = (value: string, age = 604800, name = "sid"): [string, string] =>
   ["set-cookie", `${name}=${value}; Path=/; Max-Age=${age}${hole("script") ? "" : "; HttpOnly"}; SameSite=${hole("everywhere") ? "None" : "Strict"}`]
@@ -88,7 +89,7 @@ const routes: Record<string, (req: Request, body: Body, url: URL) => Promise<Res
   "POST /api/login": async (req, { mail, pass }) => {
     if (typeof mail !== "string" || typeof pass !== "string") return no(422, "check the form")
     const key = hole("forwarded") ? `login ${req.headers.get("x-forwarded-for")?.split(",")[0]}` : `login ${mail}`
-    if (!hole("endless") && full(key)) return no(429, "later")
+    if (!hole("endless") && full(key)) return no(habits.has("locks") ? 423 : 429, "later")
     if (!hole("burst")) count(key)
     const one = hole("sql") ? db.query<Person, []>(`SELECT * FROM people WHERE mail = '${mail}'`).get() : byMail(mail)
     if (!one && hole("tells")) return no(401, "no such person")

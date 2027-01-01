@@ -1,13 +1,15 @@
 // The `authism` command. `authism test` checks an app, `authism init` writes its first authism.json.
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
-import { type Config, FILE, ROUTES, Stop, check, nearest, read, wants } from "./lib/config"
+import { join } from "node:path"
+import { type Config, FILE, Stop, check, nearest, read, wants } from "./lib/config"
 import type { Result } from "./lib/check"
 import { type Ran, count, files, run } from "./run"
 
 type Release = { version: string; date: string; security_fixes: number; changes: string[] }
 const RELEASES: Release[] = JSON.parse(readFileSync(join(import.meta.dir, "../releases.json"), "utf8"))
 const VERSION = RELEASES[0]!.version
+/** For an app that was made before versions had numbers. */
+const BEFORE = "0.0.0"
 const NEWEST = process.env.AUTHISM_RELEASES ?? "https://raw.githubusercontent.com/Blankeos/authism/main/releases.json"
 const SITE = "https://authism.pages.dev"
 const OWNER = "--i-own-it-and-its-data-can-go"
@@ -105,7 +107,7 @@ function prepare(command: "test" | "init", folder: string, given: Record<string,
     if (!URL.canParse(config.url)) throw new Stop(`${config.url} is not an address`)
     const { hostname } = new URL(config.url)
     if (!isLocal(hostname) && !given[OWNER]) throw new Stop(`${hostname} is not this machine. These tests attack: they make accounts, send mails, guess passwords and fill up limits, so real people may be locked out.\nOnly for an app that is yours, with data that may be lost. If you mean it, add ${OWNER}`)
-    if (!config.throwaway) throw new Stop(`This fills the app's database with made-up accounts, and uses up its limits. Start the app with a database that may be lost, then add --throwaway.\nEasier: let the test start the app, with a database of its own: ${ME} test --start "<command>"`)
+    if (!config.throwaway) throw new Stop(`This fills the app's database with made-up accounts, and uses up its limits. Start the app with a database that may be lost, then add --throwaway.\nEasier: let the test start the app, with a database of its own: ${ME} ${command} --start "<command>"`)
   }
   if (config.database && !/^(sqlite|postgres(ql)?:\/\/.+)$/.test(config.database)) throw new Stop(`The database must be "sqlite", or the address of a PostgreSQL server`)
   if (config.database?.startsWith("postgres")) {
@@ -143,7 +145,7 @@ async function look(config: Config, folder: string) {
   process.off("exit", stop)
   const answer = /^authism:(.*)$/m.exec(out)?.[1]
   if (!answer) throw new Stop(err.trim() || "The app could not be looked at")
-  const said = JSON.parse(answer) as { stop?: string; providers?: string[]; cookie?: string }
+  const said = JSON.parse(answer) as { stop?: string; providers?: string[]; cookie?: string; old?: boolean }
   if (said.stop) throw new Stop(said.stop)
   return said
 }
@@ -163,7 +165,7 @@ async function news(version: string) {
   const fixes = newer.reduce((sum, one) => sum + one.security_fixes, 0)
   return {
     known: true as const, newest: list[0].version, releases_behind: newer.length, security_fixes_behind: fixes, read: `${SITE}/changes`,
-    says: `A newer recipe is out: ${list[0].version}. This app was made from ${version}, ${newer.length} release${newer.length > 1 ? "s" : ""} and ${fixes} security fix${fixes === 1 ? "" : "es"} behind. What changed: ${SITE}/changes`,
+    says: `A newer recipe is out: ${list[0].version}. This app was made ${version === BEFORE ? "before versions had numbers" : `from ${version}`}, ${newer.length} release${newer.length > 1 ? "s" : ""} and ${fixes} security fix${fixes === 1 ? "" : "es"} behind. What changed: ${SITE}/changes`,
   }
 }
 
@@ -182,7 +184,7 @@ async function test(argv: string[]) {
   say(`${config.url ? `Testing ${config.url}` : starting(config, from)}, on ${config.database && config.database !== "sqlite" ? "PostgreSQL" : config.url ? "its own database" : "SQLite"}`)
 
   const started = Date.now()
-  const { providers = [], cookie } = await look(config, folder)
+  const { providers = [], cookie, old } = await look(config, folder)
   if (cookie) config.cookie = cookie
   const more = providers.filter((id) => !mine.includes(id))
   const names = ours ? files().filter((file) => (file !== "organizations" || config.organizations) && (file !== "apps" || config.app_url)) : ["everywhere"]
@@ -214,9 +216,10 @@ async function test(argv: string[]) {
   ]
   const { passed, failed } = count(all)
   const totals = { passed, failed, not_checked: skipped.length + parts.length }
-  const version = config.version ?? null
+  const version = config.version ?? (old ? BEFORE : null)
   const differs = ours && version && version !== VERSION
-    ? older(version, VERSION)
+    ? version === BEFORE ? `This app was made before versions had numbers, and these are the tests of ${VERSION}. A failure may be something that changed since: ${SITE}/changes`
+    : older(version, VERSION)
       ? `This app was made from ${version}, and these are the tests of ${VERSION}. A failure may be something that changed in between: ${SITE}/changes. For the tests of ${version}, use the command of that version.`
       : `This app was made from ${version}, and these tests are older: ${VERSION}. Use the command of ${version}.`
     : null
@@ -250,16 +253,16 @@ async function init(argv: string[]) {
   const { given, rest } = options(argv)
   const folder = process.cwd()
   if (existsSync(join(folder, FILE))) throw new Stop(`There is a ${FILE} already. Change it by hand, or move it away first`)
-  // It only looks: nothing here signs up or in, so any database will do.
-  const { config, from } = prepare("init", folder, { ...given, "--throwaway": true }, rest[0])
+  const { config, from } = prepare("init", folder, given, rest[0])
   console.log(config.url ? `Looking at ${config.url}` : starting(config, from))
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "lib/find.ts")], { env: settingsFor({ ...config, authism: false }, folder), stdout: "pipe", stderr: "pipe" })
   const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
   const answer = /^authism:(.*)$/m.exec(out)?.[1]
   if (!answer) throw new Stop(err.trim() || "The app could not be looked at")
-  const { stop, notes, found } = JSON.parse(answer) as { stop?: string; notes: string[]; found: Config }
+  const { stop, notes, found, old } = JSON.parse(answer) as { stop?: string; notes: string[]; found: Config; old?: boolean }
   if (stop) throw new Stop(stop)
-  const written: Config = { ...(found.authism === false ? {} : { version: VERSION }), ...(from === "package.json" || !config.start ? {} : { start: config.start }), ...found }
+  const written: Config = { ...(found.authism === false ? {} : { version: old ? BEFORE : VERSION }), ...(from === "package.json" || !config.start ? {} : { start: config.start }), ...found }
+  if (old) notes.push(`It was made before versions had numbers, so "version" is ${BEFORE}: security fixes are missing. Bring it up to date: ${SITE}/changes`)
   check(written)
   writeFileSync(join(folder, FILE), `${JSON.stringify(written, null, 2)}\n`)
   console.log(`\n${notes.join("\n")}\n\nWrote ${FILE}:\n${JSON.stringify(written, null, 2)}\n\nRead it, correct what is wrong, then run: ${ME} test`)

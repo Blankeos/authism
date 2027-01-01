@@ -43,13 +43,22 @@ describe("signing in through the phone's browser", () => {
     expect((await browser.user()).email).toBe(email)
   })
 
+  /** Almost this address. Built from its parts, so that each is another one, whatever the address is. */
+  const near = (address: string) => {
+    const [, scheme = "", slashes = "", host = "", path = ""] = /^([^:]+):(\/\/)?([^/]*)(.*)$/.exec(address)!
+    const other = slashes
+      ? [`http://${host}${path}`, `https://x@${host}${path}`, `https://${host}.evil.example${path}`, `https://evil.${host}${path}`, `https://${host.replace(".", "x")}${path}`, `https://${host.replace(/:.*/, "")}:444${path}`]
+      : [`${scheme}x:${path}`, `x${scheme}:${path}`, `${scheme.replace(".", "x")}:${path}`, `${scheme}:/${path}`, `${scheme}://evil.example${path}`]
+    return [...other, `${address}/`, `${address}/more`, `${address}?a=1`, `${address}#a`, ` ${address}`, address.slice(0, -1), address.toUpperCase()]
+  }
+
   test("only an address that is on the list, letter by letter", async () => {
+    const real = [APP_LINK, APP_SCHEME]
+    const wrong = ["https://evil.example/", real.join(", "), "*", "", ...real.flatMap(near)]
+    if (wrong.some((one) => real.includes(one))) throw new Error("The test is wrong: it took a real address for a near one")
     const phone = app.phone()
     const { challenge } = phone.secret()
-    for (const redirect_url of [
-      "https://evil.example/", `${APP_LINK}/`, `${APP_LINK}/more`, `${APP_LINK}?a=1`, `${APP_LINK}#a`, ` ${APP_LINK}`, `${APP_LINK}, ${APP_SCHEME}`, APP_LINK.toUpperCase(),
-      APP_LINK.replace("https", "http"), APP_LINK.replace("://", "://x@"), APP_LINK.replace(".com", ".com.evil.example"), "com.example.phone:/", "com.example.phone://signed-in", "*", "",
-    ]) {
+    for (const redirect_url of wrong) {
       const answer = await phone.open(ANY, { redirect_url, code_challenge: challenge })
       expect([redirect_url, answer.status, codeOf(answer)]).toEqual([redirect_url, 400, "invalid_request"])
       expect(codeOf(await phone.open(ANY, { redirect_url, code_challenge: challenge }, true))).toBe("invalid_request")

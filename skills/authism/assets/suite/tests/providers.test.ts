@@ -34,7 +34,7 @@ describe("every provider", () => {
     expect([errorOf(back), app.providers.refused]).toEqual([null, ""])
     const user = await browser.user()
     expect(user).toMatchObject({ email: wanted.email, email_confirmed: wanted.email !== null, name: wanted.name, picture: wanted.picture, has_password: false, providers: [name] })
-    const [identity] = await app.db`SELECT provider_user_id FROM auth_account WHERE provider = ${name}`
+    const [identity] = await app.db`SELECT provider_user_id FROM auth_account WHERE provider = ${name} AND user_id = ${user.id}`
     expect(identity.provider_user_id).toBe(wanted.id)
 
     // Known by that id from now on, whatever the email is.

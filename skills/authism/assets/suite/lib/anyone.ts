@@ -15,10 +15,26 @@ const named = (route: string) => {
 
 /** Who the app says this browser is: an email, "someone" when it names none, or null. */
 export async function who(app: App, browser: Browser, emails: string[] = []): Promise<string | null> {
-  const [answer, nobody] = [await browser.get("/auth"), await app.browser().get("/auth")]
+  // Nobody first: a clock that moved on before the answer has then moved for the third one too.
+  const [nobody, answer] = [await app.browser().get("/auth"), await browser.get("/auth")]
   if (answer.status === 429 && !AUTHISM) throw new NotChecked(`the app's limit on all requests together stopped the test: ${named("/")} answered 429 too`)
   if (answer.status >= 300 || !answer.text || answer.text === nobody.text) return null
-  return emails.find((email) => answer.text.toLowerCase().includes(email.toLowerCase())) ?? /[\w.+-]+@example\.com/.exec(answer.text)?.[0] ?? "someone"
+  const name = emails.find((email) => answer.text.toLowerCase().includes(email.toLowerCase())) ?? [...answer.text.matchAll(/[\w.+-]+@example\.com/g)].map(([email]) => email).find((email) => !nobody.text.includes(email))
+  // What it says to nobody may hold something new each time, such as the time.
+  return name ?? (alike(answer.text, nobody.text, (await app.browser().get("/auth")).text) ? null : "someone")
+}
+
+/** The same as `alike`, for answers that are asked for only when it matters: by then a clock has moved on. */
+export async function alikeLater(one: string, two: string, again: () => Promise<string>) {
+  if (one === two) return true
+  await Bun.sleep(1100)
+  return alike(one, two, await again())
+}
+
+/** Whether two answers say the same, but for what also changes between the second one and a third of its kind: a time, a number of its own. */
+export function alike(one: string, two: string, again: string) {
+  const [a, b, c] = [one, two, again].map((text) => text.split(/[\s"'<>,:;{}()[\]]+/)) as [string[], string[], string[]]
+  return a.length === b.length && b.length === c.length && a.every((part, i) => part === b[i] || b[i] !== c[i])
 }
 
 /** What names the person in what the app says about them. */
@@ -47,6 +63,19 @@ export async function same(app: App, one: Browser, two: Browser) {
 export async function signIn(app: App, email: string, password = PASSWORD, browser = app.browser()) {
   const answer = await browser.signIn(email, password)
   return { browser, answer, is: await who(app, browser, [email]) }
+}
+
+/** Before a second mail is asked for, the first one must have come to the pretend server. */
+export async function firstMail(app: App, email: string) {
+  for (const route of ["", "/reset-password", "/sign-in/code"]) {
+    if (app.mail.mails.length) return
+    if (route && !has(route)) continue
+    // One about signing up may have come while we looked.
+    const answer = route ? await app.browser().post(`/auth${route}`, { email }) : undefined
+    if (!answer || answer.status >= 300) continue
+    if (await waitFor(app, email, 0, () => true, 10_000)) return
+    throw new Stop(`${named(route)} answered ${answer.status}, and no mail came to the pretend mail server within 10 seconds. It may have gone to a real one, for ${email}, which is nobody's. So nothing more was sent. Let the app send to SMTP_HOST and SMTP_PORT, or to $MAIL_SERVICE instead of its mail service's address. Or leave mail out: "routes": { "${route}": false }${app.without()}`)
+  }
 }
 
 const waitFor = (app: App, email: string, since: number, which: (mail: Mail) => boolean, ms = 2500) => new Promise<Mail | undefined>((done) => {
@@ -119,8 +148,8 @@ export async function trySignUp(app: App, email = newEmail(), password = PASSWOR
 
 let knowsCookie = AUTHISM || config.cookie !== undefined
 /** Someone with an account, signed in. */
-export async function member(app: App) {
-  const one = await trySignUp(app)
+export async function member(app: App, email = newEmail()) {
+  const one = await trySignUp(app, email)
   tooMany(one.answer, named("/sign-up"))
   tooMany(one.last, named("/sign-in"))
   if (!one.is) throw new Stop(`Could not sign up. ${named("/sign-up")} answered ${asked(one.answer)}${one.last === one.answer ? "" : `\nand after that ${asked(one.last)}`}\nIs it another route, or do its fields have other names? Set "routes" or "fields".`)

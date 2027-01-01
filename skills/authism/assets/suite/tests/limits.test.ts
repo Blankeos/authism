@@ -4,7 +4,7 @@ import { ANY, ONE, PROVIDERS } from "../lib/providers"
 
 const app = await startApp()
 const count = (key: string, n: number, until = now() + 600) =>
-  app.db`INSERT INTO auth_limit (key, count, resets_at) VALUES (${key}, ${n}, ${until})`
+  app.db`INSERT INTO auth_limit (key, count, resets_at) VALUES (${key}, ${n}, ${until}) ON CONFLICT (key) DO UPDATE SET count = excluded.count, resets_at = excluded.resets_at`
 
 test("five guesses, then even the right password waits, the same for an unknown address", async () => {
   const { email } = await app.member()

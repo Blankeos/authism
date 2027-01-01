@@ -1,13 +1,14 @@
 // Starts the server under test with an empty database, pretend mail and pretend providers.
 import { SQL } from "bun"
 import { afterAll } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import net from "node:net"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { AUTHISM, NotChecked, Stop, config, translate } from "./config"
 import { MailServer, codeIn, linkIn } from "./mail"
+import { type Place, envFiles, instead } from "./proof"
 import { ALL, type Person, Providers, need, providerSettings } from "./providers"
 
 export { linkIn } from "./mail"
@@ -96,6 +97,8 @@ export class App {
     return this.printed
   }
   private printed = ""
+  /** Settings of the app's own that led to something real. It gets others instead. */
+  kept: string[] = []
   private secrets = new Set<string>()
   private env: Env = {}
   private process?: Bun.Subprocess<"ignore", "pipe", "pipe">
@@ -111,6 +114,11 @@ export class App {
     public folder = "",
   ) {}
 
+  /** Whether there is a database to look into. */
+  get seen() {
+    return this.tables !== undefined
+  }
+
   get db(): SQL {
     if (!this.tables) throw new NotChecked("looks into the database, which this run can't reach")
     return this.tables
@@ -123,6 +131,9 @@ export class App {
     const full: Env = { ...(AUTHISM ? keep(process.env, ["PATH", "HOME", "TMPDIR", "SystemRoot"]) : notOurs(process.env)), ...env }
     // Empty counts as not set, and keeps the app's own .env from filling it in.
     if (HAS_ENV_FILE) for (const name of SETTINGS) full[name] ??= ""
+    const other = instead({ ...(AUTHISM ? {} : notOurs(process.env)), ...envFiles(FOLDER) }, { ...(HAS_ENV_FILE && Object.fromEntries(SETTINGS.map((name) => [name, ""]))), ...env }, { folder: this.folder, services: this.providers.url, mailPort: String(this.mail.port) })
+    this.kept = Object.keys(other).filter((name) => !name.startsWith("AWS_") || name === "AWS_ACCESS_KEY_ID")
+    Object.assign(full, other)
     // A single command takes the shell's place, so that it hears SIGTERM itself.
     const single = !/[;&|\n]/.test(COMMAND!)
     this.process = Bun.spawn(["sh", "-c", single ? `exec env ${COMMAND}` : COMMAND!], {
@@ -167,7 +178,7 @@ export class App {
     while (Date.now() < deadline) {
       if (this.process && this.process.exitCode !== null) {
         await this.lastWords()
-        throw new Stop(`The app stopped by itself:\n${this.output.slice(-3000)}`)
+        throw new Stop(`The app stopped by itself:\n${this.output.slice(-3000)}${this.without()}`)
       }
       const status = await fetch(this.base + path, { redirect: "manual" }).then((res) => res.status, () => 0)
       if (anything ? status : AUTHISM ? status === 200 : status && status < 500 && status !== 404) return this
@@ -179,7 +190,17 @@ export class App {
     throw new Stop(last === "404"
       ? `The app runs, but GET ${path} answers 404. ${AUTHISM ? `Is Authism under another path? Set "path". Is this another sign-in? Set "authism" to false.` : `Where does it say who is signed in? Set "path", and "/" in "routes".`}`
       : RUNNING ? `GET ${path} at ${this.base} answers ${last}. Does the app run?`
-      : `GET ${path} at ${this.base} answers ${last}. The app must listen on 127.0.0.1, at the port in PORT.\n${this.output.slice(-3000)}`)
+      : `GET ${path} at ${this.base} answers ${last}. The app must listen on 127.0.0.1, at the port in PORT.\n${this.output.slice(-3000)}${this.without()}`)
+  }
+
+  /** Why an app may not work here, for whoever reads that it doesn't. */
+  without() {
+    return this.kept.length ? `\nThese settings lead to something real, so the app got made-up ones: ${this.kept.join(", ")}. Does it need one of them? Give it one that may be used up, in "start".` : ""
+  }
+
+  /** The app's processes and the database they were given. */
+  get place(): Place {
+    return { group: this.process!.pid, folder: this.folder, url: this.env.DATABASE_URL!, ask: DATABASE === "sqlite" ? undefined : async (query) => this.db.unsafe(query) }
   }
 
   /** Whatever must never turn up in the server's output. */
@@ -239,13 +260,6 @@ export class App {
     this.printed = ""
     this.run({ ...this.env, DATABASE_URL: next.url, THROWAWAY: next.folder })
     await this.ready()
-  }
-
-  /** Whether the app has put anything into the database it was given. */
-  async usesOurs() {
-    if (DATABASE !== "sqlite") return (await this.db`SELECT 1 FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') LIMIT 1`).length > 0
-    const files = (folder: string): number => readdirSync(folder, { withFileTypes: true }).reduce((sum, one) => sum + (one.isDirectory() ? files(join(folder, one.name)) : statSync(join(folder, one.name)).size), 0)
-    return files(this.folder) > 0
   }
 
   browser(address = newAddress()) {
@@ -634,7 +648,7 @@ async function prepare(changes: Env, levels = tablesFor(changes)) {
   const app = new App(db, mail, providers, drop, folder)
   hook(mail, providers, `http://localhost:${port}`)
   const env = settings(port, url, mail, providers)
-  return { app, env: AUTHISM ? env : { ...env, THROWAWAY: folder, AUTH_TRUSTED_PROXIES: undefined, ...rerouted(providers.url) } }
+  return { app, env: AUTHISM ? env : { ...env, THROWAWAY: folder, AUTH_TRUSTED_PROXIES: undefined, MAIL_SERVICE: `${providers.url}/mail`, ...rerouted(providers.url) } }
 }
 
 /** Runs the server with these settings and says how it ended, or that it kept running. */
@@ -651,7 +665,11 @@ let attached: Promise<App> | undefined
 function attach(anything = false) {
   return (attached ??= (async () => {
     const url = process.env.DATABASE_URL
-    const db = !url || !AUTHISM ? undefined : url.startsWith("file:") ? new SQL({ adapter: "sqlite", filename: url.slice(5) }) : new SQL(url)
+    // As the app reads it: from the folder where the command was typed.
+    const file = url?.startsWith("file:") ? resolve(FOLDER, url.slice(5).replace(/^\/\/(?=\/)/, "").replace(/\?.*$/, "")) : undefined
+    if (AUTHISM && file && !existsSync(file)) throw new Stop(`There is no database at ${file}, where DATABASE_URL points. Give the same one as the app has, and start the app first.`)
+    const db = !url || !AUTHISM ? undefined : file ? new SQL({ adapter: "sqlite", filename: file }) : new SQL(url)
+    if (file) await db?.unsafe("PRAGMA busy_timeout = 5000")
     const app = new App(db, await new MailServer().start(FIXED.mail), await new Providers().start(FIXED.providers))
     app.base = app.origin = RUNNING!.replace(/\/$/, "")
     hook(app.mail, app.providers, app.origin)
@@ -664,5 +682,5 @@ export function attachSettings() {
   const { DATABASE_URL, PORT, AUTH_URL, ...rest } = settings(
     3000, "", { port: FIXED.mail } as MailServer, { url: `http://127.0.0.1:${FIXED.providers}` } as Providers,
   )
-  return AUTHISM ? rest : { ...rest, AUTH_TRUSTED_PROXIES: undefined, ...rerouted(rest.AUTH_TEST_PROVIDERS!) }
+  return AUTHISM ? rest : { ...rest, AUTH_TRUSTED_PROXIES: undefined, MAIL_SERVICE: `${rest.AUTH_TEST_PROVIDERS}/mail`, ...rerouted(rest.AUTH_TEST_PROVIDERS!) }
 }

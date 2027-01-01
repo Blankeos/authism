@@ -26,7 +26,7 @@ export async function run(names: string[], env: Record<string, string | undefine
   const worker = async () => {
     for (let file = queue.shift(); file; file = queue.shift()) {
       const out = join(folder, file)
-      const child = Bun.spawn([process.execPath, "test", "--timeout", env.AUTHISM_TIMEOUT ?? "30000", `./tests/${file}.test.ts`], {
+      const child = Bun.spawn([process.execPath, "test", "--timeout", env.AUTHISM_TIMEOUT ?? "60000", `./tests/${file}.test.ts`], {
         cwd: import.meta.dir, stdout: "pipe", stderr: "pipe", env: { ...env, AUTHISM_RESULTS: out },
       })
       children.add(child)

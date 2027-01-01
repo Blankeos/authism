@@ -1,5 +1,6 @@
 // What a fresh pair of eyes broke without any other test noticing.
 import { expect, test } from "../lib/check"
+import { translate } from "../lib/config"
 import { PASSWORD, newEmail, newId, now, onlyRunning, startApp, withOrganizations } from "../lib/harness"
 import { ONE, called, need } from "../lib/providers"
 
@@ -28,9 +29,10 @@ test("the owner hears that a provider was unlinked", async () => {
 
 test("when something breaks, the answer doesn't say what", async () => {
   const { email } = await app.member()
+  const sent = translate("POST", "/auth/sign-in", { email, password: PASSWORD })
   await app.failing("INSERT", "auth_session", async () => {
-    const answer = await fetch(`${app.base}/auth/sign-in`, {
-      method: "POST", headers: { "content-type": "application/json", origin: app.origin, "x-forwarded-for": "10.9.8.7" }, body: JSON.stringify({ email, password: PASSWORD }),
+    const answer = await fetch(app.base + sent.path, {
+      method: "POST", headers: { "content-type": "application/json", origin: app.origin, "x-forwarded-for": "10.9.8.7" }, body: JSON.stringify(sent.json),
     })
     const text = await answer.text()
     expect([answer.status, JSON.parse(text).error.code]).toEqual([500, "internal"])
