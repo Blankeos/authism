@@ -347,7 +347,8 @@ priv fn accept_invitation(s: Settings, v: Visit, mut cookies: Cookies) -> http.R
         })?
     } catch {
         No { why } => {
-            if why == .ConfirmEmail { fail ask_for_inbox(s, v, who.user)? }
+            // Without mail it only says what is missing.
+            if why == .ConfirmEmail && s.mails() { fail ask_for_inbox(s, v, who.user)? }
             fail No { why }
         },
         _ => ?,

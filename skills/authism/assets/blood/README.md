@@ -18,7 +18,13 @@ Open http://localhost:3000/sign-up. The pages come from [`demo/site`](../demo/si
 ## Check it
 
 ```sh
-cd ../suite && bun install
+node ../suite/authism.js test --start ./authism
+```
+
+That is [the command for your own app](../references/testing.md). Everything at once, with every provider and organizations:
+
+```sh
+cd ../suite
 AUTHISM_CMD=../blood/authism AUTHISM_DIR=../blood AUTHISM_ORGANIZATIONS=on bun run.ts
 ```
 
