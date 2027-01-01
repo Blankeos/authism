@@ -465,8 +465,14 @@ function kill(pid: number) {
   running.delete(pid)
   try { process.kill(-pid, "SIGKILL") } catch {} // Gone already.
 }
-export const stopAll = () => running.forEach(kill)
-process.on("exit", stopAll)
+const killAll = () => running.forEach(kill)
+process.on("exit", killAll)
+/** The databases that are still there. */
+const made = new Set<() => Promise<void>>()
+export async function stopAll() {
+  killAll()
+  await Promise.all([...made].map((drop) => drop()))
+}
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(130))
 
 const notOurs = (from: Env) => Object.fromEntries(Object.entries(from).filter(([name]) => !name.startsWith("AUTHISM_")))
@@ -484,13 +490,19 @@ async function newDatabase(levels: string[]) {
   const kind = DATABASE === "sqlite" ? "sqlite" : "postgres"
   const folder = mkdtempSync(join(tmpdir(), "authism-"))
   const clean = () => rmSync(folder, { recursive: true, force: true })
+  // Whoever comes first drops it: the test, or the end of a file that failed halfway.
+  const once = (work: () => Promise<void>) => {
+    const drop = async () => void (made.delete(drop) && (await work()))
+    made.add(drop)
+    return drop
+  }
   const schema = levels.map((level) => readFileSync(join(import.meta.dir, `../../schema/${kind}/${level}.sql`), "utf8")).join("\n")
   let url: string
   let db: SQL
   let drop: () => Promise<void>
   if (kind === "sqlite") {
     const file = join(folder, "test.db")
-    drop = async () => clean()
+    drop = once(async () => clean())
     url = `file:${file}`
     // Left alone, a database that isn't ours to fill has no file until the app makes one.
     if (!levels.length) return { url, db: undefined, drop, folder }
@@ -505,7 +517,7 @@ async function newDatabase(levels: string[]) {
       await admin.close()
     }
     await asAdmin(`CREATE DATABASE ${name}`)
-    drop = () => asAdmin(`DROP DATABASE ${name} WITH (FORCE)`).finally(clean)
+    drop = once(() => asAdmin(`DROP DATABASE ${name} WITH (FORCE)`).finally(clean))
     const address = new URL(DATABASE)
     address.pathname = `/${name}`
     url = address.toString()

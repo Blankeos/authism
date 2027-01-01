@@ -58,6 +58,17 @@ test("a mail server that takes only a few mails per connection gets the others o
   app.mail.each = Infinity
 })
 
+test("a connection that the mail server closed without a word loses no mail", async () => {
+  try {
+    for (const silent of ["at first", "at last"] as const) {
+      Object.assign(app.mail, { each: 1, silent })
+      for (let i = 0; i < 4; i++) await app.link(app.browser(), "/auth/sign-up", newEmail("silent"))
+    }
+  } finally {
+    Object.assign(app.mail, { each: Infinity, silent: undefined })
+  }
+})
+
 test("a mail server that is too busy for a moment gets the mail a moment later", async () => {
   // A server that has just started has no connection yet, so none can be reused.
   const email = newEmail("busy")

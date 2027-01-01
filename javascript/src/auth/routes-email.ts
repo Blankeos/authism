@@ -88,10 +88,12 @@ async function tryPassword(c: Ctx, email: string | null, password: string) {
   })
 }
 
-export const confirmFirst = () => new Refusal(403, "confirm_email", "Confirm your email first. We sent you a link.")
+export const confirmFirst = () => new Refusal(403, "confirm_email", mailIsOn ? "Confirm your email first. We sent you a link." : "Your email has to be confirmed first.")
 
 /** An account from when confirmation was off. Five mails an hour are enough: the answer stays the same after that. */
 export async function askToConfirm(c: Ctx, user: UserRow & { email: string }) {
+  // Without mail it would be printed, and the link opens the account.
+  if (!mailIsOn) return
   try {
     await countAsker(networkOf(addressOf(c)))
   } catch (error) {

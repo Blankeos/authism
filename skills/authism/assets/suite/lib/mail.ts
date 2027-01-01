@@ -13,6 +13,8 @@ export class MailServer {
   /** After this many mails on one connection it wants a new one, and says so with `full`. */
   each = Infinity
   full = "421 too many mails on this connection"
+  /** Or it closes that connection without a word: when the next mail begins, or in place of saying that it was kept. */
+  silent?: "at first" | "at last"
   /** Says no to this address, and repeats it, as real ones do. */
   unknown = ""
   mails: Mail[] = []
@@ -54,6 +56,7 @@ export class MailServer {
           const raw = buffer.slice(0, end).replace(/\r\n\.\./g, "\r\n.")
           buffer = buffer.slice(end + 5)
           inBody = false
+          if (this.silent === "at last" && taken > this.each) return void socket.destroy()
           for (const address of to) {
             const mail = { to: address, ...read(raw), raw }
             this.mails.push(mail)
@@ -74,7 +77,8 @@ export class MailServer {
           say(`550 5.1.1 <${address}>: no such person here`)
           continue
         }
-        if (verb === "MAIL" && taken++ >= this.each) {
+        if (verb === "MAIL" && taken++ >= this.each && this.silent !== "at last") {
+          if (this.silent) return void socket.destroy()
           say(this.full)
           if (this.full.startsWith("421")) socket.end()
           continue
