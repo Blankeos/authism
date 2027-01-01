@@ -6,11 +6,11 @@ namespace authism
 pub struct No { why: Refusal }
 @derive(Copy, Eq, Show)
 pub enum Refusal {
-    InvalidRequest, InvalidEmail, WeakPassword, InvalidToken,
+    InvalidRequest, InvalidEmail, WeakPassword, InvalidToken, InvalidCode,
     SignedOut, InvalidCredentials,
-    CrossSite, SignInAgain, ConfirmEmail,
+    CrossSite, SignInAgain, ConfirmEmail, NotAllowed, OtherEmail,
     NotFound, MethodOff,
-    EmailTaken, LastWayIn, NoEmail,
+    EmailTaken, LastWayIn, NoEmail, AlreadyLinked, LastOwner, AlreadyMember,
     TooLarge, NotJson,
     TooMany { wait: i64 },
     Internal,
@@ -18,7 +18,11 @@ pub enum Refusal {
 
 @derive(std.Json) priv struct Words { code: str, message: str }
 @derive(std.Json) priv struct Failure { error: Words }
-@derive(std.Json) priv struct Fine { ok: bool = true }
+@derive(std.Json) priv struct Fine {
+    ok: bool = true,
+    @std.Json(omit_empty) token: Option<str>,
+    @std.Json(omit_empty) request: Option<str>,
+}
 
 priv fn Refusal.words(why: Refusal) -> (u16, str, str) {
     match why {
@@ -26,16 +30,22 @@ priv fn Refusal.words(why: Refusal) -> (u16, str, str) {
         .InvalidEmail => (400, "invalid_email", "That isn't an email address we can use."),
         .WeakPassword => (400, "weak_password", "Choose a password of 8 characters or more that others wouldn't guess."),
         .InvalidToken => (400, "invalid_token", "That link is old or was already used."),
+        .InvalidCode => (400, "invalid_code", "That code is wrong, old or was already used. Check it, or ask for a new one."),
         .SignedOut => (401, "signed_out", "Sign in first."),
         .InvalidCredentials => (401, "invalid_credentials", "That email and password don't match."),
         .CrossSite => (403, "cross_site", "That request came from another site."),
         .SignInAgain => (403, "sign_in_again", "Sign in again to do that."),
         .ConfirmEmail => (403, "confirm_email", "Confirm your email first: a link is on its way."),
+        .NotAllowed => (403, "not_allowed", "Your role doesn't let you do that."),
+        .OtherEmail => (403, "other_email", "This invitation is for another email. Sign in with that one."),
         .NotFound => (404, "not_found", "There is nothing here."),
         .MethodOff => (404, "method_off", "That isn't turned on here."),
         .EmailTaken => (409, "email_taken", "That email already has an account."),
         .LastWayIn => (409, "last_way_in", "That is your only way to sign in. Add another one first."),
         .NoEmail => (409, "no_email", "Add an email first. A password needs one to go with it."),
+        .AlreadyLinked => (409, "already_linked", "That account is linked already, here or to someone else."),
+        .LastOwner => (409, "last_owner", "An organization needs an owner. Make someone else one first, or delete it."),
+        .AlreadyMember => (409, "already_member", "They are a member already."),
         .TooLarge => (413, "too_large", "That is too much at once."),
         .NotJson => (415, "not_json", "Send application/json."),
         .TooMany { .. } => (429, "too_many_requests", "Too many tries. Wait a little."),
@@ -49,19 +59,32 @@ pub fn No.answer(no: No) -> http.Response {
     if no.why is .TooMany { wait } { answer.with_header("Retry-After", "$wait") } else { answer }
 }
 
-pub fn fine() -> http.Response { http.Response.json(200, Fine {}) }
+/// Done. An app also gets what a browser would find in its cookies.
+pub fn fine(cookies: Cookies) -> http.Response { http.Response.json(200, Fine { token: cookies.token.clone(), request: cookies.request.clone() }) }
 
 /// One request: who it comes from, and the fields it holds.
 pub struct Visit {
     method: http.Method,
+    /// Asked with HEAD, as previews and scanners do. Otherwise it goes as a GET.
+    is_head: bool,
+    /// From a phone app, which holds the token itself: its cookies are never read, and it gets none.
+    is_app: bool,
+    /// Someone is really going to this address: not a program that reads ahead, nor a script.
+    is_person: bool,
+    /// The browser says that another site led here.
+    is_from_elsewhere: bool,
     path: str,
     query: str,
     /// The visitor's address, when anyone can tell.
     ip: Option<std.sys.IpAddr>,
     user_agent: Option<str>,
-    /// The session and flow cookies, when they could be ours.
+    /// The session's token: from the cookie, or from the header of an app.
     session: Option<str>,
+    /// The other cookies, when they could be ours: of a visit to a provider for a page, of one for an app, and of
+    /// a mailed code.
     flow: Option<str>,
+    app_flow: Option<str>,
+    coder: Option<str>,
     body: std.json.Value,
 }
 
@@ -101,10 +124,7 @@ pub fn header_text(req: http.Request, name: str, joint: str) -> Option<str> {
 
 priv const MOST: u64 = 16 * 1024
 
-/// The checks a request that may change something passes, in the spec's order. Your own endpoints
-/// need the first one just the same: see `is_from_here`.
-priv fn read_body(s: Settings, req: http.Request) -> std.json.Value fails { No } {
-    if !is_from_here(s, req) { fail No { why: .CrossSite } }
+priv fn read_body(req: http.Request) -> std.json.Value fails { No } {
     let raw = req.body_bytes()
     if raw.len() > 0 {
         let kind = header_text(req, "content-type", ", ") ?? ""
@@ -116,26 +136,54 @@ priv fn read_body(s: Settings, req: http.Request) -> std.json.Value fails { No }
     body
 }
 
-/// Whether a request comes from the app's own pages, or from no browser at all.
+/// What follows `Bearer`. `None` for any other kind, such as the password in front of a whole site.
+priv fn bearer_of(req: http.Request) -> Option<str> {
+    let parts = std.text.splitn(header_text(req, "authorization", ", ") ?? "", " ", 2)
+    if std.text.ascii_lower_str(parts[0]) != "bearer" { return .None }
+    .Some(if parts.len() > 1 { std.text.trim(parts[1]) } else { "" })
+}
+
+pub fn is_app(req: http.Request) -> bool {
+    bearer_of(req) is .Some(_) || header_text(req, "auth-client", ", ") == .Some("app")
+}
+
+/// Whether a request may come in: one that changes something is from your own pages or from no browser at all,
+/// and one that says it is an app's has nothing of a browser's. A script can't take those headers away, so no
+/// page can pass for an app. Your own endpoints need this just the same.
 pub fn is_from_here(s: Settings, req: http.Request) -> bool {
-    if header_text(req, "origin", ", ") is .Some(origin) { if origin != s.url { return false } }
-    if header_text(req, "sec-fetch-site", ", ") is .Some(site) { if site != "same-origin" && site != "none" { return false } }
-    true
+    let origin = header_text(req, "origin", ", ")
+    let site = header_text(req, "sec-fetch-site", ", ")
+    if is_app(req) { return origin is .None && site is .None }
+    if req.method() == .Get || req.method() == .Head { return true }
+    (origin ?? s.url) == s.url && !is_elsewhere(site)
+}
+
+priv fn is_elsewhere(site: Option<str>) -> bool {
+    let .Some(said) = site else { return false }
+    said != "same-origin" && said != "none"
 }
 
 pub fn read_visit(s: Settings, req: http.Request, peer: Option<std.sys.IpAddr>) -> Visit fails { No } {
-    let method = if req.method() == .Head { http.Method.Get } else { req.method() }
-    let body = if method == .Get { std.json.Value.Null } else { read_body(s, req)? }
-    let cookies = header_text(req, "cookie", "; ") ?? ""
+    if !is_from_here(s, req) { fail No { why: .CrossSite } }
+    let is_head = req.method() == .Head
+    let method = if is_head { http.Method.Get } else { req.method() }
+    let body = if method == .Get { std.json.Value.Null } else { read_body(req)? }
+    let app = is_app(req)
+    let cookies = if app { "" } else { header_text(req, "cookie", "; ") ?? "" }
     let agent = cut(std.text.replace(header_text(req, "user-agent", ", ") ?? "", "\0", ""), 400)
+    let reads_ahead = (header_text(req, "sec-purpose", ", ") ?? "").starts_with("prefetch")
     Visit {
-        method, body,
+        method, body, is_head, is_app: app,
+        is_person: !is_head && !reads_ahead && (header_text(req, "sec-fetch-dest", ", ") ?? "document") == "document",
+        is_from_elsewhere: is_elsewhere(header_text(req, "sec-fetch-site", ", ")),
         path: std.text.from_utf8_lossy(req.path()),
         query: std.text.from_utf8_lossy(req.query()),
         ip: address_of(s, header_text(req, "x-forwarded-for", ","), peer),
         user_agent: if agent.is_empty() { .None } else { .Some(agent) },
-        session: our_cookie(cookies, session_cookie(s)),
+        session: if app { as_secret(bearer_of(req) ?? "") } else { our_cookie(cookies, session_cookie(s)) },
         flow: our_cookie(cookies, flow_cookie(s)),
+        app_flow: our_cookie(cookies, app_flow_cookie(s)),
+        coder: our_cookie(cookies, code_cookie(s)),
     }
 }
 
@@ -154,38 +202,66 @@ pub fn Visit.maybe_text(v: Visit, name: str) -> Option<str> fails { No } {
     .Some(text)
 }
 
-pub fn Visit.flag(v: Visit, name: str) -> bool fails { No } {
-    let .Some(value) = v.body.get_view(name) else { return false }
-    if value.is_null() { return false }
-    let .Some(on) = value.as_bool() else { fail No { why: .InvalidRequest } }
-    on
-}
-
 /// A field of the address, decoded.
 pub fn Visit.param(v: Visit, name: str) -> Option<str> { (try std.url.query_param(v.query, name)).ok() }
 
-/// The cookies an answer carries: one of each name at most, whatever happened on the way.
-pub struct Cookies { session: Option<str>, flow: Option<str> }
-
-pub fn session_cookie(s: Settings) -> str { if s.https { "__Host-auth_session" } else { "auth_session" } }
-pub fn flow_cookie(s: Settings) -> str { if s.https { "__Host-auth_flow" } else { "auth_flow" } }
-
-priv fn our_cookie(cookies: str, name: str) -> Option<str> {
-    let .Some(value) = http.Cookie.get(cookies, name) else { return .None }
-    if is_secret(value) { .Some(value) } else { .None }
+/// What an answer hands over besides itself: cookies to a browser, one of each name at most, and to an app the
+/// secrets themselves.
+pub struct Cookies {
+    is_app: bool,
+    session: Option<str>,
+    flow: Option<str>,
+    code: Option<str>,
+    /// For an app: the token of its session, and what belongs to a mailed code.
+    token: Option<str>,
+    request: Option<str>,
 }
+
+pub fn Cookies.new(is_app: bool) -> Cookies { Cookies { is_app, session: .None, flow: .None, code: .None, token: .None, request: .None } }
+
+priv fn cookie_name(s: Settings, name: str) -> str { if s.https { "__Host-$name" } else { name.clone() } }
+pub fn session_cookie(s: Settings) -> str { cookie_name(s, "auth_session") }
+pub fn flow_cookie(s: Settings) -> str { cookie_name(s, "auth_flow") }
+/// One of its own: any site can start a visit for an app, and it must not end a page's.
+pub fn app_flow_cookie(s: Settings) -> str { cookie_name(s, "auth_app_flow") }
+pub fn code_cookie(s: Settings) -> str { cookie_name(s, "auth_code") }
+
+priv fn our_cookie(cookies: str, name: str) -> Option<str> { as_secret(http.Cookie.get(cookies, name) ?? "") }
+
+/// `None` when it can't be one of ours.
+pub fn as_secret(text: str) -> Option<str> { if is_secret(text) { .Some(text.clone()) } else { .None } }
 
 /// An empty value and no age clears it.
 priv fn cookie(s: Settings, name: str, value: str, age: i64) -> Option<str> {
     http.Cookie.format(name, value, http.CookieOptions { secure: s.https, max_age: .Some(std.num.max(age, 0).to_u64()) })
 }
 
+/// A session just made, or one with a new token.
 pub fn Cookies.set_session(mut c: Cookies, s: Settings, token: str, expires_at: i64) needs { std.sys.Clock } {
-    c.session = cookie(s, session_cookie(s), token, expires_at - now())
+    if c.is_app { c.token = .Some(token.clone()) } else { c.renew_session(s, token, expires_at) }
 }
-pub fn Cookies.clear_session(mut c: Cookies, s: Settings) { c.session = cookie(s, session_cookie(s), "", 0) }
-pub fn Cookies.set_flow(mut c: Cookies, s: Settings, browser: str) { c.flow = cookie(s, flow_cookie(s), browser, 600) }
-pub fn Cookies.clear_flow(mut c: Cookies, s: Settings) { c.flow = cookie(s, flow_cookie(s), "", 0) }
+/// The same token for longer. An app has it, and a GET never answers with one.
+pub fn Cookies.renew_session(mut c: Cookies, s: Settings, token: str, expires_at: i64) needs { std.sys.Clock } {
+    if !c.is_app { c.session = cookie(s, session_cookie(s), token, expires_at - now()) }
+}
+pub fn Cookies.clear_session(mut c: Cookies, s: Settings) { if !c.is_app { c.session = cookie(s, session_cookie(s), "", 0) } }
+
+pub fn Cookies.set_flow(mut c: Cookies, s: Settings, browser: str, for_app: bool) {
+    c.flow = cookie(s, if for_app { app_flow_cookie(s) } else { flow_cookie(s) }, browser, 600)
+}
+pub fn Cookies.clear_flow(mut c: Cookies, s: Settings, for_app: bool) {
+    c.flow = cookie(s, if for_app { app_flow_cookie(s) } else { flow_cookie(s) }, "", 0)
+}
+
+pub fn Cookies.set_code(mut c: Cookies, s: Settings, secret: str) {
+    if c.is_app { c.request = .Some(secret.clone()) } else { c.code = cookie(s, code_cookie(s), secret, 600) }
+}
+pub fn Cookies.clear_code(mut c: Cookies, s: Settings) { if !c.is_app { c.code = cookie(s, code_cookie(s), "", 0) } }
+
+/// For what comes after a change is saved: trouble there goes in the log, because the change itself worked.
+pub fn logged(what: str, done: Result<(), sql.Error>) needs { std.sys.Stdio } {
+    if done is .Err(e) { std.sys.Stdio.eprintln("$what: $e") }
+}
 
 /// Whole unix seconds.
 pub fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }

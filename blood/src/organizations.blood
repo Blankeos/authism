@@ -1,0 +1,357 @@
+/// Level 2: who belongs to which organization, and what their role lets them do. Off unless you switch it on.
+/// Which one is meant is always in the address of the request, never in the session.
+namespace authism
+
+/// From the least to the most. Each may do what the ones before it may.
+@derive(Copy, Eq, Show)
+pub enum Role { Member, Admin, Owner }
+
+pub fn Role.name(role: Role) -> str { match role { .Member => "member", .Admin => "admin", .Owner => "owner" } }
+priv fn Role.rank(role: Role) -> u64 { match role { .Member => 0, .Admin => 1, .Owner => 2 } }
+priv fn read_role(name: str) -> Option<Role> {
+    for role in [Role.Member, .Admin, .Owner] { if role.name() == name { return .Some(role) } }
+    .None
+}
+priv fn need_role(typed: str) -> Role fails { No } {
+    let .Some(role) = read_role(typed) else { fail No { why: .InvalidRequest } }
+    role
+}
+
+/// Someone and an organization they are in. `role` is theirs.
+pub struct Member { who: Current, id: str, name: str, created_at: i64, role: Role }
+
+@derive(sql.Row) priv struct Joined { name: str, created_at: i64, role: str }
+@derive(sql.Row, std.Json) priv struct OrganizationView { id: str, name: str, role: str, created_at: i64 }
+@derive(std.Json) priv struct OneOrganization { organization: OrganizationView }
+@derive(std.Json) priv struct OrganizationList { organizations: Vec<OrganizationView> }
+
+/// The check for everything that belongs to an organization, in your own endpoints too: signed in, and a member
+/// right now. One they are not in looks like one that doesn't exist.
+pub fn need_member(s: Settings, v: Visit, id: str, least: Role, mut cookies: Cookies) -> Member needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let who = need_user(s, v, mut cookies)?
+    let found = sql"SELECT o.name, o.created_at, m.role FROM auth_organization o JOIN auth_member m ON m.organization_id = o.id
+        WHERE o.id = $id AND m.user_id = ${who.user.id}".query_opt<Joined>()?
+    let .Some(row) = found else { fail No { why: .NotFound } }
+    let role = read_role(row.role) ?? .Member
+    if role.rank() < least.rank() { fail No { why: .NotAllowed } }
+    Member { who, id: id.clone(), name: row.name.clone(), created_at: row.created_at, role }
+}
+
+/// First thing in every change: their own row, then the organization's, which makes changes to it wait for each
+/// other. Only then their role, because nothing read before still counts.
+priv fn hold_place(who: Current, id: str) -> Role needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    let _ = need_held(who)?
+    if !hold_organization(id)? { fail No { why: .NotFound } }
+    let .Some(role) = role_of(id, who.user.id)? else { fail No { why: .NotFound } }
+    role
+}
+
+/// False when it is gone.
+priv fn hold_organization(id: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"UPDATE auth_organization SET updated_at = ${now()} WHERE id = $id".exec()? > 0
+}
+
+priv fn role_of(id: str, user_id: str) -> Option<Role> needs { sql.Db } fails { sql.Error } {
+    let .Some(name) = sql"SELECT role FROM auth_member WHERE organization_id = $id AND user_id = $user_id".scalar_opt<str>()? else { return .None }
+    .Some(read_role(name) ?? .Member)
+}
+
+/// Admins change things, and nobody touches a role above their own or hands one out.
+priv fn may_touch(mine: Role, touched: Vec<Role>) fails { No } {
+    if mine == .Member { fail No { why: .NotAllowed } }
+    for role in touched { if role.rank() > mine.rank() { fail No { why: .NotAllowed } } }
+}
+
+/// What touches an owner can't be undone by the others, so it takes a fresh sign-in.
+priv fn fresh_for(who: Current, touched: Vec<Role>) needs { std.sys.Clock } fails { No } {
+    if touched.contains(.Owner) { must_be_fresh(who)? }
+}
+
+/// After a change that took an owner out: without another one, it is undone.
+priv fn need_owner(id: str) needs { sql.Db } fails { No, sql.Error } {
+    if sql"SELECT count(*) FROM auth_member WHERE organization_id = $id AND role = 'owner'".scalar<i64>()? == 0 { fail No { why: .LastOwner } }
+}
+
+/// What they were allowed to hand out, they may not be any more.
+priv fn end_invitations_of(id: str, user_id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM auth_invitation WHERE organization_id = $id AND invited_by = $user_id".exec()?
+}
+
+/// All that this user sent. Whoever was in the account could have invited themselves.
+pub fn end_invitations_by(user_id: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    // In one order, as in `leave_all`, so that no two wait for each other for ever.
+    for id in sql.column<str>(sql"SELECT DISTINCT organization_id FROM auth_invitation WHERE invited_by = $user_id ORDER BY organization_id")? {
+        let _ = hold_organization(id)?
+        end_invitations_of(id, user_id)?
+    }
+}
+
+/// Before a user is deleted, with their row held: nobody can take them into another one meanwhile.
+pub fn leave_all(user_id: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    for id in sql.column<str>(sql"SELECT organization_id FROM auth_member WHERE user_id = $user_id ORDER BY organization_id")? {
+        let _ = hold_organization(id)?
+        let left = sql"DELETE FROM auth_member WHERE organization_id = $id AND user_id = $user_id RETURNING role".scalar_opt<str>()?
+        // Only then: one that has no owner already must keep nobody in.
+        if (left ?? "") == "owner" { need_owner(id)? }
+    }
+}
+
+/// Everything under `/auth/organizations` and `/auth/invitation`. `parts` is the path, cut at each `/`.
+pub fn route_organization(s: Settings, v: Visit, method: str, parts: Vec<str>, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Later, std.sys.Clock } fails { No, sql.Error } {
+    if !s.organizations { fail No { why: .MethodOff } }
+    let id = if parts.len() > 3 { parts[3].clone() } else { "" }
+    let one = if parts.len() > 5 { parts[5].clone() } else { "" }
+    // What can't be an id is nobody's, so there is no need to sign in to hear that.
+    if parts[2] == "organizations" { for at in [3u64, 5] { if parts.len() > at && !is_id(parts[at]) { fail No { why: .NotFound } } } }
+    let shape = match parts.len() {
+        3 => parts[2].clone(),
+        4 => if parts[2] == "invitation" { "invitation/$id" } else { "organizations/:id" },
+        5 => "${parts[2]}/:id/${parts[4]}",
+        6 => "${parts[2]}/:id/${parts[4]}/:one",
+        _ => "",
+    }
+    match "$method $shape" {
+        "GET organizations" => list_organizations(s, v, mut cookies)?,
+        "POST organizations" => make_organization(s, v, mut cookies)?,
+        "GET organizations/:id" => show_organization(need_member(s, v, id, .Member, mut cookies)?),
+        "POST organizations/:id" => rename_organization(s, v, id, mut cookies)?,
+        "DELETE organizations/:id" => delete_organization(s, v, id, mut cookies)?,
+        "GET organizations/:id/members" => list_members(s, v, id, mut cookies)?,
+        "POST organizations/:id/members/:one" => change_role(s, v, id, one, mut cookies)?,
+        "DELETE organizations/:id/members/:one" => remove_member(s, v, id, one, mut cookies)?,
+        "GET organizations/:id/invitations" => list_invitations(s, v, id, mut cookies)?,
+        "POST organizations/:id/invitations" => invite(s, v, id, mut cookies)?,
+        "DELETE organizations/:id/invitations/:one" => take_back_invitation(s, v, id, one, mut cookies)?,
+        "POST invitation" => look_at_invitation(v)?,
+        "POST invitation/finish" => accept_invitation(s, v, mut cookies)?,
+        _ => fail No { why: .NotFound },
+    }
+}
+
+priv fn show_organization(m: Member) -> http.Response {
+    http.Response.json(200, OneOrganization { organization: OrganizationView { id: m.id.clone(), name: m.name.clone(), role: m.role.name(), created_at: m.created_at } })
+}
+
+priv fn list_organizations(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let who = need_user(s, v, mut cookies)?
+    let organizations = sql"SELECT o.id, o.name, m.role, o.created_at FROM auth_member m JOIN auth_organization o ON o.id = m.organization_id
+        WHERE m.user_id = ${who.user.id} ORDER BY o.created_at, o.id".query_as<OrganizationView>()?
+    http.Response.json(200, OrganizationList { organizations })
+}
+
+/// 1 to 100 characters, like a person's.
+priv fn organization_name(typed: str) -> str fails { No } { need_name(.Some(typed.clone()))? ?? "" }
+
+priv fn make_organization(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let typed = v.text("name")?
+    let who = need_user(s, v, mut cookies)?
+    let name = organization_name(typed)?
+    count_organization(who.user.id)?
+    let id = new_id()
+    let time = now()
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        provide { sql.InTx(tx.id()) } {
+            // Their row first: an account deleted at this moment would leave an organization that nobody owns.
+            let user = need_held(who)?.user
+            let _ = sql"INSERT INTO auth_organization (id, name, created_at, updated_at) VALUES ($id, $name, $time, $time)".exec()?
+            sql"INSERT INTO auth_member (organization_id, user_id, role, created_at) VALUES ($id, ${user.id}, 'owner', $time)".exec()?
+        }
+    })?
+    show_organization(Member { who, id, name, created_at: time, role: .Owner })
+}
+
+priv fn rename_organization(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let typed = v.text("name")?
+    let m = need_member(s, v, id, .Admin, mut cookies)?
+    let name = organization_name(typed)?
+    let role = sql.tx_write(|mut tx: sql.Tx| -> Role {
+        provide { sql.InTx(tx.id()) } {
+            let mine = hold_place(m.who, id)?
+            may_touch(mine, [])?
+            let _ = sql"UPDATE auth_organization SET name = $name WHERE id = $id".exec()?
+            mine
+        }
+    })?
+    m.name = name
+    m.role = role
+    show_organization(m)
+}
+
+priv fn delete_organization(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let who = need_member(s, v, id, .Owner, mut cookies)?.who
+    must_be_fresh(who)?
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        provide { sql.InTx(tx.id()) } {
+            may_touch(hold_place(who, id)?, [.Owner])?
+            sql"DELETE FROM auth_organization WHERE id = $id".exec()?
+        }
+    })?
+    fine(cookies)
+}
+
+@derive(sql.Row) priv struct MemberRow { id: str, email: Option<str>, email_confirmed_at: Option<i64>, name: Option<str>, picture: Option<str>, role: str, created_at: i64 }
+@derive(std.Json) priv struct MemberView { id: str, email: Option<str>, email_confirmed: bool, name: Option<str>, picture: Option<str>, role: str, created_at: i64 }
+@derive(std.Json) priv struct MemberList { members: Vec<MemberView> }
+
+priv fn list_members(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let _ = need_member(s, v, id, .Member, mut cookies)?
+    let rows = sql"SELECT u.id, u.email, u.email_confirmed_at, u.name, u.picture, m.role, m.created_at FROM auth_member m JOIN auth_user u ON u.id = m.user_id
+        WHERE m.organization_id = $id ORDER BY m.created_at, u.id".query_as<MemberRow>()?
+    let members = [MemberView {
+        id: one.id.clone(), email: one.email.clone(), email_confirmed: one.email_confirmed_at is .Some(_), name: one.name.clone(),
+        picture: one.picture.clone(), role: one.role.clone(), created_at: one.created_at,
+    } for one in rows]
+    http.Response.json(200, MemberList { members })
+}
+
+priv fn change_role(s: Settings, v: Visit, id: str, user_id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let role = need_role(v.text("role")?)?
+    let who = need_member(s, v, id, .Admin, mut cookies)?.who
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> bool {
+        provide { sql.InTx(tx.id()) } {
+            let mine = hold_place(who, id)?
+            let .Some(theirs) = role_of(id, user_id)? else { fail No { why: .NotFound } }
+            may_touch(mine, [theirs, role])?
+            fresh_for(who, [theirs, role])?
+            let _ = sql"UPDATE auth_member SET role = ${role.name()} WHERE organization_id = $id AND user_id = $user_id".exec()?
+            if role.rank() < theirs.rank() { end_invitations_of(id, user_id)? }
+            if theirs == .Owner { need_owner(id)? }
+            true
+        }
+    })?
+    fine(cookies)
+}
+
+priv fn remove_member(s: Settings, v: Visit, id: str, user_id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let who = need_member(s, v, id, .Member, mut cookies)?.who
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> bool {
+        provide { sql.InTx(tx.id()) } {
+            let mine = hold_place(who, id)?
+            // Anyone may leave.
+            let is_me = user_id == who.user.id
+            if !is_me { may_touch(mine, [])? }
+            let .Some(theirs) = role_of(id, user_id)? else { fail No { why: .NotFound } }
+            if !is_me { may_touch(mine, [theirs])? }
+            fresh_for(who, [theirs])?
+            let _ = sql"DELETE FROM auth_member WHERE organization_id = $id AND user_id = $user_id".exec()?
+            end_invitations_of(id, user_id)?
+            // One that waits for the address they have now would let them back in.
+            let _ = sql"DELETE FROM auth_invitation WHERE organization_id = $id AND email = (SELECT email FROM auth_user WHERE id = $user_id)".exec()?
+            if theirs == .Owner { need_owner(id)? }
+            true
+        }
+    })?
+    fine(cookies)
+}
+
+@derive(sql.Row, std.Json) priv struct InvitationView { id: str, email: str, role: str, invited_by: str, created_at: i64, expires_at: i64 }
+@derive(std.Json) priv struct OneInvitation { invitation: InvitationView }
+@derive(std.Json) priv struct InvitationList { invitations: Vec<InvitationView> }
+
+priv fn list_invitations(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let _ = need_member(s, v, id, .Admin, mut cookies)?
+    let invitations = sql"SELECT id, email, role, invited_by, created_at, expires_at FROM auth_invitation
+        WHERE organization_id = $id AND expires_at > ${now()} ORDER BY created_at DESC, id".query_as<InvitationView>()?
+    http.Response.json(200, InvitationList { invitations })
+}
+
+/// The answer doesn't say whether the address has an account.
+priv fn invite(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Later, std.sys.Clock } fails { No, sql.Error } {
+    if !s.mails() { fail No { why: .MethodOff } }
+    let typed = v.text("email")?
+    let role = need_role(v.text("role")?)?
+    let m = need_member(s, v, id, .Admin, mut cookies)?
+    may_touch(m.role, [role])?
+    fresh_for(m.who, [role])?
+    // Accounts that nobody proved cost nothing to make, and could fill any inbox from here.
+    if m.who.user.is_unproven() { fail ask_for_inbox(s, v, m.who.user)? }
+    let email = need_email(typed)?
+    count_invitation(m.who.user.id, v.network(), email)?
+    let token = new_secret()
+    let time = now()
+    let made = InvitationView { id: new_id(), email: email.clone(), role: role.name(), invited_by: m.who.user.id.clone(), created_at: time, expires_at: time + 7 * DAY }
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        provide { sql.InTx(tx.id()) } {
+            let mine = hold_place(m.who, id)?
+            may_touch(mine, [role])?
+            let member = sql"SELECT u.id FROM auth_member m JOIN auth_user u ON u.id = m.user_id WHERE m.organization_id = $id AND u.email = $email".scalar_opt<str>()?
+            if member is .Some(_) { fail No { why: .AlreadyMember } }
+            // A new one takes the place of the one before, whose link ends. Not of one above their own role.
+            let waiting = sql"SELECT role FROM auth_invitation WHERE organization_id = $id AND email = $email AND expires_at > $time".scalar_opt<str>()?
+            if waiting is .Some(name) { may_touch(mine, [read_role(name) ?? .Owner])? }
+            let _ = sql"DELETE FROM auth_invitation WHERE organization_id = $id AND email = $email".exec()?
+            sql"INSERT INTO auth_invitation (id, token_hash, organization_id, email, role, invited_by, created_at, expires_at)
+                VALUES (${made.id}, ${hash_secret(token)}, $id, $email, ${made.role}, ${made.invited_by}, $time, ${made.expires_at})".exec()?
+        }
+    })?
+    Later.put(.Invitation { email, token })
+    http.Response.json(200, OneInvitation { invitation: made })
+}
+
+priv fn take_back_invitation(s: Settings, v: Visit, id: str, invitation: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let who = need_member(s, v, id, .Admin, mut cookies)?.who
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> bool {
+        provide { sql.InTx(tx.id()) } {
+            let mine = hold_place(who, id)?
+            may_touch(mine, [])?
+            let gone = sql"DELETE FROM auth_invitation WHERE id = $invitation AND organization_id = $id RETURNING role".scalar_opt<str>()?
+            let .Some(name) = gone else { fail No { why: .NotFound } }
+            may_touch(mine, [read_role(name) ?? .Owner])?
+            true
+        }
+    })?
+    fine(cookies)
+}
+
+@derive(sql.Row) priv struct Invited { organization_id: str, email: str, role: str, name: str }
+@derive(std.Json) priv struct NameView { name: str }
+@derive(std.Json) priv struct InvitedView { email: str, role: str, organization: NameView }
+
+/// One that still works. Uses nothing up.
+priv fn find_invitation(token: str) -> Invited needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let found = sql"SELECT i.organization_id, i.email, i.role, o.name FROM auth_invitation i JOIN auth_organization o ON o.id = i.organization_id
+        WHERE i.token_hash = ${hash_secret(token)} AND i.expires_at > ${now()}".query_opt<Invited>()?
+    let .Some(one) = found else { fail No { why: .InvalidToken } }
+    one
+}
+
+/// What the page behind the link shows. Whoever has the link may see it.
+priv fn look_at_invitation(v: Visit) -> http.Response needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let one = find_invitation(v.text("token")?)?
+    http.Response.json(200, InvitedView { email: one.email.clone(), role: one.role.clone(), organization: NameView { name: one.name.clone() } })
+}
+
+@derive(sql.Row) priv struct Accepted { id: str, role: str }
+
+priv fn accept_invitation(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Later, std.sys.Clock } fails { No, sql.Error } {
+    let token = v.text("token")?
+    let who = need_user(s, v, mut cookies)?
+    let found = find_invitation(token)?
+    let view = try {
+        sql.tx_write(|mut tx: sql.Tx| -> OrganizationView {
+            provide { sql.InTx(tx.id()) } {
+                let user = need_held(who)?.user
+                let is_there = hold_organization(found.organization_id)?
+                // The address they have now. Refusing leaves the invitation to whom it is for.
+                if (user.email ?? "") != found.email { fail No { why: .OtherEmail } }
+                if user.is_unproven() { fail No { why: .ConfirmEmail } }
+                let used = sql"DELETE FROM auth_invitation WHERE token_hash = ${hash_secret(token)} AND expires_at > ${now()} RETURNING id, role".returning_opt<Accepted>()?
+                let .Some(invitation) = used else { fail No { why: .InvalidToken } }
+                if !is_there { fail No { why: .InvalidToken } }
+                // Someone who is in already keeps the role they have.
+                let _ = sql"INSERT INTO auth_member (organization_id, user_id, role, created_at)
+                    VALUES (${found.organization_id}, ${user.id}, ${invitation.role}, ${now()}) ON CONFLICT (organization_id, user_id) DO NOTHING".exec()?
+                sql"SELECT o.id, o.name, m.role, o.created_at FROM auth_organization o JOIN auth_member m ON m.organization_id = o.id
+                    WHERE o.id = ${found.organization_id} AND m.user_id = ${user.id}".query_one<OrganizationView>()?
+            }
+        })?
+    } catch {
+        No { why } => {
+            // Without mail it only says what is missing.
+            if why == .ConfirmEmail && s.mails() { fail ask_for_inbox(s, v, who.user)? }
+            fail No { why }
+        },
+        _ => ?,
+    }
+    http.Response.json(200, OneOrganization { organization: view })
+}

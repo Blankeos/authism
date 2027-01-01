@@ -8,18 +8,24 @@ To put it in your app, follow [docs/blood.md](../docs/blood.md). This folder is 
 
 ```sh
 brew install libsodium openssl      # macOS has libcurl
-sqlite3 app.db < ../schema/sqlite.sql
+sqlite3 app.db < ../schema/sqlite/1-sign-in.sql
 blood build authism.main -o authism
 DATABASE_URL=file:app.db AUTH_CONFIRM_EMAIL=off ./authism
 ```
 
-Open http://localhost:3000/sign-up. The pages come from [`demo/site`](../demo/site). For PostgreSQL, load `../schema/postgres.sql` and set `DATABASE_URL=postgres://…`. The rest is in [the settings](../docs/spec/settings.md). `bun demo/start.ts blood`, from the folder above, adds pretend providers and mail.
+Open http://localhost:3000/sign-up. The pages come from [`demo/site`](../demo/site). For PostgreSQL, load `../schema/postgres/1-sign-in.sql` and set `DATABASE_URL=postgres://…`. The rest is in [the settings](../docs/spec/settings.md). `bun demo/start.ts blood`, from the folder above, adds pretend providers and mail.
 
 ## Check it
 
 ```sh
-cd ../suite && bun install
-AUTHISM_CMD=../blood/authism AUTHISM_DIR=../blood bun run.ts
+node ../suite/authism.js test --start ./authism
+```
+
+That is [the command for your own app](../docs/testing.md). Everything at once, with every provider and organizations:
+
+```sh
+cd ../suite
+AUTHISM_CMD=../blood/authism AUTHISM_DIR=../blood AUTHISM_ORGANIZATIONS=on bun run.ts
 ```
 
 Set `AUTHISM_DATABASE` to run it on PostgreSQL. `bun breaks.ts` makes mistakes on purpose, one at a time, and checks that the suite notices each: do that after you change the code.

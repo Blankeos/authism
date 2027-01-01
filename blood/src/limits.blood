@@ -22,9 +22,22 @@ priv fn plain(ip: std.sys.IpAddr) -> std.sys.IpAddr {
 /// What counts as one visitor: an IPv4 address, or the first 64 bits of an IPv6 one.
 pub fn Visit.network(v: Visit) -> str {
     match v.ip {
-        .Some(.V6(ip)) => std.sys.Ipv6Addr { hi: ip.hi, lo: 0 }.text(),
+        .Some(.V6(ip)) => "${std.text.join([hex((ip.hi >> by) & 0xffff) for by in [48u32, 32, 16, 0]], ":")}::/64",
         .Some(ip) => ip.text(),
         .None => "unknown",
+    }
+}
+
+/// Lower case, without zeros in front.
+priv fn hex(n: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let rest = n
+    loop {
+        let at = rest & 15
+        out = "${digits[at..at + 1]}$out"
+        rest = rest >> 4
+        if rest == 0 { return out }
     }
 }
 
@@ -34,12 +47,17 @@ priv const MINUTE: i64 = 60
 priv const HOUR: i64 = 3600
 priv const DAY: i64 = 86_400
 
-/// Adds one and reads in the same statement, so many at once cannot all slip under. A full one is
-/// only looked at: whoever keeps trying must not keep the database busy writing.
-priv fn count(key: str, most: i64, seconds: i64) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+/// Refuses without writing: whoever keeps trying must not keep the database busy.
+priv fn look_at(key: str, most: i64) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
     let time = now()
     let full = sql"SELECT count, resets_at FROM auth_limit WHERE key = $key AND count >= $most AND resets_at > $time".query_opt<Count>()?
     if full is .Some(row) { fail No { why: .TooMany { wait: row.resets_at - time } } }
+}
+
+/// Adds one and reads in the same statement, so many at once cannot all slip under.
+priv fn count(key: str, most: i64, seconds: i64) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    look_at(key, most)?
+    let time = now()
     let row = sql"INSERT INTO auth_limit (key, count, resets_at) VALUES ($key, 1, ${time + seconds})
         ON CONFLICT (key) DO UPDATE SET
           count = CASE WHEN auth_limit.resets_at <= $time THEN 1 ELSE auth_limit.count + 1 END,
@@ -50,32 +68,76 @@ priv fn count(key: str, most: i64, seconds: i64) needs { sql.Db, std.sys.Clock }
 
 pub fn count_sign_in(network: str, email: Option<str>) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
     let address = "sign_in_address:$network"
-    // Only a look: a blocked address must not leave a row for every email it tries.
-    let time = now()
-    let full = sql"SELECT count, resets_at FROM auth_limit WHERE key = $address AND count >= 100 AND resets_at > $time".query_opt<Count>()?
-    if full is .Some(row) { fail No { why: .TooMany { wait: row.resets_at - time } } }
+    // Before all: a blocked address must not leave a row for every email it tries.
+    look_at(address, 100)?
     if email is .Some(who) { count("sign_in:$who:$network", 5, 15 * MINUTE)? }
     count(address, 100, 15 * MINUTE)?
     if email is .Some(who) { count("sign_in_email:$who", 100, DAY)? }
 }
 
-/// After a correct password.
-pub fn forgive_sign_in(network: str, email: str) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"DELETE FROM auth_limit WHERE key = ${"sign_in:$email:$network"}".exec()?
+/// False when this code had its five tries. Those count for the address too, so that made-up cookies are no way
+/// around it.
+pub fn count_code_try(network: str, secret: str) -> bool needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    look_at("sign_in_address:$network", 100)?
+    let in_time = fits("code:${hash_secret(secret)}", 5, 10 * MINUTE)?
+    count("sign_in_address:$network", 100, 15 * MINUTE)?
+    in_time
 }
 
-/// Only a reset gives back the wider count: the owner signing in would hand a guesser a new hundred.
-pub fn forgive_reset(network: str, email: str) needs { sql.Db } fails { sql.Error } {
-    forgive_sign_in(network, email)?
-    let _ = sql"DELETE FROM auth_limit WHERE key = ${"sign_in_email:$email"}".exec()?
+priv fn forgive(keys: Vec<str>) needs { sql.Db, std.sys.Stdio } {
+    for key in keys { logged("A limit was not cleared", try clear(key)) }
+}
+priv fn clear(key: str) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM auth_limit WHERE key = $key".exec()? }
+
+/// After a correct password.
+pub fn forgive_sign_in(network: str, email: str) needs { sql.Db, std.sys.Stdio } { forgive(["sign_in:$email:$network"]) }
+
+/// Only a reset gives back the wider count: the owner signing in would hand a guesser a new hundred. Its
+/// other links are gone too, so they no longer count.
+pub fn forgive_reset(network: str, email: str) needs { sql.Db, std.sys.Stdio } {
+    forgive(["sign_in:$email:$network", "sign_in_email:$email", "mail:reset_password:$email"])
 }
 
 pub fn count_sign_up(network: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } { count("sign_up_address:$network", 20, HOUR)? }
 
-/// Each purpose by itself, so nobody can use up someone's resets by asking for sign-ups.
-pub fn count_mail(network: str, purpose: Purpose, email: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
-    count("mail_address:$network", 20, HOUR)?
-    count("mail:${purpose.name()}:$email", 5, HOUR)?
+/// Whoever asks for a mail, whatever comes of it.
+pub fn count_asker(network: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } { count("mail_address:$network", 20, HOUR)? }
+
+/// Openly, before the work: every address gets a code, so this tells nothing. By who asks too, or one stranger
+/// could use up all the codes of someone else.
+pub fn count_code(network: str, email: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    count("mail:sign_in:$email:$network", 5, HOUR)?
+    count("mail:sign_in:$email", 10, HOUR)?
 }
+/// After a correct code.
+pub fn forgive_code(network: str, email: str) needs { sql.Db, std.sys.Stdio } { forgive(["mail:sign_in:$email:$network"]) }
+
+pub fn count_organization(user_id: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } { count("organization:$user_id", 20, DAY)? }
+
+/// The first is for who invites and not for the organization: anyone can make another one.
+pub fn count_invitation(user_id: str, network: str, email: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    count("mail:invitation:$user_id:$email", 5, HOUR)?
+    count("invite:$user_id", 50, DAY)?
+    count("invite_address:$network", 100, DAY)?
+}
+
+/// Counted for who asks: anyone could keep others from adding their address otherwise.
+pub fn count_change(user_id: str, email: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } { count("mail:change_email:$user_id:$email", 5, HOUR)? }
+
+/// Whether one more mail of this kind may go to this inbox. Ask only when it would really go out: counted
+/// earlier, a stranger could use up mails that nobody gets, and the owner would get no link.
+pub fn has_room(kind: str, email: str) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    fits("mail:$kind:$email", 5, HOUR)?
+}
+
+priv fn fits(key: str, most: i64, seconds: i64) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    try {
+        count(key, most, seconds)?
+        true
+    } catch { No { .. } => false, _ => ? }
+}
+
+/// Hashing is slow on purpose. `who` is a user's id or the hash of a link: nobody else can fill it up.
+pub fn count_password(who: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } { count("set_password:$who", 10, HOUR)? }
 
 pub fn count_start(network: str) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } { count("start_address:$network", 60, 15 * MINUTE)? }

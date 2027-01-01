@@ -11,22 +11,26 @@ pub struct User {
     from_mail: i64,
     name: Option<str>,
     picture: Option<str>,
-    password_hash: Option<str>,
     created_at: i64,
 }
 
 @derive(sql.Row)
 pub struct Session {
     id: str,
+    token_hash: str,
     user_id: str,
     created_at: i64,
     last_used_at: i64,
     expires_at: i64,
     ip: Option<str>,
     user_agent: Option<str>,
+    /// The provider that opened it, or `None` when a password, a link or a code did.
+    provider: Option<str>,
 }
 
 pub struct Current { user: User, session: Session }
+/// Their row, held until the transaction ends, and the provider that opened the session they came with.
+pub struct Held { user: User, provider: Option<str> }
 /// A session just made, and the only copy of its token.
 pub struct NewSession { session: Session, token: str }
 
@@ -35,7 +39,7 @@ pub struct UserView { id: str, email: Option<str>, email_confirmed: bool, name: 
 @derive(std.Json)
 pub struct SessionView { id: str, created_at: i64, last_used_at: i64, expires_at: i64, ip: Option<str>, user_agent: Option<str>, current: bool }
 @derive(std.Json)
-priv struct SignedIn { user: Option<UserView>, session: Option<SessionView> }
+priv struct SignedIn { user: Option<UserView>, session: Option<SessionView>, @std.Json(omit_empty) token: Option<str> }
 
 priv const IDLE: i64 = 7 * DAY
 priv const LONGEST: i64 = 30 * DAY
@@ -47,11 +51,21 @@ pub fn User.must_prove(user: User, s: Settings) -> Option<str> {
     if s.must_confirm() && user.email_confirmed_at is .None { user.email.clone() } else { .None }
 }
 
+/// Someone typed this address, and nobody has proven that it is theirs, whether this app asks for that or not.
+pub fn User.is_unproven(user: User) -> bool { user.email is .Some(_) && user.email_confirmed_at is .None }
+
+/// A provider proved this address, but nobody has shown its inbox here. An earlier holder of the address may
+/// have come first, so a password and another email wait for the inbox: with either they would keep the account.
+pub fn User.must_show_inbox(user: User) -> bool {
+    user.email is .Some(_) && user.email_confirmed_at is .Some(_) && user.from_mail == 0
+}
+
 pub fn view_user(user: User) -> UserView needs { sql.Db } fails { sql.Error } {
+    let ways = ways_of(user.id)?
     UserView {
         id: user.id.clone(), email: user.email.clone(), email_confirmed: user.email_confirmed_at is .Some(_),
-        name: user.name.clone(), picture: user.picture.clone(), created_at: user.created_at, has_password: user.password_hash is .Some(_),
-        providers: linked_to(user.id)?,
+        name: user.name.clone(), picture: user.picture.clone(), created_at: user.created_at, has_password: ways.contains(PASSWORD),
+        providers: [one.clone() for one in ways if one != PASSWORD],
     }
 }
 
@@ -62,9 +76,10 @@ pub fn view_session(session: Session, current: str) -> SessionView {
     }
 }
 
-pub fn signed_out_answer() -> http.Response { http.Response.json(200, SignedIn { user: .None, session: .None }) }
-pub fn signed_in_answer(user: User, session: Session) -> http.Response needs { sql.Db } fails { sql.Error } {
-    http.Response.json(200, SignedIn { user: .Some(view_user(user)?), session: .Some(view_session(session, session.id)) })
+pub fn signed_out_answer() -> http.Response { http.Response.json(200, SignedIn { user: .None, session: .None, token: .None }) }
+/// With the token in `cookies`, if there is one: only for an app that just got a session.
+pub fn signed_in_answer(user: User, session: Session, cookies: Cookies) -> http.Response needs { sql.Db } fails { sql.Error } {
+    http.Response.json(200, SignedIn { user: .Some(view_user(user)?), session: .Some(view_session(session, session.id)), token: cookies.token.clone() })
 }
 
 /// Who is signed in. Using a session keeps it alive, at most once an hour and never past 30 days.
@@ -80,11 +95,11 @@ pub fn current(s: Settings, v: Visit, mut cookies: Cookies) -> Option<Current> n
     let .Some(user) = owner else { return .None }
     if session.last_used_at <= time - HOUR {
         let until = std.num.min(time + IDLE, session.created_at + LONGEST)
-        if sql"UPDATE auth_session SET last_used_at = $time, expires_at = $until WHERE id = ${session.id}".exec()? > 0 {
-            session.last_used_at = time
-            session.expires_at = until
-            cookies.set_session(s, token, until)
-        }
+        // It may have ended since, or have another token. The old cookie must not come back then.
+        if sql"UPDATE auth_session SET last_used_at = $time, expires_at = $until WHERE id = ${session.id} AND token_hash = $hash".exec()? == 0 { return .None }
+        session.last_used_at = time
+        session.expires_at = until
+        cookies.renew_session(s, token, until)
     }
     .Some(Current { user, session })
 }
@@ -97,58 +112,74 @@ pub fn need_user(s: Settings, v: Visit, mut cookies: Cookies) -> Current needs {
 /// For big changes: signed in within the last 10 minutes, however much the session was used since.
 pub fn need_fresh_user(s: Settings, v: Visit, mut cookies: Cookies) -> Current needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
     let who = need_user(s, v, mut cookies)?
-    if who.session.created_at <= now() - FRESH { fail No { why: .SignInAgain } }
+    must_be_fresh(who)?
     who
+}
+pub fn must_be_fresh(who: Current) needs { std.sys.Clock } fails { No } {
+    if who.session.created_at <= now() - FRESH { fail No { why: .SignInAgain } }
 }
 
 /// First thing in a transaction that changes someone's account: their row, which makes all such
-/// transactions wait for each other, and then whether their session outlived the wait.
-pub fn hold(who: Current) -> Option<User> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+/// transactions wait for each other, and then whether their session outlived the wait, under the token they
+/// came with: an unlink changes it, so that copies of the cookie stop. What opened it is read only now too.
+pub fn hold(who: Current) -> Option<Held> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let time = now()
     let held = sql"UPDATE auth_user SET updated_at = $time WHERE id = ${who.user.id} RETURNING *".returning_opt<User>()?
-    let alive = sql"SELECT id FROM auth_session WHERE id = ${who.session.id} AND expires_at > $time".scalar_opt<str>()?
-    if alive is .Some(_) { held } else { .None }
+    let alive = sql"SELECT * FROM auth_session WHERE id = ${who.session.id} AND token_hash = ${who.session.token_hash} AND expires_at > $time".query_opt<Session>()?
+    let (.Some(user), .Some(session)) = (held, alive) else { return .None }
+    .Some(Held { user: user.clone(), provider: session.provider.clone() })
 }
 
-pub fn need_held(who: Current) -> User needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
-    let .Some(user) = hold(who)? else { fail No { why: .SignedOut } }
-    user
+pub fn need_held(who: Current) -> Held needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    let .Some(held) = hold(who)? else { fail No { why: .SignedOut } }
+    held
 }
 
-/// Always a new one with a new token, inside the transaction that decided who it is for.
-pub fn make_session(v: Visit, user_id: str) -> NewSession needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
+/// Always a new one with a new token, inside the transaction that decided who it is for. `provider` is
+/// what opened it.
+pub fn make_session(v: Visit, user_id: str, provider: Option<str>) -> NewSession needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
     let token = new_secret()
     let hash = hash_secret(token)
     let time = now()
     let ip: Option<str> = if v.ip is .Some(at) { .Some(at.text()) } else { .None }
-    let session = sql"INSERT INTO auth_session (id, token_hash, user_id, created_at, last_used_at, expires_at, ip, user_agent)
-        VALUES (${new_id()}, $hash, $user_id, $time, $time, ${time + IDLE}, $ip, ${v.user_agent}) RETURNING *".returning_one<Session>()?
+    let session = sql"INSERT INTO auth_session (id, token_hash, user_id, created_at, last_used_at, expires_at, ip, user_agent, provider)
+        VALUES (${new_id()}, $hash, $user_id, $time, $time, ${time + IDLE}, $ip, ${v.user_agent}, $provider) RETURNING *".returning_one<Session>()?
     NewSession { session, token }
 }
 
-/// After that transaction: the session this browser had before ends, and it gets the new one.
-pub fn start_session(s: Settings, v: Visit, made: NewSession, mut cookies: Cookies) needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
-    end_this(v)?
+/// The same session under a new token, so that a copy of its cookie opens nothing any more. Everything else
+/// stays: it is no fresher than before. A sign-out may have been quicker.
+pub fn change_token(session_id: str) -> NewSession needs { sql.Db, Native } fails { No, sql.Error } {
+    let token = new_secret()
+    let changed = sql"UPDATE auth_session SET token_hash = ${hash_secret(token)} WHERE id = $session_id RETURNING *".returning_opt<Session>()?
+    let .Some(session) = changed else { fail No { why: .SignedOut } }
+    NewSession { session, token }
+}
+
+/// The provider that this browser came into this very account with, if it is still signed in.
+pub fn came_with(v: Visit, user_id: str) -> Option<str> needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
+    let .Some(token) = v.session else { return .None }
+    let found = sql"SELECT * FROM auth_session WHERE token_hash = ${hash_secret(token)} AND user_id = $user_id AND expires_at > ${now()}".query_opt<Session>()?
+    let .Some(session) = found else { return .None }
+    session.provider.clone()
+}
+
+/// After that transaction: the session they came with ends, and they get the new one.
+pub fn start_session(s: Settings, v: Visit, made: NewSession, mut cookies: Cookies) needs { sql.Db, Native, std.sys.Clock, std.sys.Stdio } {
+    logged("An old session was not ended", try end_this(v))
     cookies.set_session(s, made.token, made.session.expires_at)
 }
 
-/// The session this browser's cookie names, if any.
+/// The session they came with, if any.
 pub fn end_this(v: Visit) needs { sql.Db, Native } fails { sql.Error } {
     if v.session is .Some(token) { let _ = sql"DELETE FROM auth_session WHERE token_hash = ${hash_secret(token)}".exec()? }
 }
 
-/// Every session of theirs but `keep`, and their links. Until a mailed link made the account or took it
-/// back, its reset links stay: whoever came first could otherwise kill each before the inbox's owner opens it.
-pub fn end_everything(user: User, keep: str) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"DELETE FROM auth_session WHERE user_id = ${user.id} AND id <> $keep".exec()?
-    if user.from_mail != 0 {
-        let _ = sql"DELETE FROM auth_token WHERE user_id = ${user.id}".exec()?
-    } else {
-        let _ = sql"DELETE FROM auth_token WHERE user_id = ${user.id} AND purpose <> 'reset_password'".exec()?
-    }
-}
-
-/// The names of the providers linked to an account, sorted.
-pub fn linked_to(user_id: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
-    sql.column<str>(sql"SELECT provider FROM auth_identity WHERE user_id = $user_id ORDER BY provider")?
+/// Every session of theirs but `keep`, the invitations they sent, and their links and codes except the resets.
+/// Only a finished reset ends those: they are how the owner of the inbox gets in, whoever else is in the
+/// account now.
+pub fn end_everything(s: Settings, user_id: str, keep: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"DELETE FROM auth_session WHERE user_id = $user_id AND id <> $keep".exec()?
+    let _ = sql"DELETE FROM auth_token WHERE user_id = $user_id AND purpose <> 'reset_password'".exec()?
+    if s.organizations { end_invitations_by(user_id)? }
 }
