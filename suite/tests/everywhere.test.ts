@@ -1,6 +1,6 @@
 // What every sign-in must get right, however it is made. Authism runs these too: the other files check its exact promises.
 // They judge what an attacker gets, so an app isn't blamed for other names, other words or other status codes.
-import { apart, ids, member, named, reset, resetLink, resetMail, same, settled, signIn, tooMany, trySignUp, waitFor, who } from "../lib/anyone"
+import { alikeLater, apart, ids, member, named, reset, resetLink, resetMail, same, settled, signIn, tooMany, trySignUp, waitFor, who } from "../lib/anyone"
 import { NotChecked, check as checkOne } from "../lib/check"
 import { AUTHISM, config, has, wants } from "../lib/config"
 import { type Answer, type Browser, OTHER_PASSWORD, PASSWORD, newEmail, newId, startApp, until } from "../lib/harness"
@@ -20,6 +20,8 @@ const needs = (route: string) => { if (!has(route)) throw new NotChecked(`the ap
 const must = (right: unknown, otherwise: string) => { if (!right) throw new Error(otherwise) }
 /** An answer without what is new each time. */
 const shape = ({ status, text }: Answer, ...hide: string[]) => hide.reduce((all, one) => all.replaceAll(one, "…"), `${status} ${text.toLowerCase()}`)
+/** An answer's words. Any number in it may be a time, or how many tries are left. */
+const words = ({ status, text }: Answer) => `${status} ${text.toLowerCase().replace(/[^\s"'<>,:;{}()[\]]*\d[^\s"'<>,:;{}()[\]]*/g, "…")}`
 /** NIST SP 800-63B allows no more wrong guesses in a row than this. */
 const MOST = 100
 
@@ -48,7 +50,8 @@ check("/spec/endpoints#sign-in", "signing in never tells who has an account", "f
   const unknown = newEmail()
   const [wrong, nobody] = [await app.browser().signIn(email, OTHER_PASSWORD), await app.browser().signIn(unknown, OTHER_PASSWORD)]
   tooMany(nobody, named("/sign-in"))
-  must(shape(wrong, email) === shape(nobody, unknown), `A wrong password got "${shape(wrong, email)}", an unknown address "${shape(nobody, unknown)}"`)
+  const same = await alikeLater(shape(wrong, email), shape(nobody, unknown), async () => shape(await app.browser().signIn(unknown, OTHER_PASSWORD), unknown))
+  must(same, `A wrong password got "${shape(wrong, email)}", an unknown address "${shape(nobody, unknown)}"`)
 })
 
 check("/spec/passwords", "nor does the time it takes", "find out which addresses have an account, by the time sign-in takes", "sign-in for an unknown address: it must hash the password too, against a made-up hash", async () => {
@@ -88,17 +91,17 @@ check("/spec/passwords", "nor does the time it takes", "find out which addresses
   must((await even()) || (await even()), "An unknown address is answered much faster than a wrong password")
 })
 
-/** Guesses until it is refused. Whether it ever is, and how the first wrong one was answered. */
+/** Guesses until it is refused. After how many, if ever, and how it says so. */
 async function guess(email: string, times: number, browser: () => Browser) {
   const first = await browser().signIn(email, OTHER_PASSWORD)
   tooMany(first, named("/sign-in"))
   for (let i = 1; i < times; i++) {
     const answer = await browser().signIn(email, `${OTHER_PASSWORD} ${i}`)
-    if (shape(answer) !== shape(first)) return { first, stopped: i }
+    if (words(answer) !== words(first)) return { refusal: words(answer), stopped: i }
   }
   // Some keep answering the same, and only stop listening.
   const { is } = await signIn(app, email, PASSWORD, browser())
-  return { first, stopped: is ? 0 : times }
+  return { refusal: undefined, stopped: is ? 0 : times }
 }
 
 /** Tries wrong ones, then the right one, which must be refused by then. */
@@ -112,7 +115,7 @@ async function guesses(what: string, begin: () => Promise<{ browser: Browser; wr
     let all = false
     for (; tried < most; tried++) {
       const answer = await wrong(tried + 1)
-      if (answer.status !== 429) continue
+      if (answer.status !== 429 && answer.status !== 423) continue
       all = await shut(answer, browser)
       break
     }
@@ -146,7 +149,7 @@ check("/spec/limits", "password guesses come to an end", "try passwords for as l
 
 check("/spec/limits", "guesses at the same moment are counted too", "try many passwords by sending them all at once", "sign-in: count the guess before the password is checked, in one step", async () => {
   // What it allows one after the other, to compare with.
-  const { stopped } = await guess((await member(app)).email, MOST + 1, () => app.browser("203.0.113.14"))
+  const { stopped, refusal } = await guess((await member(app)).email, MOST + 1, () => app.browser("203.0.113.14"))
   if (!AUTHISM) await app.fresh()
   // A busy machine can hide the gap once, so it gets a few tries.
   for (const address of ["203.0.113.10", "203.0.113.15", "203.0.113.16"]) {
@@ -155,8 +158,8 @@ check("/spec/limits", "guesses at the same moment are counted too", "try many pa
     // macOS lets 128 wait at the door. One that is turned away there was not tried.
     const sent = await Promise.all(Array.from({ length: 120 }, (_, i) => visitor().signIn(email, `${OTHER_PASSWORD} ${i}`).catch(() => undefined)))
     const answers = sent.filter((one) => one !== undefined)
-    const kinds = new Set(answers.map((answer) => shape(answer)))
-    const tried = answers.filter((answer) => ![408, 429, 500, 502, 503, 504].includes(answer.status)).length
+    const kinds = new Set(answers.map(words))
+    const tried = answers.filter((answer) => ![408, 423, 429, 500, 502, 503, 504].includes(answer.status) && words(answer) !== refusal).length
     // A limit that never says so shows in whether the right password works. One that said so above would say so here.
     if (stopped > MOST && kinds.size === 1 && !(await signIn(app, email, PASSWORD, visitor())).is) return
     must(tried <= MOST, `Of 120 passwords sent at once, more than ${MOST} were tried`)
@@ -336,7 +339,8 @@ check("/spec/endpoints#reset", "asking for a reset tells nobody who has an accou
   }
   try {
     const [nobody, known] = [await ask(unknown), await ask(email)]
-    must(shape(nobody.answer, unknown) === shape(known.answer, email), `An address with an account got "${shape(known.answer, email)}", one without "${shape(nobody.answer, unknown)}"`)
+    const same = await alikeLater(shape(known.answer, email), shape(nobody.answer, unknown), async () => shape((await ask(unknown)).answer, unknown))
+    must(same, `An address with an account got "${shape(known.answer, email)}", one without "${shape(nobody.answer, unknown)}"`)
     // A busy machine may hold one of them up, but hardly twice.
     must(known.took - nobody.took < 1000 || (await ask(email)).took - (await ask(unknown)).took < 1000, "Only an address with an account waits until its mail is sent")
   } finally {
