@@ -61,11 +61,11 @@ func hashNow(password string) string {
 		argon2.Version, cost.memory, cost.time, cost.threads, b64.EncodeToString(salt), b64.EncodeToString(key))
 }
 
-// verify checks a password against a stored hash, or against the dummy when there is none.
-func (h *hasher) verify(ctx context.Context, stored *string, password string) (bool, error) {
+// verify checks a password against a stored hash, or against the dummy when stored is "".
+func (h *hasher) verify(ctx context.Context, stored, password string) (bool, error) {
 	against := h.dummy
-	if stored != nil {
-		against = *stored
+	if stored != "" {
+		against = stored
 	}
 	with, salt, key, err := readHash(against)
 	if err != nil {
@@ -77,7 +77,7 @@ func (h *hasher) verify(ctx context.Context, stored *string, password string) (b
 	}
 	defer done()
 	got := argon2.IDKey([]byte(password), salt, with.time, with.memory, with.threads, uint32(len(key)))
-	return subtle.ConstantTimeCompare(got, key) == 1 && stored != nil, nil
+	return subtle.ConstantTimeCompare(got, key) == 1 && stored != "", nil
 }
 
 // isOutdated says whether a hash was made with other settings than today's.

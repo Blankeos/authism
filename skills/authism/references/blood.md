@@ -14,14 +14,14 @@ Copy [`blood/src`](../assets/blood/src) and [`blood/native`](../assets/blood/nat
 brew install libsodium openssl
 ```
 
-`native/files.c` puts the provider list and the common passwords into the program.
+`native/files.c` puts the provider list and the common passwords into the program. The list, `native/providers.json`, starts with every provider: keep [the ones you chose](../SKILL.md#which-providers), or `{}` for none, and build again.
 
 ## Make the tables
 
-Add the [`schema`](../assets/schema) file for your database to the app's migrations, or load it by hand. These two settings are enough to start, and [what you lose with `off`](../references/unconfirmed.md) is worth knowing:
+Add `1-sign-in.sql` from [`schema`](../assets/schema) for your database to the app's migrations, or load it by hand, and `2-organizations.sql` when you want [organizations](../references/organizations.md). These two settings are enough to start, and [what you lose with `off`](../references/unconfirmed.md) is worth knowing:
 
 ```sh
-sqlite3 app.db < schema/sqlite.sql
+sqlite3 app.db < schema/sqlite/1-sign-in.sql
 export DATABASE_URL=file:app.db AUTH_CONFIRM_EMAIL=off
 ```
 
@@ -71,7 +71,7 @@ pub fn notes_of(user_id: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
 }
 ```
 
-Take the user's id from `need_user`, never from the request. `user.email` is `None` for someone whose provider told no proven address, and it is proven when `email_confirmed_at` is `Some`. Never send a `User` to the browser: it holds `password_hash`. `view_user` makes one that is fit to send.
+Take the user's id from `need_user`, never from the request. `user.email` is `None` for someone whose provider told no proven address, and it is proven when `email_confirmed_at` is `Some`. Send the browser what `view_user` makes of a `User`.
 
 ## What it gives you
 
@@ -81,7 +81,8 @@ Take the user's id from `need_user`, never from the request. `user.email` is `No
 | `need_user(s, v, mut cookies)` | `Current { user, session }`, or answers `401 signed_out` |
 | `need_fresh_user(…)` | The same, only if they signed in within the last 10 minutes |
 | `current(…)` | The same, or `None` |
-| `v.text("name")` | A field of the body that must be there. `maybe_text` and `flag` for the rest |
+| `need_member(s, v, id, .Admin, mut cookies)` | `Member { who, id, name, created_at, role }`, or answers `404 not_found` to whoever isn't in that organization and `403 not_allowed` below that role. `.Member` lets any member through |
+| `v.text("name")` | A field of the body that must be there. `maybe_text` for one that may be missing |
 | `fail No { why: .NotFound }` | A refusal, as the [spec](../references/requests.md) words it |
 
 ## Where things are
@@ -90,16 +91,33 @@ Take the user's id from `need_user`, never from the request. `user.email` is `No
 |---|---|
 | `auth.blood` | The routes |
 | `accounts.blood` | What people do with an email and a password |
-| `sessions.blood` `links.blood` `limits.blood` | Sessions and cookies, mailed links, counting |
+| `ways.blood` | What signs a user in: their password and providers |
+| `sessions.blood` `links.blood` `codes.blood` `limits.blood` | Sessions and cookies, mailed links and codes, counting |
 | `providers.blood` `exchange.blood` | Signing in with a provider, and following `providers.json` |
+| `apps.blood` | How a phone app gets its session after a provider |
+| `organizations.blood` | Members, roles, invitations |
 | `words.blood` `secrets.blood` | What a good email and password are, and hashing |
 | `requests.blood` `settings.blood` | Checks on every request, the environment |
 | `mail.blood` | The mails. Change the words here |
 | `desk.blood` `peers.blood` | Two things Blood's web server doesn't do yet: giving a worker the database, and telling who is connected |
 | `native/` | The C |
 
+## Test it
+
+Build the app, then run [the tests](../references/testing.md) in its folder:
+
+```sh
+blood build authism.main -o server
+npx github:Blankeos/authism init --start "./server"
+npx github:Blankeos/authism test
+```
+
+`init` writes an `authism.json` with the start command and the providers it found. Take out those your app doesn't use. Build again after a change: the test runs what is built.
+
 ## Host it
 
 - **Keep PostgreSQL on a private network.** Its driver is the one place that uses Blood's own crypto and TLS. With SQLite nothing does.
 - Put a proxy with HTTPS in front, and set `AUTH_TRUSTED_PROXIES`.
 - An error such as an index out of range ends a Blood program. Run it under something that starts it again.
+- Stop it with `SIGTERM`. It answers the requests it has and sends the mails that wait, for 10 seconds at most each.
+- A body that stops arriving is given up after 10 seconds, but one that arrives a byte at a time only after 60. A proxy that reads whole bodies first takes care of that.

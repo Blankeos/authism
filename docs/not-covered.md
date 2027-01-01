@@ -7,19 +7,20 @@ Passing the tests means these checks pass, not that nothing can go wrong.
 
 ## What was checked
 
-The rules around linking accounts and taking one back were revised on 1 January 2027, and the endpoints, the tables, codes, phone apps and organizations are new. **Only the JavaScript version follows all of it so far.** Rust, Go and Blood passed every check of the rules before, and the rest is still on the way.
+The rules around linking accounts and taking one back were revised on 1 January 2027, and the endpoints, the tables, codes, phone apps and organizations are new. **All four versions follow all of it**, and passed the same tests on that day: 291 on PostgreSQL, and the 289 that apply on SQLite.
 
-**JavaScript**, on 1 January 2027, passed all 286 tests on PostgreSQL 17, and the 284 that apply on SQLite. On Node, with the [changes for it](/javascript#on-node), it passed the 256 there were a few hours before. Then the code was broken on purpose, one flaw at a time, to see whether the tests notice: they caught 344 of 344 on PostgreSQL and 329 of 329 on SQLite. AI agents reviewed it several times, the last rounds only linking and recovery, then codes, organizations and phone apps, each after the fixes of the one before. Everything they found is fixed or written down. The fixes of the last round, and those from a review of the Blood version that applied here too, were tested, but not reviewed afresh.
+Then each was broken on purpose, one flaw at a time, to see whether the tests notice:
 
-**The other three** passed the 144 tests there were before on PostgreSQL, and the 143 that apply on SQLite, and were then broken on purpose too:
-
-| | PostgreSQL | SQLite |
+| | Caught on PostgreSQL | On SQLite |
 |---|---|---|
-| Rust | 164 of 164 caught | 157 of 157 |
-| Go | 160 of 160 | 154 of 154 |
-| Blood, on macOS only | 136 of 136 | 132 of 132 |
+| JavaScript | 349 of 349 | 334 of 334 |
+| Rust | 345 of 345 | 330 of 330 |
+| Go | 330 of 330 | 314 of 314 |
+| Blood, on macOS only | 300 of 300 | 289 of 289 |
 
-One of Go's, a deadlock at sign-up, depends on timing: a busy machine can miss it. Two reviews of the Rust version by AI agents found 13 problems, all fixed.
+The last five tests are newer than the flaws planted in Rust, Go and Blood. Some flaws depend on timing, such as a deadlock at sign-up in Go: a busy machine can miss them. On Node, with the [changes for it](/javascript#on-node), the JavaScript version passed the 256 tests there were a few hours before.
+
+AI agents reviewed every version, each time after the fixes of the review before. What they found is fixed or written down. The fixes of the last reviews were tested, but not reviewed afresh.
 
 What was left as it is, is written down where it belongs: [what linking by email costs](/spec/providers#what-this-costs), [what unconfirmed emails cost](/spec/unconfirmed), what a full [limit](/spec/limits) does to an account that has only a password, and a Microsoft setting in [the list](/provider-list).
 

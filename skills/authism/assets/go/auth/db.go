@@ -21,6 +21,14 @@ type queryer interface {
 func (a *Auth) inTx(ctx context.Context, work func(ctx context.Context, tx *sql.Tx) error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	if a.turn != nil {
+		select {
+		case a.turn <- struct{}{}:
+			defer func() { <-a.turn }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -32,23 +40,29 @@ func (a *Auth) inTx(ctx context.Context, work func(ctx context.Context, tx *sql.
 	return tx.Commit()
 }
 
-type userRow struct {
-	id           string
-	email        string // "" for none
-	confirmedAt  *int64 // when it was proven
-	fromMail     int64  // 1 once a mailed link made the account, or took it back
-	name         *string
-	picture      *string
-	passwordHash *string
-	createdAt    int64
+// afterwards is for what follows a change that is saved: trouble here is logged, and undoes nothing.
+func (a *Auth) afterwards(ctx context.Context, trouble string, work func(ctx context.Context) error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	report(trouble, work(ctx))
 }
 
-const userColumns = "id, COALESCE(email, ''), email_confirmed_at, from_mail, name, picture, password_hash, created_at"
+type userRow struct {
+	id          string
+	email       string // "" for none
+	confirmedAt *int64 // when it was proven
+	fromMail    int64  // 1 once a mailed link made the account, or took it back
+	name        *string
+	picture     *string
+	createdAt   int64
+}
+
+const userColumns = "id, COALESCE(email, ''), email_confirmed_at, from_mail, name, picture, created_at"
 
 // scanUser returns nil without an error when there is no such row.
 func scanUser(row *sql.Row) (*userRow, error) {
 	var u userRow
-	err := row.Scan(&u.id, &u.email, &u.confirmedAt, &u.fromMail, &u.name, &u.picture, &u.passwordHash, &u.createdAt)
+	err := row.Scan(&u.id, &u.email, &u.confirmedAt, &u.fromMail, &u.name, &u.picture, &u.createdAt)
 	return orNone(&u, err)
 }
 
@@ -69,10 +83,10 @@ func findUser(ctx context.Context, q queryer, email string) (*userRow, error) {
 // addUser returns nil when the address has an account. Two at once: the unique key decides.
 func addUser(ctx context.Context, tx *sql.Tx, u userRow) (*userRow, error) {
 	return scanUser(tx.QueryRowContext(ctx, `
-		INSERT INTO auth_user (id, email, email_confirmed_at, from_mail, name, picture, password_hash, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+		INSERT INTO auth_user (id, email, email_confirmed_at, from_mail, name, picture, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
 		ON CONFLICT (email) DO NOTHING
-		RETURNING `+userColumns, newID(), orNull(u.email), u.confirmedAt, u.fromMail, u.name, u.picture, u.passwordHash, now()))
+		RETURNING `+userColumns, newID(), orNull(u.email), u.confirmedAt, u.fromMail, u.name, u.picture, now()))
 }
 
 func orNull(text string) *string {
@@ -89,23 +103,6 @@ func touchUser(ctx context.Context, tx *sql.Tx, id string) (*userRow, error) {
 		"UPDATE auth_user SET updated_at = $1 WHERE id = $2 RETURNING "+userColumns, now(), id))
 }
 
-func linkedProviders(ctx context.Context, q queryer, userID string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, "SELECT provider FROM auth_identity WHERE user_id = $1 ORDER BY provider", userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	names := []string{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		names = append(names, name)
-	}
-	return names, rows.Err()
-}
-
 // isTaken recognises a unique key that was violated, without importing a driver.
 func isTaken(err error) bool {
 	var postgres interface{ SQLState() string }
@@ -118,12 +115,16 @@ func isTaken(err error) bool {
 
 // cleanUp deletes what has expired. Reading always checks the time itself, so this only saves space.
 func (a *Auth) cleanUp(ctx context.Context) error {
-	for _, query := range []string{
+	queries := []string{
 		"DELETE FROM auth_session WHERE expires_at <= $1",
 		"DELETE FROM auth_token WHERE expires_at <= $1",
 		"DELETE FROM auth_flow WHERE expires_at <= $1",
 		"DELETE FROM auth_limit WHERE resets_at <= $1",
-	} {
+	}
+	if a.settings.organizations {
+		queries = append(queries, "DELETE FROM auth_invitation WHERE expires_at <= $1")
+	}
+	for _, query := range queries {
 		if _, err := a.db.ExecContext(ctx, query, now()); err != nil {
 			return err
 		}

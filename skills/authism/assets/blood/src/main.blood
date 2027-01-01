@@ -8,8 +8,10 @@ priv const AT_PROVIDERS: u64 = 32
 priv const MAILS_AT_ONCE: u64 = 4
 /// How many may stand in line for those places. Beyond it the web server answers 503.
 priv const IN_LINE: u64 = 1024
-/// When stopping: a little longer than the slowest provider may take, at 10 seconds a request.
-priv const LAST_ANSWERS_MS: u64 = 32_000
+/// When stopping: how long the requests that are here may still take, and then the mails.
+priv const LAST_ANSWERS_MS: u64 = 10_000
+/// A body that stops arriving for this long is given up.
+priv const SLOWEST_BODY_MS: u64 = 10_000
 
 /// Hands every request to a worker, so a slow one never holds up the rest.
 priv layer Site: http.App {
@@ -64,15 +66,16 @@ priv layer Work(pages: Vec<Page>): http.WorkerHandler needs { Desk, Peers } {
     }
 }
 
-priv fn clean_up_hourly(stop: std.sync.WaitFlag) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
+priv fn clean_up_hourly(s: Settings, stop: std.sync.WaitFlag) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
     loop {
-        if (try delete_expired()) is .Err(e) { std.sys.Stdio.eprintln("Expired rows stay for now: $e") }
+        if (try delete_expired(s)) is .Err(e) { std.sys.Stdio.eprintln("Expired rows stay for now: $e") }
         if stop.wait_timeout(3_600_000_000_000) { break }
     }
 }
 
 priv fn serve(s: Settings) needs { sql.Db, Native, std.tasks.Tasks, std.sys.Host } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded, Broken, sql.Error } {
-    let _ = sql"SELECT count(*) FROM auth_user".scalar<i64>()?
+    let _ = sql"SELECT count(*) FROM auth_account".scalar<i64>()?
+    if s.organizations { let _ = sql"SELECT count(*) FROM auth_member".scalar<i64>()? }
     let port: u16 = match s.listen { .V4 { port, .. } => port, .V6 { port, .. } => port }
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
@@ -85,7 +88,7 @@ priv fn serve(s: Settings) needs { sql.Db, Native, std.tasks.Tasks, std.sys.Host
     provide { Passwords.Live(std.tasks.Tasks.width()), Web.Live(AT_PROVIDERS), Later.Queue, Peers.Live, Desk.Live, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
         if s.confirm == .Off { std.sys.Stdio.eprintln("AUTH_CONFIRM_EMAIL is off: anyone can sign up with an address that isn't theirs.") }
         let listener = std.sys.Net.listen(s.listen, std.sys.ListenOptions { backlog: 512 })?
-        let config = http.ServerConfig { port, config: http.Config {}, drain_ms: LAST_ANSWERS_MS }
+        let config = http.ServerConfig { port, config: http.Config { read_progress_ms: SLOWEST_BODY_MS }, drain_ms: LAST_ANSWERS_MS }
         let (server, handle) = http.BoundServer.from_listener(move listener, http.BoundAddr.Tcp { addr: http.LOOPBACK, port }, config)
         defer http.ServerHandle.release(move handle)
         std.sys.Stdio.eprintln("Authism is at ${s.url}, listening on port $port")
@@ -95,7 +98,7 @@ priv fn serve(s: Settings) needs { sql.Db, Native, std.tasks.Tasks, std.sys.Host
             for _ in 0..AT_ONCE { desks.push_linear(fork { answer_all(s) }) }
             let mails = std.Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             for _ in 0..MAILS_AT_ONCE { mails.push_linear(fork { do_jobs(s) }) }
-            let cleaner = fork { clean_up_hourly(stop) }
+            let cleaner = fork { clean_up_hourly(s, stop) }
             let trouble = try {
                 provide { Site, http.Exchange.FromApp, http.WorkerLane.FromPool(pool), Peers.Watched } { http.BoundServer.run_on_signals(move server, signals)? }
                 ""
@@ -103,12 +106,15 @@ priv fn serve(s: Settings) needs { sql.Db, Native, std.tasks.Tasks, std.sys.Host
                 std.sys.IoError { path, kind } => "$path $kind",
                 e => "$e",
             }
-            // In this order, so that every request gets its answer and what it asked for still goes out.
+            // In this order, so that what every request asked for still goes out. Whoever is still waiting for a
+            // provider had their time.
+            Native.give_up_fetching(0)
             pool.close()
             std.tasks.Task.join_ok(move web)
             Desk.close()
             for one in move desks { std.tasks.Task.join_ok(move one) }
             Later.close()
+            Native.give_up_mailing(LAST_ANSWERS_MS.to_i32())
             for one in move mails { std.tasks.Task.join_ok(move one) }
             stop.notify_all()
             std.tasks.Task.join_ok(move cleaner)
@@ -121,7 +127,7 @@ priv fn open_and_serve(s: Settings) needs { Native, std.tasks.Tasks, std.sys.Hos
     match s.database {
         .Sqlite { path } => {
             // Opening would make an empty database, and the tables are yours to make.
-            if !std.sys.Fs.exists(path)? { fail Broken { what: "There is no database there yet: make it from schema/sqlite.sql" } }
+            if !std.sys.Fs.exists(path)? { fail Broken { what: "There is no database there yet: make it from schema/sqlite/1-sign-in.sql" } }
             provide { sql.sqlite.Open(path, readers: 4) } {
                 // A session or a new password survives the plug being pulled.
                 sql.sqlite.Sqlite.pragma_exec("synchronous = FULL")?

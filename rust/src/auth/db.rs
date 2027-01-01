@@ -3,15 +3,49 @@
 //! `sqlx`'s `Any` driver runs the same SQL on SQLite and PostgreSQL. If your app has only one of
 //! them, you can swap in `SqlitePool` or `PgPool` here.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    ops::{Deref, DerefMut},
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use sqlx::{Any, AnyConnection, AnyPool, Executor, FromRow, Transaction, any::AnyPoolOptions};
+
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::{refusal::Refusal, secrets};
 
 pub struct Db {
     pool: AnyPool,
-    is_sqlite: bool,
+    /// Only on SQLite, which has one writer at a time and gives the turn to whoever asks at the right moment.
+    /// Here it goes to whoever came first, so nobody waits in vain.
+    turn: Option<Arc<Mutex<()>>>,
+}
+
+/// A transaction. Dropping it without [`commit`](Tx::commit) undoes it.
+pub struct Tx {
+    tx: Transaction<'static, Any>,
+    _turn: Option<OwnedMutexGuard<()>>,
+}
+
+impl Tx {
+    pub async fn commit(self) -> Result<(), sqlx::Error> {
+        self.tx.commit().await
+    }
+}
+
+impl Deref for Tx {
+    type Target = AnyConnection;
+
+    fn deref(&self) -> &AnyConnection {
+        &self.tx
+    }
+}
+
+impl DerefMut for Tx {
+    fn deref_mut(&mut self) -> &mut AnyConnection {
+        &mut self.tx
+    }
 }
 
 #[derive(FromRow)]
@@ -20,13 +54,12 @@ pub struct User {
     /// `None` when they came with a provider that proves no email.
     pub email: Option<String>,
     pub email_confirmed_at: Option<i64>,
-    /// 1 once a mailed link made the account or took it back. Until then someone else may have been first.
+    /// 1 once a mail made the account or took it back. Until then someone else may have been first.
     pub from_mail: i64,
     /// 0 once a provider was taken out: none may link itself any more.
     pub auto_link: i64,
     pub name: Option<String>,
     pub picture: Option<String>,
-    pub password_hash: Option<String>,
     pub created_at: i64,
 }
 
@@ -41,7 +74,6 @@ impl User {
             auto_link: 1,
             name: None,
             picture: None,
-            password_hash: None,
             created_at: now(),
         }
     }
@@ -49,6 +81,12 @@ impl User {
     /// Whether the address is only what somebody typed. Without one there is nothing to prove.
     pub fn is_unproven(&self) -> bool {
         self.email.is_some() && self.email_confirmed_at.is_none()
+    }
+
+    /// Whether only a provider has proven the address. An earlier holder of it may have come first, so a
+    /// password and another email wait for the inbox: with either they would keep the account.
+    pub fn must_show_inbox(&self) -> bool {
+        self.email.is_some() && self.email_confirmed_at.is_some() && self.from_mail == 0
     }
 }
 
@@ -77,22 +115,26 @@ impl Db {
             })
             .connect(&url)
             .await?;
-        Ok(Db { pool, is_sqlite })
+        Ok(Db { pool, turn: is_sqlite.then(Arc::default) })
     }
 
     pub fn pool(&self) -> &AnyPool {
         &self.pool
     }
 
-    /// A transaction. Dropping it without `commit` undoes it.
-    ///
-    /// SQLite takes the write lock at once: one that reads first and writes later could not wait
-    /// for another writer, only fail.
-    pub async fn begin(&self) -> Result<Transaction<'static, Any>, sqlx::Error> {
-        self.pool.begin_with(if self.is_sqlite { "BEGIN IMMEDIATE" } else { "BEGIN" }).await
+    /// On SQLite it takes the write lock at once: one that reads first and writes later could not wait for
+    /// another writer, only fail.
+    pub async fn begin(&self) -> Result<Tx, sqlx::Error> {
+        let turn = match &self.turn {
+            Some(turn) => Some(turn.clone().lock_owned().await),
+            None => None,
+        };
+        let begin = if turn.is_some() { "BEGIN IMMEDIATE" } else { "BEGIN" };
+        Ok(Tx { tx: self.pool.begin_with(begin).await?, _turn: turn })
     }
 
-    pub async fn delete_expired(&self) -> Result<(), sqlx::Error> {
+    /// `organizations`: whether their tables are there.
+    pub async fn delete_expired(&self, organizations: bool) -> Result<(), sqlx::Error> {
         for statement in [
             "DELETE FROM auth_session WHERE expires_at <= $1",
             "DELETE FROM auth_token WHERE expires_at <= $1",
@@ -101,18 +143,35 @@ impl Db {
         ] {
             sqlx::query(statement).bind(now()).execute(&self.pool).await?;
         }
+        if organizations {
+            let statement = "DELETE FROM auth_invitation WHERE expires_at <= $1";
+            sqlx::query(statement).bind(now()).execute(&self.pool).await?;
+        }
         Ok(())
     }
 }
 
-/// `false` when they were there already.
-pub async fn make_tables(url: &str, sqlite: &'static str, postgres: &'static str) -> Result<bool, sqlx::Error> {
+/// The files of one level.
+pub struct Level {
+    pub sqlite: &'static str,
+    pub postgres: &'static str,
+}
+
+/// `false` when they were all there already.
+pub async fn make_tables(url: &str, sign_in: Level, organizations: Option<Level>) -> Result<bool, sqlx::Error> {
     let db = Db::open(url, true).await?;
-    if sqlx::query("SELECT id FROM auth_user LIMIT 1").fetch_optional(&db.pool).await.is_ok() {
-        return Ok(false);
+    let mut made = false;
+    for (level, look) in [
+        (Some(sign_in), "SELECT provider FROM auth_account LIMIT 1"),
+        (organizations, "SELECT id FROM auth_organization LIMIT 1"),
+    ] {
+        let Some(level) = level else { continue };
+        if sqlx::query(look).fetch_optional(&db.pool).await.is_err() {
+            db.pool.execute(if db.turn.is_some() { level.sqlite } else { level.postgres }).await?;
+            made = true;
+        }
     }
-    db.pool.execute(if db.is_sqlite { sqlite } else { postgres }).await?;
-    Ok(true)
+    Ok(made)
 }
 
 /// Whole unix seconds, as everywhere in the tables.
@@ -130,26 +189,33 @@ pub async fn lock_user(db: &mut AnyConnection, id: &str) -> Result<Option<User>,
         .await
 }
 
-pub async fn user_by_email(db: &AnyPool, email: &str) -> Result<Option<User>, sqlx::Error> {
+pub async fn user_by_email<'c>(
+    db: impl Executor<'c, Database = Any>,
+    email: &str,
+) -> Result<Option<User>, sqlx::Error> {
     sqlx::query_as("SELECT * FROM auth_user WHERE email = $1").bind(email).fetch_optional(db).await
 }
 
-/// The names of the providers this user has linked.
-pub async fn linked(db: &mut AnyConnection, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT provider FROM auth_identity WHERE user_id = $1 ORDER BY provider")
-        .bind(user_id)
-        .fetch_all(db)
-        .await
+pub async fn create_user(db: &mut AnyConnection, user: &User) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO auth_user
+           (id, email, email_confirmed_at, from_mail, auto_link, name, picture, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)",
+    )
+    .bind(&user.id)
+    .bind(&user.email)
+    .bind(user.email_confirmed_at)
+    .bind(user.from_mail)
+    .bind(user.auto_link)
+    .bind(&user.name)
+    .bind(&user.picture)
+    .bind(user.created_at)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
-/// Takes every provider out of an account, and says which.
-pub async fn unlink_all(db: &mut AnyConnection, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
-    let linked = linked(db, user_id).await?;
-    sqlx::query("DELETE FROM auth_identity WHERE user_id = $1").bind(user_id).execute(db).await?;
-    Ok(linked)
-}
-
-/// Whether a unique key refused this: someone else came first with the same email or identity.
+/// Whether a unique key refused this: someone else came first with the same email or account at a provider.
 pub fn is_taken(error: &sqlx::Error) -> bool {
     error.as_database_error().is_some_and(|ours| ours.is_unique_violation())
 }

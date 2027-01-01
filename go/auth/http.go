@@ -39,7 +39,13 @@ func weakPassword() error {
 	return &refusal{status: 400, code: "weak_password", message: "Choose a password of 8 characters or more that is hard to guess."}
 }
 func invalidToken() error {
-	return &refusal{status: 400, code: "invalid_token", message: "This link is old or was already used."}
+	return &refusal{status: 400, code: "invalid_token", message: "This link is old or was already used. Ask for a new one."}
+}
+func invalidCode() error {
+	return &refusal{status: 400, code: "invalid_code", message: "That code is wrong, old or already used. Check it, or ask for a new one."}
+}
+func invalidAppCode() error {
+	return &refusal{status: 400, code: "invalid_code", message: "This sign-in is old or was already used. Start again."}
 }
 func signedOut() error {
 	return &refusal{status: 401, code: "signed_out", message: "Sign in first."}
@@ -50,8 +56,15 @@ func wrongPassword() error {
 func signInAgain() error {
 	return &refusal{status: 403, code: "sign_in_again", message: "Sign in again to do this."}
 }
-func confirmFirst() error {
-	return &refusal{status: 403, code: "confirm_email", message: "Confirm your email first. We sent you a link."}
+func (a *Auth) confirmFirst() error {
+	message := "Confirm your email first. We sent you a link."
+	if !a.settings.hasMail() {
+		message = "Your email has to be confirmed first."
+	}
+	return &refusal{status: 403, code: "confirm_email", message: message}
+}
+func tooLarge() error {
+	return &refusal{status: 413, code: "too_large", message: "This request is too large."}
 }
 func notFound() error {
 	return &refusal{status: 404, code: "not_found", message: "There is nothing here."}
@@ -118,9 +131,10 @@ func answerJSON(w http.ResponseWriter, status int, value any) error {
 	return nil
 }
 
-func answerOK(w http.ResponseWriter) error {
-	return answerJSON(w, 200, map[string]bool{"ok": true})
-}
+// done is the answer where there is nothing to show.
+var done = map[string]bool{"ok": true}
+
+func answerOK(w http.ResponseWriter) error { return answerJSON(w, 200, done) }
 
 func answerError(w http.ResponseWriter, err error) {
 	var no *refusal
@@ -141,12 +155,35 @@ func report(what string, err error) {
 	}
 }
 
-// checkSite refuses changes that another site asks for.
+// bearerOf returns what follows Bearer in the Authorization header. Other kinds are not for us.
+func bearerOf(r *http.Request) (token string, found bool) {
+	kind, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(kind, "Bearer") {
+		return "", false
+	}
+	return strings.TrimSpace(token), true
+}
+
+// isApp is true for a phone app, which holds its token itself and says so. Its cookies are never read, and
+// it gets none. A page can't pass for one: checkSite refuses whatever has a browser's headers, and a script
+// can't take those away.
+func isApp(r *http.Request) bool {
+	_, bearer := bearerOf(r)
+	return bearer || r.Header.Get("Auth-Client") == "app"
+}
+
+// checkSite refuses changes that another site asks for, and pages that pass for an app.
 func (a *Auth) checkSite(r *http.Request) error {
+	origins, sites := r.Header.Values("Origin"), r.Header.Values("Sec-Fetch-Site")
+	if isApp(r) {
+		if len(origins) > 0 || len(sites) > 0 {
+			return crossSite()
+		}
+		return nil
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return nil
 	}
-	origins, sites := r.Header.Values("Origin"), r.Header.Values("Sec-Fetch-Site")
 	for _, origin := range origins {
 		if origin != a.settings.URL {
 			return crossSite()
@@ -184,7 +221,7 @@ func readBody(r *http.Request) (*http.Request, error) {
 		return nil, &refusal{status: 415, code: "not_json", message: "Send JSON."}
 	}
 	if len(body) > largestBody {
-		return nil, &refusal{status: 413, code: "too_large", message: "This request is too large."}
+		return nil, tooLarge()
 	}
 	var object struct{}
 	if !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) || !utf8.Valid(body) || json.Unmarshal(body, &object, halfEmoji) != nil {

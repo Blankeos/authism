@@ -17,46 +17,109 @@ pub struct Person {
 /// One request to a provider. An empty body is none at all.
 pub struct Call { post: bool, url: str, headers: Vec<(str, str)>, body: str = "" }
 
-/// How many may look a provider's addresses up at once, besides those who are signing in.
-priv const AT_DISCOVERY: u64 = 8
+/// How long one request may take, and all of one visit together.
+priv const EACH_MS: u64 = 10_000
+priv const TOGETHER_MS: u64 = 25_000
+priv const DAY_MS: u64 = 86_400_000
+/// How many may wait for one discovery document. Beyond it they are turned away: a silent issuer must not
+/// take the places of those who came for something else.
+priv const AT_DISCOVERY: u64 = 24
 priv const MOST_BYTES: u64 = 1024 * 1024
 
-pub shareable service Web {
-    /// The answer's status and body.
-    fn fetch(call: Call) -> (i32, Vec<u8>) fails { Broken }
-    /// The same for a discovery document, in a line of its own: one dead issuer must not stop the rest.
-    fn discover(call: Call) -> (i32, Vec<u8>) fails { Broken }
-    /// A provider whose addresses had to be looked up, once that is done.
-    fn known(id: str) -> Option<Provider>
-    fn learn(p: Provider)
+/// What to do for a provider whose addresses must be looked up.
+pub enum Turn {
+    /// They are here. `is_old`: a day has passed, so look again, and go on with these meanwhile.
+    Known { provider: Provider, is_old: bool },
+    /// Nobody is asking: you do, and say `done` whatever comes of it.
+    Ask,
+    /// Someone is, in this round.
+    Wait { round: u64 },
 }
+
+/// What is kept about one of them.
+priv struct Found { id: str, provider: Option<Provider>, at: u64, round: u64, is_asked: bool, waiting: u64 }
+
+pub shareable service Web {
+    /// The answer's status and body. `until` is when the whole visit is over.
+    fn fetch(call: Call, until: u64) -> (i32, Vec<u8>) fails { Broken }
+    fn turn(id: str) -> Turn fails { Broken }
+    /// Asks for a discovery document.
+    fn discover(call: Call) -> (i32, Vec<u8>) fails { Broken }
+    fn learn(p: Provider)
+    fn done(id: str)
+    /// Until that round is over. What it found, if anything.
+    fn wait(id: str, round: u64) -> Option<Provider>
+}
+
+/// Milliseconds on a clock that only goes forward.
+priv fn ticks() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 
 /// At most `at_once` at a time, and no queue: while a provider hangs, everyone else still gets in.
-pub layer Web.Live(at_once: u64): Web needs { Native } {
+pub layer Web.Live(at_once: u64): Web needs { Native, std.sys.Clock } {
     let slots: std.sync.Semaphore = std.sync.Semaphore.new(at_once)
-    let discoveries: std.sync.Semaphore = std.sync.Semaphore.new(AT_DISCOVERY)
-    let found: std.sync.Mutex<Vec<Provider>> = std.sync.Mutex.new<Vec<Provider>>([])
+    let found: std.sync.Mutex<Vec<Found>> = std.sync.Mutex.new<Vec<Found>>([])
 
-    fn fetch(call: Call) -> (i32, Vec<u8>) fails { Broken } {
+    fn fetch(call: Call, until: u64) -> (i32, Vec<u8>) fails { Broken } {
+        let time = ticks()
+        if time >= until { fail Broken { what: "all its answers together took too long" } }
         if !slots.try_acquire_one() { fail Broken { what: "too many wait for providers already" } }
         defer slots.release(1)
-        fetch_now(call)?
+        fetch_now(call, std.num.min(until - time, EACH_MS))?
     }
-    fn discover(call: Call) -> (i32, Vec<u8>) fails { Broken } {
-        if !discoveries.try_acquire_one() { fail Broken { what: "too many wait for its discovery document already" } }
-        defer discoveries.release(1)
-        fetch_now(call)?
+    fn discover(call: Call) -> (i32, Vec<u8>) fails { Broken } { fetch_now(call, EACH_MS)? }
+    fn turn(id: str) -> Turn fails { Broken } {
+        let time = ticks()
+        let got = found.with { mut all =>
+            let at = place_of(mut all, id)
+            if all[at].provider is .Some(p) {
+                let is_old = time >= all[at].at + DAY_MS
+                // Only one looks again, and the next one in a minute if nothing came of it.
+                if is_old { all[at].at = time - DAY_MS + 60_000 }
+                Option<Turn>.Some(.Known { provider: p.clone(), is_old })
+            } else if !all[at].is_asked {
+                all[at].is_asked = true
+                all[at].round += 1
+                Option<Turn>.Some(.Ask)
+            } else if all[at].waiting < AT_DISCOVERY {
+                all[at].waiting += 1
+                Option<Turn>.Some(.Wait { round: all[at].round })
+            } else { Option<Turn>.None }
+        }
+        let .Some(turn) = got else { fail Broken { what: "too many wait for its discovery document already" } }
+        turn
     }
-    fn known(id: str) -> Option<Provider> {
+    fn learn(p: Provider) {
+        let time = ticks()
         found.with { mut all =>
-            for p in all { if p.id == id { return .Some(p.clone()) } }
-            .None
+            let at = place_of(mut all, p.id)
+            all[at].provider = .Some(p.clone())
+            all[at].at = time
         }
     }
-    fn learn(p: Provider) { found.with { mut all => all.push(p.clone()) } }
+    fn done(id: str) { found.with { mut all => all[place_of(mut all, id)].is_asked = false } }
+    fn wait(id: str, round: u64) -> Option<Provider> {
+        loop {
+            let is_over = found.with { mut all =>
+                let at = place_of(mut all, id)
+                let over = !all[at].is_asked || all[at].round != round
+                if over { all[at].waiting -= 1 }
+                over
+            }
+            if is_over { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+        }
+        found.with { mut all => all[place_of(mut all, id)].provider.clone() }
+    }
 }
 
-priv fn fetch_now(call: Call) -> (i32, Vec<u8>) needs { Native } fails { Broken } {
+/// Where one stands in what is kept, which is made for it the first time.
+priv fn place_of(mut all: Vec<Found>, id: str) -> u64 {
+    for i in 0..all.len() { if all[i].id == id { return i } }
+    all.push(Found { id: id.clone(), provider: .None, at: 0, round: 0, is_asked: false, waiting: 0 })
+    all.len() - 1
+}
+
+priv fn fetch_now(call: Call, most_ms: u64) -> (i32, Vec<u8>) needs { Native } fails { Broken } {
     let headers: Vec<u8> = []
     let lines: Vec<str> = ["Accept: application/json"]
     for (name, value) in call.headers {
@@ -69,14 +132,14 @@ priv fn fetch_now(call: Call) -> (i32, Vec<u8>) needs { Native } fails { Broken 
     headers.push(0)
     let out = std.Vec.zeroed_u8(MOST_BYTES)
     let len: Vec<u64> = [0]
-    let status = Native.fetch(c_text(call.url)?, if call.post { 1 } else { 0 }, headers, call.body, mut out, mut len)
+    let status = Native.fetch(c_text(call.url)?, most_ms.to_i32(), if call.post { 1 } else { 0 }, headers, call.body, mut out, mut len)
     if status < 0 { fail Broken { what: "it did not answer in time, or not in a way we take" } }
     out.truncate(std.num.min(len[0], MOST_BYTES))
     (status, move out)
 }
 
 /// The parser's own error repeats what it read, and that may be a token on its way to the log.
-priv fn ask_json(call: Call) -> std.json.Value needs { Web } fails { Broken } { read_json(Web.fetch(call)?)? }
+priv fn ask_json(call: Call, until: u64) -> std.json.Value needs { Web } fails { Broken } { read_json(Web.fetch(call, until)?)? }
 
 priv fn read_json(answer: (i32, Vec<u8>)) -> std.json.Value fails { Broken } {
     let (status, body) = answer
@@ -92,7 +155,10 @@ pub fn add(mut form: str, name: str, value: str) {
     std.url.encode_component(mut form, value)
 }
 
-pub fn callback_url(s: Settings, p: Provider) -> str { "${s.url}/auth/${p.id}/callback" }
+pub fn callback_url(s: Settings, p: Provider) -> str { "${s.url}/auth/sign-in/${p.id}/callback" }
+
+/// An address may have a query of its own.
+pub fn with_query(address: str, query: str) -> str { "$address${if address.contains("?") { "&" } else { "?" }}$query" }
 
 /// What it calls the client's id (0) and secret (1).
 pub fn client_param(p: Provider, which: u64, usual: str) -> str {
@@ -100,16 +166,36 @@ pub fn client_param(p: Provider, which: u64, usual: str) -> str {
     if names.len() > which { names[which].clone() } else { usual.clone() }
 }
 
-/// For one you name by its issuer, the addresses come from its own discovery document, once.
-pub fn ready(s: Settings, p: Provider) -> Provider needs { Web } fails { Broken } {
+/// For one you name by its issuer, the addresses come from its own discovery document. Whoever comes while
+/// it is asked for waits for that same answer. A failure is not kept: the next visit asks again.
+pub fn ready(s: Settings, p: Provider) -> Provider needs { Web, Later } fails { Broken } {
     if !p.flag("discover") { return p.clone() }
-    if Web.known(p.id) is .Some(done) { return done }
+    match Web.turn(p.id)? {
+        .Known { provider, is_old } => {
+            if is_old { Later.put(.Discover { provider: p.clone() }) }
+            provider
+        },
+        .Ask => {
+            defer Web.done(p.id)
+            look_up(s, p)?
+        },
+        .Wait { round } => {
+            let .Some(provider) = Web.wait(p.id, round) else { fail Broken { what: "its discovery document did not come" } }
+            provider
+        },
+    }
+}
+
+/// Asks for the document and keeps what it says.
+pub fn look_up(s: Settings, p: Provider) -> Provider needs { Web } fails { Broken } {
     let issuer = p.text("issuer")
     let root = if issuer.ends_with("/") { issuer[0..issuer.len() - 1].clone() } else { issuer.clone() }
     let found = read_json(Web.discover(Call { post: false, url: s.at("$root/.well-known/openid-configuration"), headers: [] })?)?
     if look_text(found, "issuer") != .Some(issuer) { fail Broken { what: "the discovery document is another issuer's" } }
     let addresses: Vec<str> = []
     for name in ["authorization_endpoint", "token_endpoint", "userinfo_endpoint"] {
+        // Without the last, the ID token says it all.
+        if name == "userinfo_endpoint" && (look(found, name) ?? std.json.Value.Null).is_null() { continue }
         let address = look_text(found, name) ?? ""
         if !is_safe_address(address, !s.https) { fail Broken { what: "the discovery document has no usable $name" } }
         addresses.push(address)
@@ -120,7 +206,7 @@ pub fn ready(s: Settings, p: Provider) -> Provider needs { Web } fails { Broken 
     entry.push(("authorize", std.json.Value.Str { value: addresses[0].clone() }))
     entry.push(("token", std.json.Value.Str { value: addresses[1].clone() }))
     entry.push(("token_auth", std.json.Value.Str { value: if ways.contains("client_secret_post") { "body" } else { "basic" } }))
-    entry.push(("requests", object_of([("user", texts_object([("url", addresses[2].clone())]))])))
+    if addresses.len() > 2 { entry.push(("requests", object_of([("user", texts_object([("url", addresses[2].clone())]))]))) }
     let done = p.clone()
     done.entry = object_of(entry)
     Web.learn(done)
@@ -129,17 +215,21 @@ pub fn ready(s: Settings, p: Provider) -> Provider needs { Web } fails { Broken 
 
 /// Trades the code, asks what the entry says to ask, and reads who it is out of the answers.
 /// `query` is what the provider added to the callback.
-pub fn ask_provider(s: Settings, off: Provider, code: str, flow: Flow, query: std.json.Value) -> Person needs { Web, Native, std.sys.Clock } fails { Broken } {
+pub fn ask_provider(s: Settings, off: Provider, code: str, flow: Flow, query: std.json.Value) -> Person needs { Web, Later, Native, std.sys.Clock } fails { Broken } {
+    // Looking its addresses up counts too: after a restart, this may be the visit that has to.
+    let until = ticks() + TOGETHER_MS
     let p = ready(s, off)?
-    let token = trade_code(s, p, code, flow, query)?
+    let token = trade_code(s, p, code, flow, query, until)?
     let told: Vec<(str, std.json.Value)> = [("settings", texts_object(p.values)), ("callback", query.clone()), ("token", token.clone())]
     let checks_token = p.entry.get_view("issuer") is .Some(_)
     if checks_token {
         let .Some(id_token) = look_text(token, "id_token") else { fail Broken { what: "it sent no ID token" } }
-        told.push(("claims", read_id_token(p, id_token, flow.nonce, now())?))
+        let claims = read_id_token(p, id_token, flow.nonce, now())?
+        told.push(("claims", claims.clone()))
+        if p.flag("discover") && p.members("requests").is_empty() { told.push(("user", claims)) }
     }
     for (name, request) in p.members("requests") {
-        let answer = ask(s, p, request, object_of(told))?
+        let answer = ask(s, p, request, object_of(told), until)?
         told.push((name.clone(), answer))
     }
     let all = object_of(told)
@@ -164,19 +254,43 @@ pub fn ask_provider(s: Settings, off: Provider, code: str, flow: Flow, query: st
     }
 }
 
-/// Several parts when one alone is unique only inside a team.
+/// Several parts when one alone is unique only inside a team or on one server. Each is written so that no
+/// two people come out the same.
 priv fn read_id(told: std.json.Value, paths: Vec<str>) -> str fails { Broken } {
     let parts: Vec<str> = []
     for path in paths {
         let number = look_number(told, path)
         let part = if number is .Some(n) { "$n" } else { look_text(told, path) ?? "" }
-        if part.is_empty() || (paths.len() > 1 && part.contains(":")) { fail Broken { what: "it gave no usable permanent id" } }
-        parts.push(part)
+        // The parser reads every half character as this one, which would make one person of several.
+        if part.is_empty() || part.contains("\u{FFFD}") || std.text.char_count(part) > 255 { fail Broken { what: "it gave no usable permanent id" } }
+        parts.push(if paths.len() > 1 { as_part(part) } else { part })
     }
-    let id = std.text.join(parts, ":")
-    // The parser reads every half character as this one, which would make one person of several.
-    if id.contains("\u{FFFD}") || id.is_empty() || std.text.char_count(id) > 255 { fail Broken { what: "it gave no usable permanent id" } }
-    id
+    std.text.join(parts, ":")
+}
+
+priv fn as_part(text: str) -> str { std.text.replace(std.text.replace(text, "%", "%25"), ":", "%3A") }
+
+/// Whether an account at a provider still opens one here: the provider is on, and at the server or tenant that is
+/// set now.
+pub fn opens(s: Settings, provider: str, id: str) -> bool {
+    let .Ok(p) = (try s.provider(provider)) else { return false }
+    let paths = p.texts("user_id")
+    let parts = std.text.split(id, ":")
+    for (part, about) in p.members("settings") {
+        let given = p.value(part)
+        if any_of(about).contains(given) { continue }
+        for i in 0..paths.len() {
+            if paths[i] != "settings.$part" && paths[i] != (look_text(about, "claim") ?? "") { continue }
+            if parts.len() != paths.len() || parts[i] != as_part(given) { return false }
+        }
+    }
+    true
+}
+
+/// The words of a setting that stand for more than one tenant.
+priv fn any_of(about: std.json.Value) -> Vec<str> {
+    let .Some(words) = about.get_view("any") else { return [] }
+    [one.as_str() ?? "" for one in items(words)]
 }
 
 /// One check of `verified`. `"true"` is not `true`.
@@ -215,10 +329,8 @@ priv fn read_id_token(p: Provider, token: str, nonce: str, time: i64) -> std.jso
     if look_text(claims, "sub") is .None { fail Broken { what: "its ID token names nobody" } }
     for (part, about) in p.members("settings") {
         let .Some(claim) = look_text(about, "claim") else { continue }
-        let given = ""
-        for (name, value) in p.values { if name == part { given = value.clone() } }
-        let any = if about.get_view("any") is .Some(words) { items(words) } else { [] }
-        if any.contains(std.json.Value.Str { value: given.clone() }) { continue }
+        let given = p.value(part)
+        if any_of(about).contains(given) { continue }
         if look_text(told, claim) != .Some(given) { fail Broken { what: "its ID token is for another $part" } }
     }
     claims
@@ -235,7 +347,7 @@ priv fn is_for(claims: std.json.Value, client: str) -> bool {
     aud.as_str() == .Some(client.clone())
 }
 
-priv fn trade_code(s: Settings, p: Provider, code: str, flow: Flow, query: std.json.Value) -> std.json.Value needs { Web, Native, std.sys.Clock } fails { Broken } {
+priv fn trade_code(s: Settings, p: Provider, code: str, flow: Flow, query: std.json.Value, until: u64) -> std.json.Value needs { Web, Native, std.sys.Clock } fails { Broken } {
     let secret = if p.text("signed_secret") != "" { sign_secret(p)? } else { p.client_secret.clone() }
     let is_basic = p.text("token_auth") == "basic"
     let fields: Vec<(str, str)> = [("grant_type", "authorization_code"), ("code", code.clone()), ("redirect_uri", callback_url(s, p))]
@@ -258,14 +370,14 @@ priv fn trade_code(s: Settings, p: Provider, code: str, flow: Flow, query: std.j
     for (name, value) in fields { add(mut form, name, value) }
     let url = s.at(p.text("token"))
     let answer = match p.text("token_style") {
-        "query" => ask_json(Call { post: false, url: "$url?$form", headers })?,
+        "query" => ask_json(Call { post: false, url: with_query(url, form), headers }, until)?,
         "json" => {
             headers.push(("Content-Type", "application/json"))
-            ask_json(Call { post: true, url, headers, body: std.json.encode(texts_object(fields)) })?
+            ask_json(Call { post: true, url, headers, body: std.json.encode(texts_object(fields)) }, until)?
         },
-        _ => ask_json(Call { post: true, url, headers, body: form })?,
+        _ => ask_json(Call { post: true, url, headers, body: form }, until)?,
     }
-    if !answer.is_object() { fail Broken { what: "it sent no tokens" } }
+    if look_text(answer, "access_token") is .None { fail Broken { what: "it sent no access token" } }
     answer
 }
 
@@ -285,7 +397,7 @@ priv fn sign_secret(p: Provider) -> str needs { Native, std.sys.Clock } fails { 
 }
 
 /// One of the entry's `requests`, with the access token.
-priv fn ask(s: Settings, p: Provider, request: std.json.Value, told: std.json.Value) -> std.json.Value needs { Web } fails { Broken } {
+priv fn ask(s: Settings, p: Provider, request: std.json.Value, told: std.json.Value, until: u64) -> std.json.Value needs { Web } fails { Broken } {
     let .Some(token) = look_text(told, "token.access_token") else { fail Broken { what: "it sent no access token" } }
     let known = members(told)
     known.push(("access_token", std.json.Value.Str { value: token.clone() }))
@@ -302,7 +414,7 @@ priv fn ask(s: Settings, p: Provider, request: std.json.Value, told: std.json.Va
         headers.push(("Content-Type", "application/json"))
         body = std.json.encode(json)
     }
-    let answer = ask_json(Call { post: look_text(request, "method") == .Some("POST"), url: fill(s.at(look_text(request, "url") ?? ""), values, true)?, headers, body })?
+    let answer = ask_json(Call { post: look_text(request, "method") == .Some("POST"), url: fill(s.at(look_text(request, "url") ?? ""), values, true)?, headers, body }, until)?
     let .Some(wanted) = request.get_view("pick") else { return answer }
     // Taken for an empty list, a broken answer would open a second account without the email.
     if !answer.is_array() { fail Broken { what: "it did not answer with a list" } }

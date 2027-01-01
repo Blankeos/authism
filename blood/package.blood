@@ -6,7 +6,7 @@ Package {
     src: "src"
     entry: "authism.main"
     ffi: Ffi {
-        symbols: ["authism_*", "sodium_*", "randombytes_buf", "crypto_*"]
+        symbols: ["authism_*", "sodium_*", "randombytes_*", "crypto_*"]
         common: Link { c_sources: ["native/authism.c", "native/files.c"], include_dirs: ["native"], c_flags: ["-O2", "-Wall", "-Wextra"], libs: ["sodium", "curl", "crypto"] }
         macos: Link { ld_flags: ["-L/opt/homebrew/lib", "-L/usr/local/lib"] }
     }

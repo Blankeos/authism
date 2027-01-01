@@ -14,7 +14,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Every provider, for every language. references/provider-data.md says what each field means.
@@ -35,6 +36,7 @@ type facts struct {
 	PKCE         bool              `json:"pkce"`
 	FormPost     bool              `json:"form_post"`
 	Callback     []string          `json:"callback"`
+	Cancelled    []string          `json:"cancelled"`
 
 	Token        string            `json:"token"`
 	TokenAuth    string            `json:"token_auth"`
@@ -121,7 +123,7 @@ type provider struct {
 	clientID, secret string
 	key              *ecdsa.PrivateKey // signs the secret, where a fixed one won't do
 	values           map[string]string
-	found            *atomic.Pointer[provider] // with the addresses of its discovery document
+	discovery        *discovery
 }
 
 // readProviders returns the ones that are on, and the name of every one there is.
@@ -146,7 +148,7 @@ func readProviders(env func(string) string, https bool) (on []*provider, known [
 var place = regexp.MustCompile(`\{([a-z_]+)\}`)
 
 func readProvider(env func(string) string, https bool, id string, entry jsontext.Value) (*provider, error) {
-	p := &provider{id: id, values: map[string]string{}, found: new(atomic.Pointer[provider])}
+	p := &provider{id: id, values: map[string]string{}, discovery: new(discovery)}
 	// A field that nothing here follows must be noticed, not skipped.
 	strict := json.RejectUnknownMembers(true)
 	if err := json.Unmarshal(entry, &p.facts, strict); err != nil {
@@ -214,10 +216,13 @@ var (
 func (p *provider) readPart(name, part, value string, facts partFacts, https bool) error {
 	switch part {
 	case "issuer":
-		if !isSafeAddress(value, https) {
+		if !isSafeAddress(value, https) || strings.Contains(value, "?") {
 			return errors.New(name + " must be an https address")
 		}
 	case "name": // only shown
+		if utf8.RuneCountInString(value) > 100 || strings.ContainsFunc(value, unicode.IsControl) {
+			return errors.New(name + " must be 100 characters or fewer, on one line")
+		}
 	case "private_key":
 		var err error
 		if p.key, err = readKey(value); err != nil {
@@ -250,10 +255,10 @@ func readKey(text string) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-// isSafeAddress accepts https, or this machine while the app itself is on it.
+// isSafeAddress accepts https, or this machine while the app itself is on it. It may have a query.
 func isSafeAddress(address string, https bool) bool {
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(address, "?#") || !isPrintable(address) {
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.Contains(address, "#") || !isPrintable(address) {
 		return false
 	}
 	return u.Scheme == "https" || u.Scheme == "http" && !https && isThisMachine(u.Hostname())
@@ -274,6 +279,26 @@ func readTestProviders(env func(string) string, https bool) (string, error) {
 		return "", errors.New(name + " is only for tests, and can't be used when AUTH_URL is https")
 	}
 	return strings.TrimSuffix(address, "/"), nil
+}
+
+// opens says whether an identity can still sign in: its id must be from the server or tenant that is set
+// now, where that is a part of the id.
+func (p *provider) opens(id string) bool {
+	if len(p.UserID) < 2 {
+		return true
+	}
+	parts := strings.Split(id, ":")
+	for _, part := range p.Settings {
+		value := p.values[part.name]
+		place := slices.IndexFunc(p.UserID, func(path string) bool { return path == "settings."+part.name || path == part.value.Claim })
+		if place < 0 || slices.Contains(part.value.Any, value) {
+			continue
+		}
+		if place >= len(parts) || parts[place] != asPart(value) {
+			return false
+		}
+	}
+	return true
 }
 
 // provider returns the one with this id if it is on, and whether there is such a one at all.

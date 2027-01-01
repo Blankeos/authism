@@ -19,20 +19,34 @@ use serde::{
     Deserialize, Deserializer,
     de::{self, DeserializeOwned, IgnoredAny},
 };
-
-use tokio::time::timeout;
+use serde_json::Value;
+use tokio::{sync::oneshot, time::timeout};
 
 use super::{Auth, refusal::Refusal};
 
 const MOST_BYTES: usize = 16 * 1024;
 const LONGEST_WAIT: Duration = Duration::from_secs(10);
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
+const AUTH_CLIENT: HeaderName = HeaderName::from_static("auth-client");
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 
 #[derive(Clone, Copy)]
 pub enum Cookie {
     Session,
+    /// A visit to a provider.
     Flow,
+    /// The same for a phone app, whose visit must not end a page's own in the same browser.
+    AppFlow,
+    /// Which browser asked for a code.
+    Code,
+}
+
+/// What a request brings to say who it is.
+enum Caller {
+    /// Its `Cookie` headers.
+    Browser(Vec<String>),
+    /// A phone app, with its session's token if it has a good one. Its cookies are never read.
+    App(Option<String>),
 }
 
 /// One request, as far as the auth cares.
@@ -43,7 +57,7 @@ struct Inner {
     auth: Auth,
     ip: IpAddr,
     user_agent: Option<String>,
-    cookies: Vec<String>,
+    caller: Caller,
     /// Cookies to send along with whatever the answer turns out to be.
     outgoing: Mutex<Vec<(&'static str, String)>>,
 }
@@ -72,11 +86,34 @@ impl Visit {
         self.0.user_agent.as_deref()
     }
 
+    /// Whether a phone app sent it, and not a browser.
+    pub fn is_app(&self) -> bool {
+        matches!(self.0.caller, Caller::App(_))
+    }
+
+    /// The token of a session, wherever this caller keeps it.
+    pub fn session_token(&self) -> Option<&str> {
+        match &self.0.caller {
+            Caller::App(token) => token.as_deref(),
+            Caller::Browser(_) => self.cookie(Cookie::Session),
+        }
+    }
+
+    /// Hands out a session's new token: to a browser in a cookie, where no page can read it, and to an app in
+    /// the answer.
+    pub fn hand_over(&self, answer: &mut Value, token: &str, max_age: i64) {
+        if self.is_app() {
+            answer["token"] = token.into();
+        } else {
+            self.set_cookie(Cookie::Session, token, max_age);
+        }
+    }
+
     /// A cookie's value, if it has the form of one of ours.
     pub fn cookie(&self, cookie: Cookie) -> Option<&str> {
+        let Caller::Browser(cookies) = &self.0.caller else { return None };
         let name = self.cookie_name(cookie);
-        self.0
-            .cookies
+        cookies
             .iter()
             .flat_map(|line| line.split(';'))
             .filter_map(|pair| pair.trim().split_once('='))
@@ -85,7 +122,11 @@ impl Visit {
             .filter(|value| value.len() == 43)
     }
 
+    /// An app is never sent one.
     pub fn set_cookie(&self, cookie: Cookie, value: &str, max_age: i64) {
+        if self.is_app() {
+            return;
+        }
         let name = self.cookie_name(cookie);
         let secure = if self.auth().settings.is_https() { "; Secure" } else { "" };
         let line = format!("{name}={value}; Path=/; HttpOnly{secure}; SameSite=Lax; Max-Age={max_age}");
@@ -105,6 +146,10 @@ impl Visit {
             (Cookie::Session, false) => "auth_session",
             (Cookie::Flow, true) => "__Host-auth_flow",
             (Cookie::Flow, false) => "auth_flow",
+            (Cookie::AppFlow, true) => "__Host-auth_app_flow",
+            (Cookie::AppFlow, false) => "auth_app_flow",
+            (Cookie::Code, true) => "__Host-auth_code",
+            (Cookie::Code, false) => "auth_code",
         }
     }
 
@@ -118,10 +163,17 @@ impl Visit {
     }
 }
 
-/// Goes around `/auth` and around your own endpoints: refuses changes asked for by other sites, and
-/// makes [`SignedIn`](super::SignedIn) work.
+/// Goes around `/auth` and around your own endpoints: refuses changes asked for by other sites, and pages that
+/// pass for an app, and makes [`SignedIn`](super::SignedIn) work.
 pub async fn guard(State(auth): State<Auth>, mut request: Request, next: Next) -> Response {
-    if changes_something(request.method()) && is_from_elsewhere(request.headers(), &auth.settings.url) {
+    let headers = request.headers();
+    let is_refused = if is_from_app(headers) {
+        // A browser adds these by itself, and no script can take them away.
+        headers.contains_key(header::ORIGIN) || headers.contains_key(SEC_FETCH_SITE)
+    } else {
+        changes_something(request.method()) && is_from_elsewhere(headers, &auth.settings.url)
+    };
+    if is_refused {
         return Refusal::CrossSite.into_response();
     }
     let Some(ConnectInfo(connection)) = request.extensions().get::<ConnectInfo<SocketAddr>>() else {
@@ -136,21 +188,24 @@ pub async fn guard(State(auth): State<Auth>, mut request: Request, next: Next) -
             .get(header::USER_AGENT)
             .map(|value| String::from_utf8_lossy(value.as_bytes()).chars().take(400).collect())
             .filter(|name: &String| !name.is_empty()),
-        cookies: headers
-            .get_all(header::COOKIE)
-            .iter()
-            .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
-            .collect(),
+        caller: if is_from_app(headers) {
+            Caller::App(bearer_token(headers))
+        } else {
+            let cookies = headers.get_all(header::COOKIE).iter();
+            Caller::Browser(cookies.map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()).collect())
+        },
         outgoing: Mutex::default(),
         auth,
     }));
     request.extensions_mut().insert(visit.clone());
     // As a task of its own, so that a browser that hangs up can't stop a change halfway: after the
     // commit, but before the owner is told.
-    let mut response = match tokio::spawn(next.run(request)).await {
-        Ok(response) => response,
-        Err(error) => Refusal::Internal(format!("a request broke: {error}")).into_response(),
-    };
+    let (done, answer) = oneshot::channel();
+    visit.auth().finish_later(async move {
+        let _ = done.send(next.run(request).await); // nobody listens any more after a hang-up
+    });
+    let broke = |_| Refusal::Internal("a request broke".into()).into_response();
+    let mut response = answer.await.unwrap_or_else(broke);
     visit.send_cookies(response.headers_mut());
     response
 }
@@ -253,8 +308,33 @@ fn changes_something(method: &Method) -> bool {
 
 /// Both headers absent is fine: that is a program, not a browser, and holds no one's cookies.
 fn is_from_elsewhere(headers: &HeaderMap, own: &str) -> bool {
-    headers.get_all(header::ORIGIN).iter().any(|origin| origin != own)
-        || headers.get_all(SEC_FETCH_SITE).iter().any(|site| site != "same-origin" && site != "none")
+    headers.get_all(header::ORIGIN).iter().any(|origin| origin != own) || was_sent_from_elsewhere(headers)
+}
+
+/// The half of it that also says something about a link.
+pub fn was_sent_from_elsewhere(headers: &HeaderMap) -> bool {
+    headers.get_all(SEC_FETCH_SITE).iter().any(|site| site != "same-origin" && site != "none")
+}
+
+/// Whether a phone app says it is one: with its token, or with `Auth-Client: app` while it has none.
+pub fn is_from_app(headers: &HeaderMap) -> bool {
+    headers.get_all(AUTH_CLIENT).iter().any(|client| client == "app") || bearers(headers).next().is_some()
+}
+
+/// What comes after each `Bearer`. Another kind, such as `Basic` in front of a whole site, says nothing here.
+fn bearers(headers: &HeaderMap) -> impl Iterator<Item = &[u8]> {
+    headers.get_all(header::AUTHORIZATION).iter().filter_map(|value| {
+        let (scheme, rest) = value.as_bytes().split_at_checked(6)?;
+        let is_bearer = scheme.eq_ignore_ascii_case(b"bearer") && matches!(rest.first(), None | Some(b' ' | b'\t'));
+        is_bearer.then_some(rest.trim_ascii())
+    })
+}
+
+/// The one token, if it has the form of one of ours.
+fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    let mut all = bearers(headers);
+    let token = all.next().filter(|token| token.len() == 43 && token.is_ascii())?;
+    if all.next().is_some() { None } else { String::from_utf8(token.to_vec()).ok() }
 }
 
 /// The connection's own address, or the one our outermost proxy saw. Counted from the right:

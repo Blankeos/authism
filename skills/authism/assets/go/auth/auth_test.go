@@ -1,9 +1,14 @@
 package auth
 
 import (
+	"bufio"
 	"context"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -45,6 +50,57 @@ func TestSecretStaysOutOfErrors(t *testing.T) {
 		}
 		server.Close()
 	}
+}
+
+// Closing a connection takes the mail server a moment to notice, so 5 at a time can look like 6.
+func TestBusyMailServerIsAskedAgain(t *testing.T) {
+	server, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	kept := make(chan bool, 1)
+	go func() {
+		for visit := 0; ; visit++ {
+			connection, err := server.Accept()
+			if err != nil {
+				return
+			}
+			if visit == 0 {
+				fmt.Fprint(connection, "421 too many connections\r\n")
+				connection.Close()
+				continue
+			}
+			fmt.Fprint(connection, "220 hello\r\n")
+			for lines := bufio.NewScanner(connection); lines.Scan(); {
+				switch lines.Text() {
+				case "DATA":
+					fmt.Fprint(connection, "354 go on\r\n")
+				case ".":
+					kept <- true
+					fmt.Fprint(connection, "250 kept\r\n")
+				default:
+					if verb, _, _ := strings.Cut(lines.Text(), " "); slices.Contains([]string{"EHLO", "MAIL", "RCPT", "QUIT"}, verb) {
+						fmt.Fprint(connection, "250 ok\r\n")
+					}
+				}
+			}
+		}
+	}()
+	_, port, _ := net.SplitHostPort(server.Addr().String())
+	a := &Auth{settings: &Settings{smtp: &smtpSettings{host: "127.0.0.1", port: port, tls: "none", from: &mail.Address{Address: "app@example.com"}}}}
+	if err := a.send(t.Context(), "ana@example.com", "Hello", "Hello", "Hello"); err != nil || len(kept) != 1 {
+		t.Errorf("not sent: %v", err)
+	}
+}
+
+func TestMisspelledRole(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("a role that doesn't exist is accepted, and would let every member in")
+		}
+	}()
+	(&Auth{}).RequireMember("Owner", http.NotFoundHandler())
 }
 
 func TestDangerousStoredHashes(t *testing.T) {

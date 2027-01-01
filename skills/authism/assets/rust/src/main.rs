@@ -4,7 +4,7 @@ mod auth;
 
 use std::{env, error::Error, net::SocketAddr, sync::Arc, time::Duration};
 
-use auth::{Auth, SignedIn};
+use auth::{Auth, Level, SignedIn};
 use axum::{
     Json, Router,
     http::{StatusCode, Uri, header},
@@ -27,9 +27,22 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn Error>> {
     if env::args().nth(1).as_deref() == Some("setup") {
-        let made =
-            auth::make_tables(include_str!("../../schema/sqlite.sql"), include_str!("../../schema/postgres.sql"));
-        println!("{}", if made.await? { "The tables are made." } else { "The tables are already there." });
+        let sign_in = Level {
+            sqlite: include_str!("../../schema/sqlite/1-sign-in.sql"),
+            postgres: include_str!("../../schema/postgres/1-sign-in.sql"),
+        };
+        let organizations = Level {
+            sqlite: include_str!("../../schema/sqlite/2-organizations.sql"),
+            postgres: include_str!("../../schema/postgres/2-organizations.sql"),
+        };
+        println!(
+            "{}",
+            if auth::make_tables(sign_in, organizations).await? {
+                "The tables are made."
+            } else {
+                "The tables are already there."
+            }
+        );
         return Ok(());
     }
     let auth = Auth::from_env().await?;
@@ -38,7 +51,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let api = Router::new().route("/hello", get(hello)).layer(from_fn_with_state(auth.clone(), auth::guard));
     let app = Router::new().merge(auth::routes(auth.clone())).nest("/api", api).fallback(get(page));
 
-    let host = env::var("HOST").ok().filter(|host| !host.is_empty()).unwrap_or("127.0.0.1".into());
+    let host = env::var("HOST")
+        .ok()
+        .map(|host| host.trim().to_owned())
+        .filter(|host| !host.is_empty())
+        .unwrap_or("127.0.0.1".into());
     let listener = TcpListener::bind((host.as_str(), auth::port()?)).await?;
     println!("Listening on http://{}", listener.local_addr()?);
     // The connection's address goes along: without it everyone would share one limit.

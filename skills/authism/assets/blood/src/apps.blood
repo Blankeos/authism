@@ -1,0 +1,76 @@
+/// The one-time code that brings someone from the phone's browser back into the app (RFC 8252, RFC 7636).
+namespace authism
+
+/// What it is for, and what is known by then.
+pub enum AppPurpose { SignIn { user_id: str }, Link { provider_user_id: str } }
+
+@derive(sql.Row)
+pub struct AppCode { token_hash: str, provider: str, user_id: Option<str>, provider_user_id: Option<str> }
+
+/// It passes through the phone's browser and system, where others may see it. Without the verifier, which the app
+/// keeps, it opens nothing.
+pub fn make_app_code(purpose: AppPurpose, provider: str, challenge: str) -> str needs { sql.Db, Native, std.sys.Clock } fails { sql.Error } {
+    let code = new_secret()
+    let time = now()
+    let (name, user_id, provider_user_id): (str, Option<str>, Option<str>) = match purpose {
+        .SignIn { user_id } => ("app_sign_in", .Some(user_id.clone()), .None),
+        .Link { provider_user_id } => ("app_link", .None, .Some(provider_user_id.clone())),
+    }
+    let _ = sql"INSERT INTO auth_token (token_hash, purpose, user_id, code_challenge, provider, provider_user_id, created_at, expires_at)
+        VALUES (${hash_secret(code)}, $name, $user_id, $challenge, $provider, $provider_user_id, $time, ${time + MINUTE})".exec()?
+    code
+}
+
+/// The fields of a trade. Said apart from a wrong one, since it tells nothing.
+priv fn read_trade(v: Visit) -> (str, str) fails { No } {
+    if !v.is_app { fail No { why: .InvalidRequest } }
+    let code = v.text("code")?
+    let verifier = v.text("code_verifier")?
+    if verifier.len() < 43 || verifier.len() > 128 { fail No { why: .InvalidRequest } }
+    for b in bytes_of(verifier) { if !is_plain(b) && b != '~' { fail No { why: .InvalidRequest } } }
+    (code, verifier)
+}
+
+/// The row that this code and verifier belong to. A wrong verifier finds none, and uses nothing up.
+priv fn find_app_code(purpose: str, code: str, verifier: str) -> AppCode needs { sql.Db, Native, std.sys.Clock } fails { No, sql.Error } {
+    let found = sql"SELECT token_hash, provider, user_id, provider_user_id FROM auth_token
+        WHERE token_hash = ${hash_secret(code)} AND purpose = $purpose AND code_challenge = ${challenge_of(verifier)} AND expires_at > ${now()}".query_opt<AppCode>()?
+    let .Some(row) = found else { fail No { why: .InvalidCode } }
+    row
+}
+
+/// Of many at once, one gets it.
+pub fn use_app_code(code: AppCode) needs { sql.Db, std.sys.Clock } fails { No, sql.Error } {
+    if sql"DELETE FROM auth_token WHERE token_hash = ${code.token_hash} AND expires_at > ${now()}".exec()? == 0 { fail No { why: .InvalidCode } }
+}
+
+/// `POST /auth/sign-in/token`. The account was settled when the browser came back.
+pub fn trade_app_code(s: Settings, v: Visit, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, std.sys.Clock, std.sys.Stdio } fails { No, sql.Error } {
+    let (code, verifier) = read_trade(v)?
+    let row = find_app_code("app_sign_in", code, verifier)?
+    let (user, made) = sql.tx_write(|mut tx: sql.Tx| -> (User, NewSession) {
+        provide { sql.InTx(tx.id()) } {
+            // Theirs first, as everywhere. An account that was deleted meanwhile has no row.
+            let held = sql"UPDATE auth_user SET updated_at = ${now()} WHERE id = ${row.user_id ?? ""} RETURNING *".returning_opt<User>()?
+            let .Some(user) = held else { fail No { why: .InvalidCode } }
+            use_app_code(row)?
+            let made = make_session(v, user.id, .Some(row.provider.clone()))?
+            (move user, move made)
+        }
+    })?
+    start_session(s, v, made, mut cookies)
+    signed_in_answer(user, made.session, cookies)?
+}
+
+/// `POST /auth/providers/:provider/finish`. The app's own token says whose account it is, so a visit that someone
+/// else started is worth nothing here.
+pub fn finish_linking(s: Settings, v: Visit, id: str, mut cookies: Cookies) -> http.Response needs { sql.Db, Native, Later, std.sys.Clock } fails { No, sql.Error } {
+    let _ = s.provider(id)?
+    let (code, verifier) = read_trade(v)?
+    let who = need_fresh_user(s, v, mut cookies)?
+    let row = find_app_code("app_link", code, verifier)?
+    if row.provider != id { fail No { why: .InvalidCode } }
+    let person = row.provider_user_id.clone() ?? ""
+    if !link(who, id, person, .Some(row))? { fail No { why: .AlreadyLinked } }
+    fine(cookies)
+}

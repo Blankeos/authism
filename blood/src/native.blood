@@ -6,6 +6,8 @@ namespace authism
 pub shareable extern service Native {
     fn sodium_start() -> i32 = "sodium_init"
     fn random(mut out: [u8]) = "randombytes_buf"
+    fn random_below(most: u32) -> u32 = "randombytes_uniform"
+    fn hmac_sha256(@ptr mut out: [u8], text: [u8], @ptr key: [u8]) -> i32 = "crypto_auth_hmacsha256"
     fn sha256(@ptr mut out: [u8], text: [u8]) -> i32 = "crypto_hash_sha256"
     fn hash_password(@ptr mut out: [u8], password: [u8], passes: u64, memory: std.ffi.CSize, kind: i32) -> i32 = "crypto_pwhash_str_alg"
     fn check_password(@ptr stored: [u8], password: [u8]) -> i32 = "crypto_pwhash_str_verify"
@@ -15,10 +17,13 @@ pub shareable extern service Native {
 
     fn net_start() -> i32 = "authism_net_start"
     fn peer(fd: i32, mut out: [u8]) -> std.ffi.CSize = "authism_peer"
-    fn fetch(@ptr url: [u8], post: i32, @ptr headers: [u8], body: [u8], mut out: [u8], @ptr mut len: [u64]) -> i32 = "authism_fetch"
+    fn fetch(@ptr url: [u8], timeout_ms: i32, post: i32, @ptr headers: [u8], body: [u8], mut out: [u8], @ptr mut len: [u64]) -> i32 = "authism_fetch"
     fn sign_es256(pem: [u8], text: [u8], @ptr mut out: [u8]) -> i32 = "authism_es256"
-    fn mail(@ptr url: [u8], starttls: i32, @ptr user: [u8], @ptr password: [u8], @ptr from: [u8], @ptr to: [u8], message: [u8]) -> i32 = "authism_mail"
+    fn mail(@ptr url: [u8], starttls: i32, @ptr user: [u8], @ptr password: [u8], @ptr from: [u8], @ptr to: [u8], message: [u8], mut said: i32) -> i32 = "authism_mail"
     fn mail_error(code: i32, mut out: [u8]) -> std.ffi.CSize = "authism_mail_error"
+
+    fn give_up_fetching(in_ms: i32) = "authism_give_up_fetching"
+    fn give_up_mailing(in_ms: i32) = "authism_give_up_mailing"
 
     fn common_passwords(mut out: [u8]) -> std.ffi.CSize = "authism_common_passwords"
     fn providers(mut out: [u8]) -> std.ffi.CSize = "authism_providers"

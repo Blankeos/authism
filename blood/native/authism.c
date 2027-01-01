@@ -1,11 +1,14 @@
 /* The only C here: thin calls into libcurl, OpenSSL and the socket API, for what Blood has no vetted answer
-   to. Every buffer belongs to the caller, and nothing is kept between calls. */
+   to. Every buffer belongs to the caller. All that is kept is when to give up, once the server stops. */
 #include "authism.h"
 #include <curl/curl.h>
 #include <limits.h>
 #include <netdb.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 
 size_t authism_peer(int32_t fd, uint8_t *out, size_t size) {
   struct sockaddr_storage address;
@@ -20,7 +23,29 @@ size_t authism_peer(int32_t fd, uint8_t *out, size_t size) {
   return n;
 }
 
-int32_t authism_net_start(void) { return (int32_t)curl_global_init(CURL_GLOBAL_DEFAULT); }
+static long long now_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* When every request to a provider, and every mail, is given up. 0 is never. */
+static atomic_llong last_fetch, last_mail;
+
+void authism_give_up_fetching(int32_t in_ms) { atomic_store(&last_fetch, now_ms() + in_ms); }
+void authism_give_up_mailing(int32_t in_ms) { atomic_store(&last_mail, now_ms() + in_ms); }
+
+/* curl asks about once a second; anything but 0 ends the transfer. */
+static int is_over(void *last, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) {
+  (void)a, (void)b, (void)c, (void)d;
+  long long at = atomic_load((atomic_llong *)last);
+  return at != 0 && now_ms() >= at;
+}
+
+int32_t authism_net_start(void) {
+  signal(SIGPIPE, SIG_IGN); /* whoever hangs up, or stops reading the log, must not end the server */
+  return (int32_t)curl_global_init(CURL_GLOBAL_DEFAULT);
+}
 
 struct answer {
   uint8_t *out;
@@ -36,7 +61,7 @@ static size_t take(char *data, size_t one, size_t count, void *into) {
   return n;
 }
 
-int32_t authism_fetch(const char *url, int32_t post, const uint8_t *headers, const uint8_t *body, size_t body_len,
+int32_t authism_fetch(const char *url, int32_t timeout_ms, int32_t post, const uint8_t *headers, const uint8_t *body, size_t body_len,
                       uint8_t *out, size_t size, size_t *len) {
   *len = 0;
   CURL *c = curl_easy_init();
@@ -54,7 +79,10 @@ int32_t authism_fetch(const char *url, int32_t post, const uint8_t *headers, con
   ok = ok && curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https") == CURLE_OK;
   ok = ok && curl_easy_setopt(c, CURLOPT_USERAGENT, "authism") == CURLE_OK;
   ok = ok && curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 0L) == CURLE_OK;
-  ok = ok && curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, 10000L) == CURLE_OK;
+  ok = ok && curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)timeout_ms) == CURLE_OK;
+  ok = ok && curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, is_over) == CURLE_OK;
+  ok = ok && curl_easy_setopt(c, CURLOPT_XFERINFODATA, &last_fetch) == CURLE_OK;
+  ok = ok && curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L) == CURLE_OK;
   ok = ok && curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L) == CURLE_OK;
   ok = ok && curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, take) == CURLE_OK;
   ok = ok && curl_easy_setopt(c, CURLOPT_WRITEDATA, &a) == CURLE_OK;
@@ -142,7 +170,8 @@ static size_t give(char *into, size_t one, size_t count, void *from) {
 }
 
 int32_t authism_mail(const char *url, int32_t starttls, const char *user, const char *password,
-                     const char *from, const char *to, const uint8_t *message, size_t message_len) {
+                     const char *from, const char *to, const uint8_t *message, size_t message_len, int32_t *said) {
+  *said = 0;
   CURL *c = curl_easy_init();
   if (!c) return CURLE_FAILED_INIT;
   struct message m = {message, message_len};
@@ -160,8 +189,13 @@ int32_t authism_mail(const char *url, int32_t starttls, const char *user, const 
   if (!r) r = curl_easy_setopt(c, CURLOPT_READDATA, &m);
   if (!r) r = curl_easy_setopt(c, CURLOPT_UPLOAD, 1L);
   if (!r) r = curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, 30000L);
+  if (!r) r = curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, is_over);
+  if (!r) r = curl_easy_setopt(c, CURLOPT_XFERINFODATA, &last_mail);
+  if (!r) r = curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
   if (!r) r = curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   if (!r) r = curl_easy_perform(c);
+  long code = 0;
+  if (r && curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code) == CURLE_OK && code >= 400 && code < 600) *said = (int32_t)code;
   curl_slist_free_all(people);
   curl_easy_cleanup(c);
   return (int32_t)r;
