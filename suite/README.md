@@ -23,6 +23,8 @@ An app that isn't Authism says `"authism": false`. Then only the first row runs,
 
 **Pretend mail and providers.** Authism takes both from its settings. Others get the same settings, and give them their own names in `start`. In JavaScript, `lib/reroute.mjs` also catches calls to the well-known providers and mail services, so the app's code stays as it is.
 
+**An honest app may be odd.** `bun holes.ts` runs the checks on [a small app](sample) with one hole at a time, and with habits that once confused a test: a mail after signing up, or a limit on all requests together.
+
 **The version is written once,** in [`releases.json`](../releases.json), newest first. The command reads its own copy, compares it with the `version` in `authism.json`, and asks GitHub whether there is a newer one.
 
 ## Working on Authism itself

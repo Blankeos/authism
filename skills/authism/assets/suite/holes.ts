@@ -15,28 +15,49 @@ const HOLES: Record<string, string> = {
   // Alone, one is harmless: the cookie travels, and nothing stops the request.
   "everywhere,form": "no script or other site",
 }
+/** What an honest app may do that once confused a test: a habit of the sample app, a hole beside it, and the check that must still find it. */
+const HABITS: [habit: string, hole: string, check: string][] = [
+  ["greets", "twice", "a reset link works once"], ["greets", "host", "never comes from the request"], ["greets late", "lost stays", "a reset link works once"],
+  ["crowded", "forwarded", "invented address"],
+]
 const only = process.argv[2]
 const chosen = Object.entries(HOLES).filter(([hole]) => !only || hole.includes(only))
-type Said = { counts: { passed: number; failed: number }; failures: { test: string; seen: string }[] }
+type Said = { counts: { passed: number; failed: number }; failures: { test: string; seen: string }[]; not_checked: { what: string[]; why: string }[] }
 
-async function ask(holes: string): Promise<Said> {
-  const run = Bun.spawn([process.execPath, join(import.meta.dir, "cli.ts"), "test", "--json"], { cwd: join(import.meta.dir, "sample"), env: { ...process.env, HOLES: holes }, stdout: "pipe", stderr: "inherit" })
+async function ask(holes: string, habits = ""): Promise<Said> {
+  const run = Bun.spawn([process.execPath, join(import.meta.dir, "cli.ts"), "test", "--json"], { cwd: join(import.meta.dir, "sample"), env: { ...process.env, HOLES: holes, HABITS: habits }, stdout: "pipe", stderr: "inherit" })
   return JSON.parse(await new Response(run.stdout).text())
 }
 
-const safe = await ask("")
-if (!safe.counts) throw new Error(JSON.stringify(safe))
-const { passed, failed } = safe.counts
-let bad = failed || passed < 27 ? 1 : 0
-console.log(`${bad ? "WRONG " : "fine  "}  the safe app: ${passed} passed, ${failed} failed${safe.failures.map((one) => `\n        ${one.test}: ${one.seen}`).join("")}`)
-const queue = [...chosen]
+let bad = 0
+/** With no hole in it, every check must pass. */
+async function fine(habit: string) {
+  const safe = await ask("", habit)
+  if (!safe.counts) throw new Error(JSON.stringify(safe))
+  const { passed, failed } = safe.counts
+  const wrong = failed || passed < 27
+  if (wrong) bad++
+  console.log(`${wrong ? "WRONG " : "fine  "}  the safe app${habit && `, which ${habit.replace("crowded", "is crowded")}`}: ${passed} passed, ${failed} failed${safe.failures.map((one) => `\n        ${one.test}: ${one.seen}`).join("")}`)
+}
+await fine("")
+const queue: [hole: string, check: string, habit?: string][] = [...chosen, ...HABITS.filter(([habit, hole]) => !only || `${habit} ${hole}`.includes(only)).map(([habit, hole, check]) => [hole, check, habit] as [string, string, string])]
+if (!only) {
+  await Promise.all(["greets", "greets late", "crowded"].map(fine))
+  // Guesses without an end, in an app that soon refuses everything: nobody can tell, and the result says why.
+  await Promise.all([["digits endless", "guesses at a code"], ["endless", "password guesses"]].map(async ([hole = "", check = ""]) => {
+    const why = (await ask(hole, "crowded")).not_checked.find(({ what }) => what.some((one) => one.includes(check)))?.why ?? ""
+    const says = why.includes("refuses every request") && why.includes("still worked")
+    if (!says) bad++
+    console.log(`${says ? "fine  " : "WRONG "}  ${hole}, crowded: ${why || "not said to be unchecked"}`)
+  }))
+}
 await Promise.all(Array.from({ length: Math.max(2, Math.floor(availableParallelism() / 2)) }, async () => {
   for (let next = queue.shift(); next; next = queue.shift()) {
-    const [hole, check] = next
-    const { failures = [] } = await ask(hole)
+    const [hole, check, habit = ""] = next
+    const { failures = [] } = await ask(hole, habit)
     const found = failures.some((one) => one.test.includes(check))
     if (!found) bad++
-    console.log(`${found ? "found " : "MISSED"}  ${hole}  ←  ${failures.map((one) => one.test).join(" | ") || "nothing failed"}`)
+    console.log(`${found ? "found " : "MISSED"}  ${hole}${habit && `, ${habit}`}  ←  ${failures.map((one) => one.test).join(" | ") || "nothing failed"}`)
   }
 }))
 process.exit(bad ? 1 : 0)
