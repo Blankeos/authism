@@ -1,4 +1,5 @@
 import { expect, test } from "../lib/check"
+import { translate } from "../lib/config"
 import { OTHER_PASSWORD, newEmail, newId, onlyRunning, startApp, until } from "../lib/harness"
 import { ANY, need } from "../lib/providers"
 import { MailServer } from "../lib/mail"
@@ -95,8 +96,9 @@ test("whoever hangs up leaves nothing half done", async () => {
   }))
   for (const { wait, token } of all) {
     const line = new AbortController()
-    const asked = fetch(`${app.base}/auth/reset-password/finish`, {
-      method: "POST", signal: line.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ token, password: OTHER_PASSWORD }),
+    const { path, json } = translate("POST", "/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
+    const asked = fetch(app.base + path, {
+      method: "POST", signal: line.signal, headers: { "content-type": "application/json" }, body: JSON.stringify(json),
     }).catch(() => {})
     await Bun.sleep(wait)
     line.abort()
@@ -154,7 +156,7 @@ test("someone else writing to the database at that moment is no trouble", async 
   let writing = true
   const writer = (async () => {
     for (let i = 0; writing; i++) {
-      await app.db`INSERT INTO auth_limit (key, count, resets_at) VALUES (${`busy:${i}`}, 1, 1)`
+      await app.db`INSERT INTO auth_limit (key, count, resets_at) VALUES (${`busy:${newId()}`}, 1, 1)`
       await Bun.sleep(1)
     }
   })()

@@ -1,5 +1,5 @@
 import { expect, test } from "../lib/check"
-import { DAY, newEmail, now, startApp } from "../lib/harness"
+import { DAY, newEmail, newId, now, startApp } from "../lib/harness"
 import { ANY, PROVIDERS } from "../lib/providers"
 
 const app = await startApp()
@@ -90,7 +90,7 @@ test("the hourly renewal never brings back a token that was just replaced", asyn
   await app.db`UPDATE auth_session SET last_used_at = last_used_at - 7200 WHERE user_id = ${id}`
   // An unlink at that moment keeps the session, and gives it another token.
   const answer = await app.during(
-    (tx) => tx`UPDATE auth_session SET token_hash = ${"0".repeat(64)} WHERE user_id = ${id}`,
+    (tx) => tx`UPDATE auth_session SET token_hash = ${newId().padStart(64, "0")} WHERE user_id = ${id}`,
     () => browser.get("/auth"),
   )
   expect([answer.body.user, answer.cookies]).toEqual([null, []])
