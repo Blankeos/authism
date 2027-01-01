@@ -187,8 +187,10 @@ async function test(argv: string[]) {
   const more = providers.filter((id) => !mine.includes(id))
   const names = ours ? files().filter((file) => (file !== "organizations" || config.organizations) && (file !== "apps" || config.app_url)) : ["everywhere"]
   const all: Result[] = []
-  await run(names, settingsFor(config, folder, more), config.url ? 1 : Number(process.env.AUTHISM_AT_ONCE ?? 4), ({ results }: Ran) => {
+  let broken = false
+  await run(names, settingsFor(config, folder, more), config.url ? 1 : Number(process.env.AUTHISM_AT_ONCE ?? 4), ({ ok, results }: Ran) => {
     all.push(...results)
+    if (!ok) broken = true
     if (!json && process.stdout.isTTY) process.stdout.write(".")
   })
   if (process.stdout.isTTY) say()
@@ -219,7 +221,8 @@ async function test(argv: string[]) {
       : `This app was made from ${version}, and these tests are older: ${VERSION}. Use the command of ${version}.`
     : null
   const behind = ours ? await news(version ?? VERSION) : null
-  const nothing = !totals.passed && !totals.failed
+  // Without a failure, a file that isn't "ok" is one that could not be run to its end.
+  const nothing = !totals.failed && (!totals.passed || broken)
   const code = totals.failed ? 1 : nothing ? 2 : 0
 
   if (json) {

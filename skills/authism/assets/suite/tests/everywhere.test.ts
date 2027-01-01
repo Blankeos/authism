@@ -133,7 +133,7 @@ async function guesses(what: string, begin: () => Promise<{ browser: Browser; wr
 check("/spec/limits", "password guesses come to an end", "try passwords for as long as they like", "sign-in: count the wrong guesses for each account and each visitor, and refuse after a few", async () => {
   await guesses("passwords", async () => {
     const { email } = await member(app)
-    const browser = app.browser("203.0.113.9")
+    const browser = app.browser()
     let is: string | null = null
     const right = async () => {
       const done = await signIn(app, email, PASSWORD, browser)
@@ -317,7 +317,7 @@ check("/spec/secrets", "a reset link can't be guessed", "guess the token of a re
   await guesses("reset codes", async () => {
     const { email } = await member(app)
     const { token } = await resetLink(app, email)
-    const browser = app.browser("203.0.113.12")
+    const browser = app.browser()
     return { browser, wrong: (i) => reset(browser, String((Number(token.replace(/\D/g, "0")) + i) % 10 ** token.length).padStart(token.length, "0")), right: () => reset(browser, token), opened: async () => Boolean((await signIn(app, email, OTHER_PASSWORD)).is) }
   })
 })
@@ -425,7 +425,7 @@ check("/spec/codes#finishing", "guesses at a code come to an end", "try codes un
   needs("/sign-in/code/finish")
   await guesses("codes", async () => {
     const { email } = await member(app)
-    const browser = app.browser("203.0.113.13")
+    const browser = app.browser()
     const code = await codeFor(browser, email)
     return { browser, wrong: (i) => finish(browser, email, String((Number(code) + i) % 10 ** code.length).padStart(code.length, "0")), right: () => finish(browser, email, code), opened: async () => Boolean(await who(app, browser)) }
   })
