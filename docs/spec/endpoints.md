@@ -9,7 +9,7 @@ Two levels, like [the tables](/spec/schema). Anyone may call these, unless one s
 
 | Endpoint | What it does |
 |---|---|
-| `GET /auth/methods` | `{"confirm_email": true, "mail": true, "code": true, "organizations": false, "providers": [{"id": "google", "name": "Google"}]}`. `providers`: the ones that are on, in the order of [the file](/spec/provider-data). `mail`: reset and changing an email work. `code`: signing in with a code works. `confirm_email`: which kind of sign-up to show. |
+| `GET /auth/methods` | `{"confirm_email": true, "mail": true, "code": true, "organizations": false, "providers": [{"id": "google", "name": "Google"}]}`. `providers`: the ones that are on, in the order of [the app's own list](/spec/provider-data). `mail`: reset and changing an email work. `code`: signing in with a code works. `confirm_email`: which kind of sign-up to show. |
 | `GET /auth` | Who is signed in: `{"user": …, "session": …}`, or `{"user": null, "session": null}` when signed out. |
 | `POST /auth/sign-up` | `{"email"}` → sends a link. With [confirmation off](/spec/unconfirmed): `{"email", "password", "name"?}` → makes the account, signs in. |
 | `POST /auth/sign-up/finish` | `{"token", "password", "name"?}` → makes the account, signs in. |

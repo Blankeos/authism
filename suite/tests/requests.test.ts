@@ -1,5 +1,5 @@
 import { expect, test } from "../lib/check"
-import { PASSWORD, newEmail, newId, now, startApp } from "../lib/harness"
+import { PASSWORD, newEmail, newId, now, onlyRunning, startApp, withOrganizations } from "../lib/harness"
 import { ANY, ONE, PROVIDERS, TWO } from "../lib/providers"
 
 const app = await startApp()
@@ -25,7 +25,11 @@ const SESSION_CHANGES: [string, string, unknown?][] = [
 test("says what is on, and who is signed in", async () => {
   const browser = app.browser()
   const methods = await browser.get("/auth/methods")
-  expect(methods.body).toEqual({ confirm_email: true, mail: true, code: true, organizations: false, providers: Object.entries(PROVIDERS).map(([id, { name }]) => ({ id, name })) })
+  const { providers, ...rest } = methods.body
+  expect(rest).toEqual({ confirm_email: true, mail: true, code: true, organizations: onlyRunning && withOrganizations })
+  // In the order of the app's own list, which may be another one than ours.
+  const inOrder = (list: { id: string }[]) => list.toSorted((a, b) => (a.id < b.id ? -1 : 1))
+  expect(inOrder(providers)).toEqual(inOrder(Object.entries(PROVIDERS).map(([id, { name }]) => ({ id, name }))))
   const session = await browser.get("/auth")
   expect(session.body).toEqual({ user: null, session: null })
   expect(session.headers.get("cache-control")).toBe("no-store")

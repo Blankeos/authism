@@ -1,6 +1,6 @@
 import { describe, expect, test } from "../lib/check"
 import { NO_PROVIDERS, PASSWORD, linkIn, newEmail, onlyRunning, startApp, tryToStart } from "../lib/harness"
-import { ALL, PROVIDERS, clientOf, need, providerSettings } from "../lib/providers"
+import { ALL, PROVIDERS, clientOf, need } from "../lib/providers"
 
 /** An app on https, where pretend providers are not allowed. */
 const HTTPS = { AUTH_URL: "https://app.example.com", AUTH_TEST_PROVIDERS: undefined }
@@ -44,8 +44,8 @@ describe.skipIf(onlyRunning)("settings", () => {
     ]
     const secrets = Object.keys(PROVIDERS).map((name) => clientOf(name).secret)
     // What an app says about a provider it doesn't have is nothing.
-    const theirs = new Set(Object.keys(providerSettings("", ALL)).filter((name) => name !== "AUTH_TEST_PROVIDERS" && !(name in providerSettings(""))))
-    const asked = wrong.filter(([, changes]) => !Object.keys(changes).some((name) => theirs.has(name)))
+    const theirs = Object.keys(ALL).filter((id) => !(id in PROVIDERS)).map((id) => `${id}_`.toUpperCase())
+    const asked = wrong.filter(([, changes]) => !Object.keys(changes).some((name) => theirs.some((start) => name.startsWith(start))))
     const results = await inTurns(asked, 4, async ([name, changes]) => ({ name, changes, ...(await tryToStart(changes)) }))
     for (const { name, changes, code, output } of results) {
       expect([changes, code === null ? "kept running" : code === 0 ? "ended quietly" : "refused"]).toEqual([changes, "refused"])
