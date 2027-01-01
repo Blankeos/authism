@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/mail"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -24,6 +25,9 @@ type Settings struct {
 	linkByEmail   bool        // whether a proven email opens the account that has it
 	smtp          *smtpSettings
 	token         *tokenSettings
+	codeKey       []byte   // nil without codes
+	appURLs       []string // where a phone app may be sent back to
+	organizations bool
 }
 
 type smtpSettings struct {
@@ -40,12 +44,17 @@ type tokenSettings struct {
 // MustConfirm says whether an account needs a proven email before anyone gets in.
 func (s *Settings) MustConfirm() bool { return s.confirm != "off" }
 
+// Organizations says whether level 2 is on. Its tables must be there then.
+func (s *Settings) Organizations() bool { return s.organizations }
+
 func (s *Settings) hasMail() bool { return s.smtp != nil || s.confirm == "terminal" }
 
 func (s *Settings) https() bool { return strings.HasPrefix(s.URL, "https:") }
 
-// ReadSettings reads the environment, usually with os.Getenv. An empty value counts as not set.
-func ReadSettings(env func(string) string) (*Settings, error) {
+// ReadSettings reads the environment, usually with os.Getenv. An empty value counts
+// as not set, and spaces around one are not part of it.
+func ReadSettings(getenv func(string) string) (*Settings, error) {
+	env := func(name string) string { return strings.TrimSpace(getenv(name)) }
 	s := &Settings{DatabaseURL: env("DATABASE_URL")}
 	if err := checkDatabaseURL(s.DatabaseURL); err != nil {
 		return nil, err
@@ -56,13 +65,13 @@ func ReadSettings(env func(string) string) (*Settings, error) {
 		return nil, errors.New("AUTH_CONFIRM_EMAIL must be on, off or terminal")
 	}
 
+	if s.confirm == "on" && env("SMTP_HOST") == "" {
+		return nil, errors.New("SMTP_HOST is not set, so nobody could confirm their email. " +
+			"Set up mail, or set AUTH_CONFIRM_EMAIL=off to let people in without confirming")
+	}
 	var err error
 	if s.smtp, err = readSMTP(env); err != nil {
 		return nil, err
-	}
-	if s.confirm == "on" && s.smtp == nil {
-		return nil, errors.New("SMTP_HOST is not set, so nobody could confirm their email. " +
-			"Set up mail, or set AUTH_CONFIRM_EMAIL=off to let people in without confirming")
 	}
 	if s.URL, err = readURL(env, s.smtp != nil); err != nil {
 		return nil, err
@@ -87,6 +96,12 @@ func ReadSettings(env func(string) string) (*Settings, error) {
 			"not with an https AUTH_URL, and not with SMTP_HOST")
 	}
 
+	for _, name := range []string{"SMTP_PORT", "SMTP_TLS", "SMTP_USER", "SMTP_PASSWORD"} {
+		if env(name) != "" && s.smtp == nil {
+			return nil, errors.New("SMTP_HOST is not set, but " + name + " is")
+		}
+	}
+
 	if value := env("AUTH_TRUSTED_PROXIES"); value != "" {
 		n, err := strconv.ParseUint(value, 10, 16)
 		if err != nil {
@@ -97,6 +112,20 @@ func ReadSettings(env func(string) string) (*Settings, error) {
 	if s.token, err = readToken(env); err != nil {
 		return nil, err
 	}
+	if s.codeKey, err = readKey32(env, "AUTH_CODE_KEY"); err != nil {
+		return nil, err
+	}
+	if s.codeKey != nil && !s.hasMail() {
+		return nil, errors.New("SMTP_HOST is not set, but AUTH_CODE_KEY is: codes go out by mail")
+	}
+	if s.appURLs, err = readAppURLs(env, s.URL); err != nil {
+		return nil, err
+	}
+	organizations := or(env("AUTH_ORGANIZATIONS"), "off")
+	if organizations != "on" && organizations != "off" {
+		return nil, errors.New("AUTH_ORGANIZATIONS must be on or off")
+	}
+	s.organizations = organizations == "on"
 	return s, nil
 }
 
@@ -189,11 +218,64 @@ func readToken(env func(string) string) (*tokenSettings, error) {
 	if err != nil || key == "" {
 		return nil, err
 	}
-	seed, err := base64.StdEncoding.Strict().DecodeString(key)
-	if err != nil || len(seed) != 32 {
-		return nil, errors.New("AUTH_TOKEN_KEY must be 32 bytes in base64: openssl rand -base64 32")
+	seed, err := readKey32(env, "AUTH_TOKEN_KEY")
+	if err != nil {
+		return nil, err
 	}
 	return &tokenSettings{seed, audience}, nil
+}
+
+// readKey32 returns nil when it isn't set.
+func readKey32(env func(string) string, name string) ([]byte, error) {
+	value := env(name)
+	if value == "" {
+		return nil, nil
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(value)
+	if err != nil || len(key) != 32 {
+		return nil, errors.New(name + " must be 32 bytes in base64: openssl rand -base64 32")
+	}
+	return key, nil
+}
+
+// An https address, or a scheme that has a dot in it: without one, any app could have taken it.
+var goodAppURL = regexp.MustCompile(`^(https://[a-z0-9.-]+(:[0-9]+)?/|[a-z][a-z0-9+-]*\.[a-z0-9+.-]*:/)[!-~]*$`)
+
+// isOn compares with AUTH_URL. A dot at the end of a host names the same one, and :0443 is the port 443.
+func isOn(own, host string, port int) bool {
+	u, err := url.Parse(own)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	ownPort, err := strconv.Atoi(or(u.Port(), "443"))
+	return err == nil && ownPort == port && strings.TrimRight(u.Hostname(), ".") == strings.TrimRight(host, ".")
+}
+
+// readAppURLs returns whole addresses, which are compared letter by letter. None is on this site: a script in
+// one of its pages could read there what comes back.
+func readAppURLs(env func(string) string, own string) ([]string, error) {
+	var all []string
+	for one := range strings.SplitSeq(env("AUTH_APP_URLS"), ",") {
+		if one = strings.TrimSpace(one); one == "" {
+			continue
+		}
+		bad := errors.New("AUTH_APP_URLS must be whole addresses with commas between them, like " +
+			"https://phone.example.com/signed-in or com.example.app:/signed-in, without ? # * @")
+		u, err := url.Parse(one)
+		if err != nil || !goodAppURL.MatchString(one) || strings.ContainsAny(one, `?#*@\`) {
+			return nil, bad
+		}
+		port, err := strconv.Atoi(or(u.Port(), "443"))
+		if err != nil || port < 1 || port > 65535 {
+			return nil, bad
+		}
+		if isOn(own, u.Hostname(), port) {
+			return nil, errors.New("AUTH_APP_URLS must not be on the address of AUTH_URL: a script there could read " +
+				"what comes back. Give the app a host of its own")
+		}
+		all = append(all, one)
+	}
+	return all, nil
 }
 
 // pair reads two settings that only make sense together.

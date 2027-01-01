@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // told is everything a provider said, by where it said it: claims, token, user, callback, settings.
@@ -106,7 +107,7 @@ func isOneOf(value jsontext.Value, wanted []jsontext.Value) bool {
 }
 
 // id reads the permanent id: a text or a whole number. Several parts when one alone is unique only
-// inside a team; then none may hold the ":" that joins them.
+// inside a team or on one server, written so that no two lists look the same.
 func (t told) id(paths []string) (string, error) {
 	var parts []string
 	for _, path := range paths {
@@ -116,17 +117,18 @@ func (t told) id(paths []string) (string, error) {
 			part = string(value)
 		}
 		// U+FFFD stands for something we couldn't read, and two of those are not one person.
-		if part == "" || strings.ContainsAny(part, "\x00\uFFFD") || len(paths) > 1 && strings.Contains(part, ":") {
+		if part == "" || strings.ContainsAny(part, "\x00\uFFFD") || utf8.RuneCountInString(part) > 255 {
 			return "", errors.New("no permanent id")
+		}
+		if len(paths) > 1 {
+			part = asPart(part)
 		}
 		parts = append(parts, part)
 	}
-	id := strings.Join(parts, ":")
-	if id == "" || len([]rune(id)) > 255 {
-		return "", errors.New("no permanent id")
-	}
-	return id, nil
+	return strings.Join(parts, ":"), nil
 }
+
+func asPart(text string) string { return strings.NewReplacer("%", "%25", ":", "%3A").Replace(text) }
 
 var pathPlace = regexp.MustCompile(`\{([a-z_.]+)\}`)
 

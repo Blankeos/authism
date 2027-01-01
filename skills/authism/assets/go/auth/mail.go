@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"errors"
 	"fmt"
 	"mime"
@@ -29,20 +30,14 @@ func (a *Auth) mailSignUp(email string) {
 			return err
 		}
 		if user == nil {
-			token, err := a.makeLink(ctx, signUp, email, nil)
-			if err != nil {
+			token, err := a.makeCountedLink(ctx, signUp, email, nil)
+			if err != nil || token == "" {
 				return err
 			}
 			props := emails.SignUpProps{URL: a.link("/sign-up/finish", token)}
 			return a.send(ctx, email, emails.SignUpSubject, emails.SignUpText(props), emails.RenderSignUp(props))
 		}
-		if user.confirmedAt == nil {
-			if err := a.countInbox(ctx, resetPassword, email); err != nil {
-				return err
-			}
-			return a.sendConfirm(ctx, user)
-		}
-		return a.sendAccountExists(ctx, email)
+		return a.sendTaken(ctx, user)
 	})
 }
 
@@ -52,8 +47,8 @@ func (a *Auth) mailReset(email string) {
 		if err != nil || user == nil {
 			return err
 		}
-		token, err := a.makeLink(ctx, resetPassword, email, &user.id)
-		if err != nil {
+		token, err := a.makeCountedLink(ctx, resetPassword, email, &user.id)
+		if err != nil || token == "" {
 			return err
 		}
 		props := emails.ResetPasswordProps{URL: a.link("/reset-password/finish", token)}
@@ -61,16 +56,25 @@ func (a *Auth) mailReset(email string) {
 	})
 }
 
-func (a *Auth) mailChangeEmail(email, userID string) {
+func (a *Auth) mailChangeEmail(email string, who *signedIn) {
 	a.later("the change-email mail was not sent", func(ctx context.Context) error {
 		taken, err := findUser(ctx, a.db, email)
 		if err != nil {
 			return err
 		}
 		if taken != nil {
-			return a.sendAccountExists(ctx, email)
+			return a.sendTaken(ctx, taken)
 		}
-		token, err := a.makeLink(ctx, changeEmail, email, &userID)
+		// Signed out since the answer, by a reset perhaps? Then no link: it would outlive the session.
+		var token string
+		err = a.inTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+			user, err := hold(ctx, tx, who)
+			if err != nil {
+				return err
+			}
+			token, err = makeLink(ctx, tx, changeEmail, email, &user.id)
+			return err
+		})
 		if err != nil {
 			return err
 		}
@@ -79,15 +83,26 @@ func (a *Auth) mailChangeEmail(email, userID string) {
 	})
 }
 
-func (a *Auth) sendAccountExists(ctx context.Context, email string) error {
+// sendTaken goes to an address that has an account: it says so, or helps the owner to take it back when
+// nobody has proven it.
+func (a *Auth) sendTaken(ctx context.Context, user *userRow) error {
+	if user.confirmedAt == nil {
+		return a.sendConfirm(ctx, user)
+	}
+	if room, err := hasRoom(ctx, a.db, "account_exists", user.email); err != nil || !room {
+		return err
+	}
 	props := emails.AccountExistsProps{URL: a.settings.URL + "/sign-in"}
-	return a.send(ctx, email, emails.AccountExistsSubject, emails.AccountExistsText(props), emails.RenderAccountExists(props))
+	return a.send(ctx, user.email, emails.AccountExistsSubject, emails.AccountExistsText(props), emails.RenderAccountExists(props))
 }
 
-// askToConfirm mails the owner of an address nobody proved. It counts as a reset: when that is
-// full, nothing is sent, and the answer is the same.
+// askToConfirm mails the owner of an address that nobody has shown the inbox of. When a limit is full,
+// or there is no mail, nothing is sent, and the answer is the same.
 func (a *Auth) askToConfirm(ctx context.Context, network string, user *userRow) error {
-	if err := a.countMail(ctx, network, resetPassword, user.email); err != nil {
+	if !a.settings.hasMail() {
+		return nil
+	}
+	if err := a.countAsker(ctx, network); err != nil {
 		var full *refusal
 		if errors.As(err, &full) {
 			return nil
@@ -101,12 +116,26 @@ func (a *Auth) askToConfirm(ctx context.Context, network string, user *userRow) 
 // sendConfirm sends a reset link: whoever holds the inbox chooses the password, and whoever made
 // the account with someone else's address is out.
 func (a *Auth) sendConfirm(ctx context.Context, user *userRow) error {
-	token, err := a.makeLink(ctx, resetPassword, user.email, &user.id)
-	if err != nil {
+	token, err := a.makeCountedLink(ctx, resetPassword, user.email, &user.id)
+	if err != nil || token == "" {
 		return err
 	}
 	props := emails.ConfirmEmailProps{URL: a.link("/reset-password/finish", token)}
 	return a.send(ctx, user.email, emails.ConfirmEmailSubject, emails.ConfirmEmailText(props), emails.RenderConfirmEmail(props))
+}
+
+func (a *Auth) mailCode(email, code string) {
+	a.later("the code was not sent", func(ctx context.Context) error {
+		props := emails.SignInCodeProps{Code: code}
+		return a.send(ctx, email, emails.SignInCodeSubject, emails.SignInCodeText(props), emails.RenderSignInCode(props))
+	})
+}
+
+func (a *Auth) mailInvitation(email, token string) {
+	a.later("the invitation was not sent", func(ctx context.Context) error {
+		props := emails.InvitationProps{URL: a.link("/invitation", token)}
+		return a.send(ctx, email, emails.InvitationSubject, emails.InvitationText(props), emails.RenderInvitation(props))
+	})
 }
 
 // mailNotice tells the owner what changed, in case it wasn't them. An address nobody proved gets
@@ -134,7 +163,29 @@ func (a *Auth) send(ctx context.Context, to, subject, text, html string) error {
 	if err != nil {
 		return err
 	}
-	return s.deliver(ctx, to, message)
+	err = s.deliver(ctx, to, message)
+	said, _ := errors.AsType[*textproto.Error](err)
+	// From 400 to 499 means "not now": too many connections, perhaps with one that we just closed.
+	for _, pause := range []time.Duration{0, time.Second, 3 * time.Second} {
+		if said == nil || said.Code < 400 || said.Code > 499 {
+			break
+		}
+		select {
+		case <-time.After(pause):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		err = s.deliver(ctx, to, message)
+		said, _ = errors.AsType[*textproto.Error](err)
+	}
+	// The server's own words often repeat the address, so only its code goes into the log.
+	if said != nil {
+		return fmt.Errorf("the mail server said %d", said.Code)
+	}
+	if _, ok := errors.AsType[textproto.ProtocolError](err); ok {
+		return errors.New("the mail server said something that isn't SMTP")
+	}
+	return err
 }
 
 func writeMail(from *mail.Address, to, subject, text, html string) ([]byte, error) {
@@ -237,6 +288,8 @@ func (s *smtpSettings) deliver(ctx context.Context, to string, message []byte) e
 	if err := w.Close(); err != nil {
 		return err
 	}
-	client.Quit() // the mail is theirs now, whatever they say to this
+	// The mail is theirs now, whatever they say to this, and however long they take.
+	conn.SetDeadline(time.Now().Add(time.Second))
+	client.Quit()
 	return nil
 }

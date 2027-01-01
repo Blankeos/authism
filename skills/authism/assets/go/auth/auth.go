@@ -4,6 +4,7 @@
 //	settings, err := auth.ReadSettings(os.Getenv)
 //	a, err := auth.New(settings, db)
 //	defer a.Close()
+//	mux.Handle("/auth", a.Handler())
 //	mux.Handle("/auth/", a.Handler())
 //	mux.Handle("POST /api/notes", a.SameSiteOnly(a.RequireUser(notes)))
 package auth
@@ -15,14 +16,19 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
 	"runtime/debug"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 type Auth struct {
 	settings *Settings
 	db       *sql.DB
+	turn     chan struct{} // SQLite only: one transaction at a time, in the order they came
 	common   commonPasswords
 	hasher   *hasher
 	key      ed25519.PrivateKey // nil without the token add-on
@@ -45,6 +51,11 @@ func New(settings *Settings, db *sql.DB) (*Auth, error) {
 	if settings.confirm == "" {
 		return nil, errors.New("the settings must come from ReadSettings")
 	}
+	if strings.HasPrefix(settings.DatabaseURL, "file:") {
+		a.turn = make(chan struct{}, 1)
+	}
+	// Without this, Go ends the program when it writes a line and nobody reads its log any more.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	if settings.token != nil {
 		a.key = ed25519.NewKeyFromSeed(settings.token.seed)
 	}
@@ -55,7 +66,8 @@ func New(settings *Settings, db *sql.DB) (*Auth, error) {
 	}
 	a.hasher = newHasher()
 
-	for range 8 {
+	// Mail servers turn away someone who opens many connections at once.
+	for range 5 {
 		a.work.Go(a.doJobs)
 	}
 	a.work.Go(a.cleanUpHourly)
@@ -134,7 +146,7 @@ func (a *Auth) doJob(job job) {
 	report(job.what, err)
 }
 
-// Handler answers everything under /auth. Mount it at "/auth/".
+// Handler answers everything under /auth. Mount it at "/auth" and at "/auth/": Go's router tells them apart.
 func (a *Auth) Handler() http.Handler {
 	endpoints := http.NewServeMux()
 	on := func(pattern string, h handler) { endpoints.Handle(pattern, a.guard(h)) }
@@ -142,10 +154,13 @@ func (a *Auth) Handler() http.Handler {
 	endpoints.Handle("/", nothing)
 
 	on("GET /auth/methods", a.getMethods)
-	on("GET /auth/session", a.getSession)
+	on("GET /auth", a.getSession)
 	on("POST /auth/sign-up", a.postSignUp)
 	on("POST /auth/sign-up/finish", a.postSignUpFinish)
 	on("POST /auth/sign-in", a.postSignIn)
+	on("POST /auth/sign-in/code", a.postCode)
+	on("POST /auth/sign-in/code/finish", a.postCodeFinish)
+	on("POST /auth/sign-in/token", a.postAppSignIn)
 	on("POST /auth/sign-out", a.postSignOut)
 	on("POST /auth/reset-password", a.postReset)
 	on("POST /auth/reset-password/finish", a.postResetFinish)
@@ -158,11 +173,29 @@ func (a *Auth) Handler() http.Handler {
 	on("POST /auth/email", a.postEmail)
 	on("POST /auth/email/finish", a.postEmailFinish)
 	on("DELETE /auth/user", a.deleteUser)
-	on("DELETE /auth/identities/{provider}", a.deleteIdentity)
 
-	on("POST /auth/{provider}/start", a.postStart)
-	on("GET /auth/{provider}/callback", a.getCallback)
-	endpoints.Handle("POST /auth/{provider}/callback", a.answer(a.postCallback)) // checks for itself
+	on("GET /auth/sign-in/{provider}", a.leaveToSignIn)
+	on("GET /auth/sign-in/{provider}/callback", a.getCallback)
+	endpoints.Handle("POST /auth/sign-in/{provider}/callback", a.answer(a.postCallback)) // checks for itself
+	on("POST /auth/providers/{provider}", a.postProvider)
+	on("GET /auth/providers/{provider}", a.leaveToLink)
+	on("POST /auth/providers/{provider}/finish", a.postAppLink)
+	on("DELETE /auth/providers/{provider}", a.deleteProvider)
+
+	organized := func(pattern string, h handler) { on(pattern, a.organized(h)) }
+	organized("GET /auth/organizations", a.getOrganizations)
+	organized("POST /auth/organizations", a.postOrganizations)
+	organized("GET /auth/organizations/{organization}", a.getOrganization)
+	organized("POST /auth/organizations/{organization}", a.postOrganization)
+	organized("DELETE /auth/organizations/{organization}", a.deleteOrganization)
+	organized("GET /auth/organizations/{organization}/members", a.getMembers)
+	organized("POST /auth/organizations/{organization}/members/{user}", a.postMember)
+	organized("DELETE /auth/organizations/{organization}/members/{user}", a.deleteMember)
+	organized("GET /auth/organizations/{organization}/invitations", a.getInvitations)
+	organized("POST /auth/organizations/{organization}/invitations", a.postInvitations)
+	organized("DELETE /auth/organizations/{organization}/invitations/{invitation}", a.deleteInvitation)
+	organized("POST /auth/invitation", a.postInvitation)
+	organized("POST /auth/invitation/finish", a.postInvitationFinish)
 
 	if a.key != nil {
 		on("POST /auth/token", a.postToken)
@@ -177,7 +210,8 @@ func (a *Auth) Handler() http.Handler {
 	})
 }
 
-// SameSiteOnly refuses changes that another site asks for. Put it on your own endpoints too.
+// SameSiteOnly refuses changes that another site asks for, and pages that pass for a phone app. Put it on
+// your own endpoints too, also on those that change nothing.
 func (a *Auth) SameSiteOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := a.checkSite(r); err != nil {
@@ -199,12 +233,41 @@ func (a *Auth) RequireFreshUser(next http.Handler) http.Handler {
 }
 
 func (a *Auth) require(find func(http.ResponseWriter, *http.Request) (*signedIn, error), next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return a.let(next, func(w http.ResponseWriter, r *http.Request) (context.Context, error) {
 		who, err := find(w, r)
-		var user *User
-		if err == nil {
-			user, err = a.show(r.Context(), who.user)
+		if err != nil {
+			return nil, err
 		}
+		return a.withUser(r.Context(), who)
+	})
+}
+
+type organizationKey struct{}
+
+// RequireMember lets only people through who are in the organization that the path names, as in
+// "GET /api/organizations/{organization}/notes", with this role or a higher one. It asks every time, so
+// someone who is taken out is out at once. The next handler finds them with UserFrom, and what they are in
+// with OrganizationFrom.
+func (a *Auth) RequireMember(least Role, next http.Handler) http.Handler {
+	if least.rank() < 0 { // a slip in your code, found when the app starts: it would let every member in
+		panic("auth: RequireMember wants auth.Member, auth.Admin or auth.Owner")
+	}
+	return a.let(next, func(w http.ResponseWriter, r *http.Request) (context.Context, error) {
+		if !a.settings.organizations {
+			return nil, methodOff()
+		}
+		who, err := a.needMember(w, r, least)
+		if err != nil {
+			return nil, err
+		}
+		return a.withUser(context.WithValue(r.Context(), organizationKey{}, who.organization), who.signedIn)
+	})
+}
+
+// let answers with the refusal, or goes on with what check found.
+func (a *Auth) let(next http.Handler, check func(http.ResponseWriter, *http.Request) (context.Context, error)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, err := check(w, r)
 		if err != nil {
 			report("a request failed", err)
 			answerError(w, err)
@@ -212,12 +275,24 @@ func (a *Auth) require(find func(http.ResponseWriter, *http.Request) (*signedIn,
 		}
 		// The answer may carry the session cookie again. Set your own if you must, never a public one.
 		w.Header().Set("Cache-Control", "private, no-store")
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, user)))
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-// UserFrom returns who RequireUser let through, or nil without it.
+func (a *Auth) withUser(ctx context.Context, who *signedIn) (context.Context, error) {
+	user, err := a.show(ctx, who.user)
+	return context.WithValue(ctx, userKey{}, user), err
+}
+
+// UserFrom returns who RequireUser or RequireMember let through, or nil without them.
 func UserFrom(ctx context.Context) *User {
 	user, _ := ctx.Value(userKey{}).(*User)
 	return user
+}
+
+// OrganizationFrom returns the organization that RequireMember looked at, with the role this person has in
+// it, or nil without it.
+func OrganizationFrom(ctx context.Context) *Organization {
+	o, _ := ctx.Value(organizationKey{}).(*Organization)
+	return o
 }

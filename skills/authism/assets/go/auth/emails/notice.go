@@ -10,11 +10,14 @@ const (
 	AdviceContact = "contact"
 )
 
+// Password goes into Linked when there is one: whoever had the account before may know it.
+const Password = "A password"
+
 type NoticeProps struct {
 	// What happened, in one sentence of your own. Never anything a person typed.
 	What   string `json:"what" example:"Your password was changed."`
 	Advice string `json:"advice" default:"reset"`
-	// Other ways into the account that a reset left as they were.
+	// Other ways into the account that are still there.
 	Linked string `json:"linked" example:"Google"`
 	App    string `json:"app" example:"https://app.example.com"`
 }
@@ -39,7 +42,11 @@ func (props NoticeProps) paragraphs() []string {
 	}[props.Advice]
 	said := []string{props.What, "If this was you, there is nothing to do. " + advice}
 	if props.Linked != "" {
-		said = append(said, props.Linked+" can still open this account. If you don't know that link, sign in and unlink it.")
+		rid := "sign in and unlink it"
+		if strings.Contains(props.Linked, Password) {
+			rid = "reset the password, sign in and unlink the rest"
+		}
+		said = append(said, props.Linked+" can still open this account. If one of these isn't yours, "+rid+".")
 	}
 	return said
 }
