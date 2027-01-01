@@ -9,7 +9,9 @@ Two levels, as files you run. A level only adds tables, so moving up is one more
 
 Same names, columns and meaning in every language. Your own columns go in your own tables, keyed by `auth_user.id` or `auth_organization.id`. A new level is made only for a feature that needs tables of its own. Passkeys and two-step sign-in would be such additions later. Neither is there now.
 
-## Level 1: sign-in
+## Tables
+
+### 1. Sign-in
 
 | Table | One row is |
 |---|---|
@@ -25,7 +27,7 @@ Same names, columns and meaning in every language. Your own columns go in your o
 - `auth_user.email` is unique, and `NULL` for someone whose provider proved none. An account always has an email or an `auth_account` row. One that only ever used codes has just the email.
 - `auth_token.user_id` becomes `NULL` when the user is deleted. *Why the link stays: [someone may delete the account to kill it](../references/unconfirmed.md#what-proves-it).*
 
-## Level 2: organizations
+### 2. Organizations
 
 On with `AUTH_ORGANIZATIONS=on`, once the file has run. What the roles may do is in [Organizations](../references/organizations.md).
 

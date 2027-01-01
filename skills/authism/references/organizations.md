@@ -1,6 +1,6 @@
 # Organizations
 
-Set `AUTH_ORGANIZATIONS=on` and run [the second file](../references/schema.md#level-2-organizations). While it is off, every endpoint here answers `404 method_off`, and nothing touches its tables. **Once people use it, leave it on:** an account deleted while it is off can leave an organization that nobody owns. Its members can still leave it.
+Set `AUTH_ORGANIZATIONS=on` and run [the second file](../references/schema.md#2-organizations). While it is off, every endpoint here answers `404 method_off`, and nothing touches its tables. **Once people use it, leave it on:** an account deleted while it is off can leave an organization that nobody owns. Its members can still leave it.
 
 ## Which one
 

@@ -110,3 +110,8 @@ article:has(.cake) div:has(> button.w-\[110px\]) {
 .prose .table-scroll td:first-child strong {
   white-space: nowrap;
 }
+
+/* Where links to one tab land: above its heading, clear of the bars at the top. */
+.landing span {
+  scroll-margin-top: 96px;
+}

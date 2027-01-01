@@ -123,8 +123,14 @@ const pointers = (text: string) => text
   .replace(/\bdocs\/spec\b/g, "references/spec.md")
 
 const out: Record<string, string> = {}
+/** Tabs are for the site. An agent gets a heading for each, and all that is in them. */
+const withoutTabs = (text: string) => text
+  .replace(/^<div class="landing">(?:<span id="[^"]+" \/>)+<\/div>\n\n/gm, "")
+  .replace(/^<Tabs .*>\n|^<\/Tab>\n|^<\/Tabs>\n\n/gm, "")
+  .replace(/^<Tab value="([^"]+)">$/gm, "### $1")
+
 for (const page of references) {
-  const text = links(page.body, `docs/${page.source}`, "../")
+  const text = links(withoutTabs(page.body), `docs/${page.source}`, "../")
   out[`${skill}/references/${page.name}`] = `# ${page.title}\n\n${text}\n`
 }
 for (const [from, copies] of Object.entries(DATA)) for (const to of copies) out[to] = out[`${skill}/assets/${to}`] = read(from)
