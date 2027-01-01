@@ -346,6 +346,7 @@ pub async fn accept(Fields(typed): Fields<Token>, person: SignedIn, visit: Visit
     let accepted = organizations::accept(&visit, &person, &typed.token.0).await;
     if let (Err(Refusal::ConfirmEmail), Some(email)) = (&accepted, &person.user.email) {
         visit.auth().mail_confirm(&visit.address(), email, person.user.id).await;
+        visit.auth().need_mail().map_err(|_| Refusal::ConfirmEmailWithoutMail)?;
     }
     Ok(shown(&accepted?))
 }

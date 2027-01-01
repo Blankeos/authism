@@ -25,6 +25,8 @@ pub enum Refusal {
     CrossSite,
     SignInAgain,
     ConfirmEmail,
+    /// The same while mail is off, so no link is on its way.
+    ConfirmEmailWithoutMail,
     NotAllowed,
     OtherEmail,
     NotFound,
@@ -58,7 +60,8 @@ impl Refusal {
             InvalidCredentials => (401, "invalid_credentials", "That email and password don't match."),
             CrossSite => (403, "cross_site", "That request came from another site."),
             SignInAgain => (403, "sign_in_again", "Sign in again to do this."),
-            ConfirmEmail => (403, "confirm_email", "Confirm your email first. We just sent you a link."),
+            ConfirmEmail => (403, "confirm_email", "Confirm your email first. We sent you a link."),
+            ConfirmEmailWithoutMail => (403, "confirm_email", "Your email has to be confirmed first."),
             NotAllowed => (403, "not_allowed", "Your role there doesn't let you do this."),
             OtherEmail => (403, "other_email", "This invitation is for another email. Sign in with that one."),
             NotFound => (404, "not_found", "There is nothing here."),
