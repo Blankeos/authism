@@ -1,6 +1,7 @@
 // Level 2: who belongs to which organization, and what their role lets them do.
 import { type Role, type Tables, type Tx, db, now } from "./db"
 import { type Ctx, Refusal } from "./http"
+import { confirmFirst } from "./routes-email"
 import { hashSecret } from "./secrets"
 import { type Current, holdUser, mustBeFresh, needUser } from "./sessions"
 
@@ -140,7 +141,7 @@ export async function accept(current: Current, token: string) {
     const organization = await holdOrganization(tx, found.organization_id)
     // The address as it is now that we hold the row. Refusing leaves the invitation to whom it is for.
     if (user.email !== found.email) throw new Refusal(403, "other_email", "This invitation is for another email address. Sign in with that one.")
-    if (user.email_confirmed_at === null) throw new Refusal(403, "confirm_email", "Confirm your email first. We sent you a link.")
+    if (user.email_confirmed_at === null) throw confirmFirst()
     const invitation = await tx
       .deleteFrom("auth_invitation").where("token_hash", "=", hashSecret(token)).where("expires_at", ">", now()).returningAll()
       .executeTakeFirst()
