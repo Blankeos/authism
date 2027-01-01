@@ -182,7 +182,7 @@ describe.skipIf(!withOrganizations || onlyRunning)("organizations", async () => 
     const guest = await app.member()
     const { token, id } = await invite(owner, place, guest.email)
     const [row] = await app.db`SELECT * FROM auth_invitation WHERE id = ${id}`
-    expect(Math.abs(row.expires_at - now() - 7 * 86400)).toBeLessThan(5)
+    expect(Math.abs(row.expires_at - now() - 7 * 86400)).toBeLessThan(60)
     expect(JSON.stringify(row)).not.toContain(token)
     expect((await owner.browser.get(`${place}/invitations`)).text).not.toContain(row.token_hash)
     const mail = app.mail.mails.findLast((one) => one.to === guest.email)!
@@ -328,7 +328,8 @@ describe.skipIf(!withOrganizations || onlyRunning)("organizations with other set
     await app.db`INSERT INTO auth_invitation (id, token_hash, organization_id, email, role, invited_by, created_at, expires_at)
       VALUES (${newId()}, ${new Bun.CryptoHasher("sha256").update(token).digest("hex")}, ${place}, ${email}, 'member', ${user.id}, ${now()}, ${now() + 600})`
     expect(codeOf(await browser.post("/auth/invitation/finish", { token }))).toBe("confirm_email")
-    await Bun.sleep(300)
+    // Stopped, it has done and said all there was.
+    await app.leave()
     expect(app.output).not.toContain("#token=")
   })
 

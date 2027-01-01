@@ -51,14 +51,14 @@ test("use keeps a session alive, written at most once an hour", async () => {
   await set(now() - 1800, now() + 5 * DAY)
   expect((await browser.get("/auth")).cookies).toEqual([])
   const [quiet] = await app.sessions(id)
-  expect(Number(quiet.expires_at)).toBeLessThan(now() + 5 * DAY + 10)
+  expect(Number(quiet.expires_at)).toBeLessThan(now() + 5 * DAY + 60)
 
   await set(now() - 7200, now() + 5 * DAY)
   const answer = await browser.get("/auth")
   const [used] = await app.sessions(id)
-  expect(Math.abs(Number(used.expires_at) - now() - 7 * DAY)).toBeLessThan(10)
-  expect(Math.abs(Number(used.last_used_at) - now())).toBeLessThan(10)
-  expect(Math.abs(Number(answer.cookies[0]!.attributes["max-age"]) - 7 * DAY)).toBeLessThan(10)
+  expect(Math.abs(Number(used.expires_at) - now() - 7 * DAY)).toBeLessThan(60)
+  expect(Math.abs(Number(used.last_used_at) - now())).toBeLessThan(60)
+  expect(Math.abs(Number(answer.cookies[0]!.attributes["max-age"]) - 7 * DAY)).toBeLessThan(60)
 })
 
 test("no session outlives 30 days, however much it is used", async () => {

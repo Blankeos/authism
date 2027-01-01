@@ -112,11 +112,8 @@ describe.skipIf(onlyRunning)("settings", () => {
     const browser = app.browser()
     expect((await browser.get("/auth/methods")).body).toMatchObject({ confirm_email: true, mail: true })
     await browser.post("/auth/sign-up", { email: newEmail() })
-    let link = null
-    for (let i = 0; i < 200 && !link; i++) {
-      await Bun.sleep(10)
-      link = linkIn({ to: "", subject: "", raw: "", html: "", text: app.output })
-    }
+    await app.said("#token=")
+    const link = linkIn({ to: "", subject: "", raw: "", html: "", text: app.output })
     expect((await browser.post("/auth/sign-up/finish", { token: link!.token, password: PASSWORD })).status).toBe(200)
   })
 })

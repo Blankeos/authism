@@ -36,6 +36,16 @@ export const OTHER_PASSWORD = "seven green umbrellas"
 export const DAY = 86400
 export const now = () => Math.floor(Date.now() / 1000)
 
+/** Looks again until there is something, or the time is up. A fixed wait is too short on a busy machine. */
+export async function until<T>(look: () => T | Promise<T>, ms = 10_000): Promise<T> {
+  const end = Date.now() + ms
+  for (;;) {
+    const found = await look()
+    if (found || Date.now() > end) return found
+    await Bun.sleep(10)
+  }
+}
+
 let count = Date.now() % 1e9
 /** A new address each time, so tests never meet. */
 export const newEmail = (name = "ana") => `${name}.${(count++).toString(36)}@example.com`
@@ -90,6 +100,7 @@ export class App {
   private env: Env = {}
   private process?: Bun.Subprocess<"ignore", "pipe", "pipe">
   private logs: ReadableStreamDefaultReader<Uint8Array>[] = []
+  private read: Promise<unknown> = Promise.resolve()
 
   constructor(
     private tables: SQL | undefined,
@@ -119,13 +130,28 @@ export class App {
     })
     running.add(this.process.pid)
     this.logs = [this.process.stdout, this.process.stderr].map((stream) => stream.getReader())
-    for (const log of this.logs) void this.collect(log)
+    this.read = Promise.all(this.logs.map((log) => this.collect(log)))
     return this.process
   }
 
   private async collect(log: ReadableStreamDefaultReader<Uint8Array>) {
     const decoder = new TextDecoder()
     for (let part = await log.read(); !part.done; part = await log.read()) this.printed += decoder.decode(part.value, { stream: true })
+  }
+
+  /** Its last words may still be on their way when it has ended. Something it started may hold the line, so not for ever. */
+  private lastWords() {
+    return Promise.race([this.read, Bun.sleep(5000)])
+  }
+
+  /** Waits for a whole line with this in it, printed after the first `since` characters. An answer may be here before it. */
+  async said(words: string, since = 0) {
+    const line = () => {
+      const text = this.output.slice(since)
+      const at = text.indexOf(words)
+      return at >= 0 && text.includes("\n", at)
+    }
+    if (!(await until(line))) throw new Error(`It never printed ${words ? `"${words}"` : "anything"}`)
   }
 
   /** Nobody reads what it prints any more, as when the program that kept its log ended. */
@@ -139,7 +165,10 @@ export class App {
     const { path } = translate("GET", AUTHISM ? "/auth/methods" : "/auth")
     let last = "nothing"
     while (Date.now() < deadline) {
-      if (this.process && this.process.exitCode !== null) throw new Stop(`The app stopped by itself:\n${this.output.slice(-3000)}`)
+      if (this.process && this.process.exitCode !== null) {
+        await this.lastWords()
+        throw new Stop(`The app stopped by itself:\n${this.output.slice(-3000)}`)
+      }
       const status = await fetch(this.base + path, { redirect: "manual" }).then((res) => res.status, () => 0)
       if (anything ? status : AUTHISM ? status === 200 : status && status < 500 && status !== 404) return this
       if (status) last = String(status)
@@ -154,8 +183,8 @@ export class App {
   }
 
   /** Whatever must never turn up in the server's output. */
-  secret(value: string) {
-    if (value.length >= 20) this.secrets.add(value)
+  secret(value: string, least = 20) {
+    if (value.length >= least) this.secrets.add(value)
   }
 
   leaked() {
@@ -173,7 +202,8 @@ export class App {
   /** Asks it to stop, as a new version taking its place does, and waits until it has. */
   async leave() {
     this.process?.kill("SIGTERM")
-    return this.process?.exited
+    await this.process?.exited
+    await this.lastWords()
   }
 
   /** The same database, started again with other settings. */
@@ -187,6 +217,7 @@ export class App {
     if (!this.process) return
     kill(this.process.pid)
     await this.process.exited
+    await this.lastWords()
   }
 
   async stop() {
@@ -227,15 +258,22 @@ export class App {
   }
 
   /** Asks while a change to the same rows is under way: whoever asks sees the rows as they were, then waits. */
-  async during<T>(change: (tx: SQL) => Promise<unknown>, ask: () => Promise<T>) {
+  async during<T>(change: (tx: SQL) => Promise<unknown>, ask: () => Promise<T>, come = () => this.waiting()) {
     let asked: Promise<T>
     await this.db.begin(async (tx) => {
       await change(tx)
       asked = ask()
       asked.catch(() => {})
-      await Bun.sleep(200)
+      // SQLite doesn't say who waits.
+      await (this.db.options.adapter === "sqlite" ? Bun.sleep(200) : until(come, 5000))
     })
     return asked!
+  }
+
+  /** Whether so many of its questions to PostgreSQL wait for somebody else's change. */
+  async waiting(many = 1) {
+    const [{ n }] = await this.db`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`
+    return Number(n) >= many
   }
 
   /** Every value in every table, to look for things that should not be there. */
@@ -274,6 +312,13 @@ export class App {
     if (asked.status !== 200) throw new Error(`The code was refused: ${asked.status} ${asked.text}`)
     const mail = await this.mail.wait(email.trim().toLowerCase(), since, (mail) => codeIn(mail) !== null)
     return codeIn(mail)!
+  }
+
+  /** Whether nothing came to this address. A mail that is asked for now arrives after one that was on its way. */
+  async noMail(to: string, since = 0) {
+    await this.code(this.browser(), newEmail("later"))
+    await Bun.sleep(100)
+    return !this.mail.mails.slice(since).some((mail) => mail.to === to)
   }
 
   /** Goes through a provider as `person`, and returns the callback's answer. */
@@ -556,8 +601,8 @@ export async function startApp(changes: Env = {}): Promise<App> {
   const app = await open(changes)
   if (RUNNING) return app
   afterAll(async () => {
-    const leaked = AUTHISM ? app.leaked() : []
     await app.stop()
+    const leaked = AUTHISM ? app.leaked() : []
     if (leaked.length) throw new Error(`The server printed ${leaked.length} secret(s) it should keep to itself`)
   })
   return app
@@ -597,9 +642,8 @@ export async function tryToStart(changes: Env) {
   const { app, env } = await prepare(changes)
   const process = app.run({ ...env, ...changes })
   const code = await Promise.race([process.exited, app.ready().then(() => null, () => process.exited)])
-  const output = app.output
   await app.stop()
-  return { code, output }
+  return { code, output: app.output }
 }
 
 const FIXED = { mail: 4802, providers: 4801 }

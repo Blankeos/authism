@@ -1,5 +1,6 @@
 import { describe, expect, test } from "../lib/check"
 import { type Answer, APP_LINK, APP_SCHEME, NO_PROVIDERS, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, onlyRunning, startApp, tryToStart } from "../lib/harness"
+import { codeIn } from "../lib/mail"
 import { ANY, ONE, TWO, called, need } from "../lib/providers"
 
 const app = await startApp()
@@ -163,8 +164,8 @@ describe("an app's own requests", () => {
     const third = app.phone()
     since = app.mail.mails.length
     const { request } = (await third.post("/auth/sign-in/code", { email })).body
-    const mail = await app.mail.wait(email, since)
-    const code = /\b\d{4} ?\d{4}\b/.exec(mail.text)![0]
+    // The notice about the new password may come late.
+    const code = codeIn(await app.mail.wait(email, since, (mail) => codeIn(mail) !== null))!
     app.secret(request)
     expect(codeOf(await third.post("/auth/sign-in/code/finish", { code }))).toBe("invalid_request")
     expect(codeOf(await third.post("/auth/sign-in/code/finish", { code, request: crypto.randomUUID() }))).toBe("invalid_code")

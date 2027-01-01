@@ -8,6 +8,8 @@ export class MailServer {
   port = 0
   /** Wait this long before answering a connection and before taking a mail, to see whether anyone is made to wait for it. */
   delay = 0
+  /** Or until this is over, however long it takes, also on a connection that is open already. */
+  held?: Promise<void>
   /** More connections than this at once are turned away, as real mail servers do. */
   most = Infinity
   /** After this many mails on one connection it wants a new one, and says so with `full`. */
@@ -41,6 +43,7 @@ export class MailServer {
   private async talk(socket: net.Socket) {
     socket.on("error", () => {})
     if (this.delay) await Bun.sleep(this.delay)
+    if (this.held) await this.held
     const say = (line: string) => socket.write(`${line}\r\n`)
     let buffer = ""
     let to: string[] = []
@@ -63,7 +66,8 @@ export class MailServer {
             this.onMail(mail)
           }
           to = []
-          if (this.delay) setTimeout(() => say("250 kept"), this.delay)
+          if (this.held) void this.held.then(() => say("250 kept"))
+          else if (this.delay) setTimeout(() => say("250 kept"), this.delay)
           else say("250 kept")
           continue
         }
@@ -118,18 +122,13 @@ export class MailServer {
 
   /** The newest mail to this address that arrived after `since`, waiting a little for it. */
   async wait(to: string, since = 0, which = (_: Mail) => true): Promise<Mail> {
-    const deadline = Date.now() + 5000
+    const deadline = Date.now() + 10_000
     while (Date.now() < deadline) {
       const mail = this.mails.slice(since).findLast((m) => m.to === to && which(m))
       if (mail) return mail
       await Bun.sleep(10)
     }
-    throw new Error(`No such mail to ${to} within 5 seconds`)
-  }
-
-  async none(to: string, since = 0) {
-    await Bun.sleep(400)
-    return !this.mails.slice(since).some((m) => m.to === to)
+    throw new Error(`No such mail to ${to} within 10 seconds`)
   }
 }
 

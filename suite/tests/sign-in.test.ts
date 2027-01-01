@@ -1,5 +1,5 @@
 import { expect, test } from "../lib/check"
-import { OTHER_PASSWORD, PASSWORD, newEmail, newId, startApp } from "../lib/harness"
+import { OTHER_PASSWORD, PASSWORD, newEmail, newId, startApp, until } from "../lib/harness"
 import { ANY, PROVIDERS } from "../lib/providers"
 
 const app = await startApp()
@@ -50,7 +50,7 @@ test("a hash made with other settings still works, and is made again", async () 
     const answers = await Promise.all([app.browser().signIn(email), app.browser().signIn(email)])
     expect(answers.map((a) => a.status)).toEqual([200, 200])
     const stored = async () => (await app.db`SELECT password_hash FROM auth_account WHERE provider = 'password' AND user_id = ${id}`)[0].password_hash as string
-    for (let i = 0; i < 150 && (await stored()) === old; i++) await Bun.sleep(20)
+    await until(async () => (await stored()) !== old)
     expect(await stored()).not.toContain(`m=${memoryCost},`)
     expect((await app.browser().signIn(email)).status).toBe(200)
   }

@@ -1,6 +1,6 @@
 import { expect, test } from "../lib/check"
 import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, startApp } from "../lib/harness"
-import { ANY, PROVIDERS } from "../lib/providers"
+import { ANY, PROVIDERS, called } from "../lib/providers"
 
 const app = await startApp()
 
@@ -91,6 +91,8 @@ test("deleting an account leaves nothing behind", async () => {
   if (ANY in PROVIDERS) {
     await app.through(browser, ANY, { id: newId(), email }, { link: true })
     await browser.leave(ANY, { link: true })
+    // The notice about that, so that it isn't taken for the last one.
+    await app.mail.wait(email, 0, (mail) => mail.text.includes(called(ANY)))
   }
   await app.link(app.browser(), "/auth/reset-password", email)
   const token = browser.token!

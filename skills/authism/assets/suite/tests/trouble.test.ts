@@ -1,5 +1,5 @@
 import { expect, test } from "../lib/check"
-import { OTHER_PASSWORD, newEmail, newId, onlyRunning, startApp } from "../lib/harness"
+import { OTHER_PASSWORD, newEmail, newId, onlyRunning, startApp, until } from "../lib/harness"
 import { ANY, need } from "../lib/providers"
 import { MailServer } from "../lib/mail"
 
@@ -34,9 +34,7 @@ test("a mail server that says no is in the log, but not whom it said no to", asy
   app.mail.unknown = email
   const before = app.output.length
   await app.browser().post("/auth/reset-password", { email })
-  for (let i = 0; i < 200 && app.output.length === before; i++) await Bun.sleep(20)
-  app.mail.unknown = ""
-  expect(app.output.slice(before)).toContain("550")
+  await app.said("550", before).finally(() => (app.mail.unknown = ""))
   expect(app.output).not.toContain(email)
 })
 
@@ -77,7 +75,7 @@ test("a mail server that is too busy for a moment gets the mail a moment later",
   setTimeout(() => (fresh.mail.most = Infinity), 600)
   await fresh.browser().post("/auth/sign-up", { email })
   await fresh.mail.wait(email)
-  expect(await fresh.mail.none(email, fresh.mail.mails.length)).toBe(true)
+  expect(await fresh.noMail(email, fresh.mail.mails.length)).toBe(true)
 })
 
 test.skipIf(onlyRunning)("a mail server may be an IPv6 address, written as in a web address", async () => {
@@ -114,7 +112,7 @@ test("whoever hangs up leaves nothing half done", async () => {
     }
     return found
   }
-  for (const deadline = Date.now() + 5000; Date.now() < deadline && (await halves()).length; ) await Bun.sleep(100)
+  await until(async () => !(await halves()).length)
   await Bun.sleep(500)
   expect(await halves()).toEqual([])
 })

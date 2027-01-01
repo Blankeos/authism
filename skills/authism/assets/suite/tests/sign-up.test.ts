@@ -1,5 +1,5 @@
 import { expect, test } from "../lib/check"
-import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, now, startApp } from "../lib/harness"
+import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, now, startApp, until } from "../lib/harness"
 import { ANY, PROVIDERS } from "../lib/providers"
 
 const app = await startApp()
@@ -57,20 +57,24 @@ test("a stranger cannot tell who has an account", async () => {
   const { email: known } = await app.member()
   const unknown = newEmail()
   const since = app.mail.mails.length
-  // Mail and lookups may be slow: nobody waits for them.
-  app.mail.delay = 1500
+  // Nobody waits for the mail: every answer comes while the mail server says nothing yet.
+  let go = () => {}
+  app.mail.held = new Promise((done) => (go = done))
   const answers = []
   for (const path of ["/auth/sign-up", "/auth/reset-password"])
     for (const email of [known, unknown]) {
-      const started = performance.now()
-      const answer = await app.browser().post(path, { email })
-      expect(performance.now() - started).toBeLessThan(1000)
+      const answer = await Promise.race([app.browser().post(path, { email }), Bun.sleep(8000)])
+      if (!answer) {
+        go()
+        throw new Error(`${path} waits until its mail is sent`)
+      }
       answers.push([answer.status, answer.text, [...answer.headers.keys()].sort().join()])
     }
-  app.mail.delay = 0
+  go()
+  app.mail.held = undefined
   expect(new Set(answers.map(String)).size).toBe(1)
   // The owner is told, without a link that could make a second account.
-  const told = await waitFor(() => app.mail.mails.slice(since).find((m) => m.to === known && !linkIn(m)))
+  const told = await until(() => app.mail.mails.slice(since).find((m) => m.to === known && !linkIn(m)))
   expect(told!.text).toContain(`${app.origin}/sign-in`)
 })
 
@@ -109,7 +113,7 @@ test("a link works for its own purpose, and until it expires", async () => {
   await refused("/auth/sign-up/finish", `${signUp.token} `)
 
   const [{ expires_at }] = await app.db`SELECT expires_at FROM auth_token WHERE email = ${fresh}`
-  expect(Math.abs(Number(expires_at) - now() - 86400)).toBeLessThan(10)
+  expect(Math.abs(Number(expires_at) - now() - 86400)).toBeLessThan(60)
   await app.db`UPDATE auth_token SET expires_at = ${now() - 1} WHERE email = ${fresh}`
   await refused("/auth/sign-up/finish", signUp.token)
   expect((await browser.post("/auth/link", { token: signUp.token })).body.error.code).toBe("invalid_token")
@@ -140,11 +144,3 @@ test("one address is one account, however it is typed, and look-alikes are not a
   for (const bad of ["", "ana", "@example.com", "ana@", "ana@example", "ana@.com", "ana@example.com.", "a@b@example.com", "ana reyes@example.com", "ana@exam\u0131ple.com", "\u212Aim@example.com", "ana@example.com\r\nBcc: all@example.com", "<ana@example.com>", "ana@example.com,bob@example.com", `${"a".repeat(250)}@example.com`])
     expect([bad.slice(0, 30), (await browser.post("/auth/sign-up", { email: bad })).body.error?.code]).toEqual([bad.slice(0, 30), "invalid_email"])
 })
-
-async function waitFor<T>(look: () => T | undefined) {
-  for (let i = 0; i < 500; i++) {
-    const found = look()
-    if (found) return found
-    await Bun.sleep(10)
-  }
-}

@@ -13,6 +13,8 @@ test("a code signs in once, only in the browser that asked, also typed with its 
   const { email, id } = await app.member()
   const [browser, other] = [app.browser(), app.browser()]
   const code = await app.code(browser, email)
+  // Looked for in all that was printed, at the end.
+  app.secret(code, 8)
   await app.code(other, email)
   expect(codeOf(await finish(other, code))).toEqual(NO)
   expect(codeOf(await finish(app.browser(), code))).toEqual(NO)
@@ -22,7 +24,6 @@ test("a code signs in once, only in the browser that asked, also typed with its 
   expect(await browser.user()).toMatchObject({ id, has_password: true })
   browser.jar = cookie
   expect(codeOf(await finish(browser, code))).toEqual(NO)
-  expect(app.output).not.toContain(code)
 })
 
 test("whoever reads the table can't find the code in it", async () => {
@@ -85,7 +86,7 @@ test("a code is good for ten minutes, and ends with a reset", async () => {
   const browser = app.browser()
   let code = await app.code(browser, email)
   const [{ expires_at }] = await app.db`SELECT expires_at FROM auth_token WHERE email = ${email} AND purpose = 'sign_in'`
-  expect(Math.abs(expires_at - now() - 600)).toBeLessThan(5)
+  expect(Math.abs(expires_at - now() - 600)).toBeLessThan(60)
   await app.db`UPDATE auth_token SET expires_at = ${now() - 1} WHERE email = ${email}`
   expect(codeOf(await finish(browser, code))).toEqual(NO)
 

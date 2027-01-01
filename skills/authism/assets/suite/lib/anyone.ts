@@ -94,6 +94,8 @@ export async function resetMail(app: App, email: string, since: number, ms = 800
   return maybe ?? (greets ? waitFor(app, email, since, (mail) => like(mail) > 0, 0) : undefined)
 }
 
+/** Whether someone can be in without a mail, once we know. */
+let needsMail: boolean | undefined
 /** Tries to sign up, through the mail if the app wants that. `is` is null when it didn't work. */
 export async function trySignUp(app: App, email = newEmail(), password = PASSWORD, browser = app.browser()) {
   const since = app.mail.mails.length
@@ -103,13 +105,14 @@ export async function trySignUp(app: App, email = newEmail(), password = PASSWOR
   let last = answer
   let is = AUTHISM ? null : await who(app, browser, [email])
   if (!is && answer.status < 400) {
-    // Only an app with one step in all is quick to say that no mail is coming.
-    const mail = await waitFor(app, email, since, (one) => linkIn(one) !== null, twoSteps ? 2500 : 600)
+    // Waits long for the first one, as a busy machine is slow. An app that did without a mail before gets less.
+    const mail = await waitFor(app, email, since, (one) => AUTHISM || linkIn(one) !== null, needsMail === false ? 600 : 5000)
     const link = mail && linkIn(mail)
     if (link && twoSteps) last = await browser.post("/auth/sign-up/finish", { token: link.token, password, ...(wants("name", "/sign-up/finish") && { name: "Ana Cole" }) })
     else if (link) last = await browser.visit(link.page)
     is = await who(app, browser, [email])
     if (!is && !AUTHISM) ({ is, answer: last } = await signIn(app, email, password, browser))
+    if (is) needsMail ??= Boolean(link)
   }
   return { email, password, browser, is, answer, last }
 }

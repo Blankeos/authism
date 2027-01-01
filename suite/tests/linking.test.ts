@@ -1,5 +1,5 @@
 import { describe, expect, test } from "../lib/check"
-import { type Answer, OTHER_PASSWORD, PASSWORD, newEmail, linkIn, newId, onlyRunning, startApp, onSqlite } from "../lib/harness"
+import { type Answer, OTHER_PASSWORD, PASSWORD, newEmail, linkIn, newId, onlyRunning, startApp, onSqlite, until } from "../lib/harness"
 import { ANY, ONE, PROVIDERS, SURE, called, moved, need } from "../lib/providers"
 
 const app = await startApp()
@@ -152,11 +152,13 @@ describe("an email that has an account already", () => {
     await app.through(browser, ONE, { id: newId(), email: null }, { link: true })
     const same = app.browser()
     same.jar = new Map(browser.jar)
+    const sqlite = app.db.options.adapter === "sqlite"
+    let left = false
     const both = await app.during((tx) => tx`UPDATE auth_account SET created_at = created_at WHERE user_id = ${id}`, async () => {
       const unlinked = browser.delete(`/auth/providers/${ONE}`)
-      await Bun.sleep(80)
-      return Promise.all([unlinked, same.post("/auth/sign-out")])
-    })
+      await (sqlite ? Bun.sleep(80) : until(() => app.waiting(), 5000))
+      return Promise.all([unlinked, same.post("/auth/sign-out").finally(() => (left = true))])
+    }, async () => left || app.waiting(2))
     const [unlink, out] = both.map((one) => one.status)
     expect(out).toBe(200)
     // The other way round, whoever unlinks is signed out by then.
@@ -164,10 +166,11 @@ describe("an email that has an account already", () => {
     expect(await identities(id)).toHaveLength(unlink === 200 ? 0 : 1)
     // The unlink gave it another token meanwhile. Whoever pressed "sign out" is out all the same. On SQLite a
     // server may not read the second request before the first is done, and then its cookie was replaced already.
-    if (app.db.options.adapter !== "sqlite") expect(await app.sessions(id)).toHaveLength(0)
+    if (!sqlite) expect(await app.sessions(id)).toHaveLength(0)
   })
 
   test("a link to another email, asked for during a reset, does not outlive it", async () => {
+    const late: string[] = []
     for (let i = 0; i < 30; i++) {
       const { email, browser } = await app.member()
       const { token } = await app.link(app.browser(), "/auth/reset-password", email)
@@ -176,10 +179,11 @@ describe("an email that has an account already", () => {
       const theirs = newEmail("theirs")
       const asked = await browser.post("/auth/email", { email: theirs })
       expect((await reset).status).toBe(200)
-      if (asked.status !== 200) continue
-      await Bun.sleep(50)
-      expect(await app.db`SELECT email FROM auth_token WHERE email = ${theirs}`).toHaveLength(0)
+      if (asked.status === 200) late.push(theirs)
     }
+    // The link is made after the answer. All of them are by the time a later mail is here.
+    await app.noMail("")
+    for (const theirs of late) expect(await app.db`SELECT email FROM auth_token WHERE email = ${theirs}`).toHaveLength(0)
   })
 
   test("deleting the account and coming back does not end the owner's link", async () => {
@@ -345,7 +349,7 @@ describe("an email that has an account already", () => {
     const { token } = await own.link(browser, "/auth/reset-password", email)
     const since = own.mail.mails.length
     await browser.post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
-    expect((await own.mail.wait(email, since)).text).toContain("\nDiscord can still open this account")
+    await own.mail.wait(email, since, (mail) => mail.text.includes("\nDiscord can still open this account"))
     // They can still be seen, and taken out.
     expect((await browser.signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual(["discord", "github", "gitlab"])
     expect((await browser.delete("/auth/providers/github")).status).toBe(200)
@@ -503,12 +507,7 @@ test.skipIf(onSqlite)("a link removed while its provider is coming back opens no
   await app.db.begin(async (tx) => {
     await tx`UPDATE auth_user SET updated_at = updated_at WHERE id = ${id}`
     coming = other.visit(url)
-    for (let i = 0; ; i++) {
-      const [{ n }] = await app.db`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`
-      if (Number(n) > 0) break
-      if (i === 300) throw new Error("The callback does not update the user's row first")
-      await Bun.sleep(10)
-    }
+    if (!(await until(() => app.waiting()))) throw new Error("The callback does not update the user's row first")
     await tx`DELETE FROM auth_account WHERE provider <> 'password' AND user_id = ${id}`
   })
   expect(new URL((await coming).headers.get("location")!).searchParams.get("error")).toBe("sign_in_failed")

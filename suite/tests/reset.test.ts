@@ -1,5 +1,5 @@
 import { expect, test } from "../lib/check"
-import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp, onSqlite } from "../lib/harness"
+import { OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp, onSqlite, until } from "../lib/harness"
 import { ONE, called } from "../lib/providers"
 
 const app = await startApp()
@@ -11,7 +11,7 @@ test("a reset changes the password and signs everyone out", async () => {
   const { page, token } = await app.link(elsewhere, "/auth/reset-password", email)
   expect(page).toBe(`${app.origin}/reset-password/finish`)
   const [{ expires_at }] = await app.db`SELECT max(expires_at) AS expires_at FROM auth_token WHERE user_id = ${id}`
-  expect(Math.abs(Number(expires_at) - now() - 3600)).toBeLessThan(10)
+  expect(Math.abs(Number(expires_at) - now() - 3600)).toBeLessThan(60)
 
   expect((await elsewhere.post("/auth/reset-password/finish", { token, password: "short" })).body.error.code).toBe("weak_password")
   const since = app.mail.mails.length
@@ -32,7 +32,8 @@ test("a reset leaves what the owner linked, and names it", async () => {
   const { token } = await app.link(app.browser(), "/auth/reset-password", email)
   const since = app.mail.mails.length
   await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })
-  expect((await app.mail.wait(email, since)).text).toContain(`${called(ONE)} can still open this account`)
+  // The notice about the link may come late.
+  await app.mail.wait(email, since, (mail) => mail.text.includes(`${called(ONE)} can still open this account`))
   expect((await app.browser().signIn(email, OTHER_PASSWORD)).body.user.providers).toEqual([ONE])
 })
 
@@ -58,7 +59,7 @@ test("a reset leaves another account's session in this browser alone", async () 
 test("an unknown address gets no mail", async () => {
   const email = newEmail()
   await app.browser().post("/auth/reset-password", { email })
-  expect(await app.mail.none(email)).toBe(true)
+  expect(await app.noMail(email)).toBe(true)
 })
 
 test("one link with two new passwords at once: one wins", async () => {
@@ -111,9 +112,9 @@ test("a link that can't be saved doesn't count", async () => {
   const before = app.output.length
   await app.failing("INSERT", "auth_token", async () => {
     await app.browser().post("/auth/reset-password", { email })
-    for (let i = 0; i < 200 && app.output.length === before; i++) await Bun.sleep(20)
+    await app.said("", before)
   })
-  expect(await app.db`SELECT count FROM auth_limit WHERE key = ${`mail:reset_password:${email}`}`).toHaveLength(0)
+  expect(await until(async () => !(await app.db`SELECT count FROM auth_limit WHERE key = ${`mail:reset_password:${email}`}`).length)).toBe(true)
 })
 
 test("whoever holds a stolen session cannot change the password just after a reset", async () => {

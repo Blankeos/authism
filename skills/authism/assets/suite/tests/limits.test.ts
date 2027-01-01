@@ -1,5 +1,5 @@
 import { expect, test } from "../lib/check"
-import { DAY, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp } from "../lib/harness"
+import { DAY, OTHER_PASSWORD, PASSWORD, linkIn, newEmail, newId, now, startApp, until } from "../lib/harness"
 import { ANY, ONE, PROVIDERS } from "../lib/providers"
 
 const app = await startApp()
@@ -136,10 +136,12 @@ test("choosing passwords is slow work for the server, so it is counted", async (
   }
 })
 
-/** How many mails with this in them have come to an address since. */
-const came = async (email: string, words: string, since: number) => {
-  await Bun.sleep(300)
-  return app.mail.mails.slice(since).filter((mail) => mail.to === email && mail.text.includes(words)).length
+/** How many mails with this in them have come to an address since: waits for as many as there should be, and for one too many. */
+const came = async (email: string, words: string, since: number, want: number) => {
+  const all = () => app.mail.mails.slice(since).filter((mail) => mail.to === email && mail.text.includes(words)).length
+  await until(() => all() >= want)
+  await app.noMail(email)
+  return all()
 }
 
 test("an inbox gets at most five mails an hour of each kind, and the answer never tells", async () => {
@@ -153,9 +155,8 @@ test("an inbox gets at most five mails an hour of each kind, and the answer neve
     for (let i = 0; i < 5; i++) expect((await browser.post("/auth/email", { email })).status).toBe(200)
     expect((await browser.post("/auth/email", { email })).status).toBe(429)
     const isKnown = email === known
-    expect([await came(email, "/reset-password/finish#", since), await came(email, "/sign-up/finish#", since), await came(email, "/change-email/finish#", since)])
-      .toEqual(isKnown ? [5, 0, 0] : [0, 5, 5])
-    expect(await came(email, `${app.origin}/sign-in`, since)).toBe(isKnown ? 5 : 0)
+    for (const [words, want] of [["/reset-password/finish#", isKnown ? 5 : 0], ["/sign-up/finish#", isKnown ? 0 : 5], ["/change-email/finish#", isKnown ? 0 : 5], [`${app.origin}/sign-in`, isKnown ? 5 : 0]] as const)
+      expect([words, await came(email, words, since, want)]).toEqual([words, want])
   }
 })
 
@@ -165,7 +166,7 @@ test("sign-ups asked for while someone else has the address do not use up the ow
   await app.through(squatter, ANY, { id: newId(), email })
   const since = app.mail.mails.length
   for (let i = 0; i < 5; i++) await app.browser().post("/auth/sign-up", { email })
-  expect(await came(email, `${app.origin}/sign-in`, since)).toBe(5)
+  expect(await came(email, `${app.origin}/sign-in`, since, 5)).toBe(5)
   await squatter.delete("/auth/user")
   const { token } = await app.link(app.browser(), "/auth/sign-up", email)
   expect((await app.browser().post("/auth/sign-up/finish", { token, password: PASSWORD })).status).toBe(200)
@@ -175,7 +176,7 @@ test("a finished reset makes room for the next one", async () => {
   const { email } = await app.member()
   const since = app.mail.mails.length
   for (let i = 0; i < 5; i++) await app.browser().post("/auth/reset-password", { email })
-  expect(await came(email, "/reset-password/finish#", since)).toBe(5)
+  expect(await came(email, "/reset-password/finish#", since, 5)).toBe(5)
   const { token } = linkIn(app.mail.mails.findLast((mail) => mail.to === email)!)!
   expect((await app.browser().post("/auth/reset-password/finish", { token, password: OTHER_PASSWORD })).status).toBe(200)
   await app.link(app.browser(), "/auth/reset-password", email)
@@ -187,7 +188,7 @@ test("nobody can use up someone's resets before there is an account, nor their c
   const [stranger, owner] = [(await app.member()).browser, app.browser()]
   const since = app.mail.mails.length
   for (let i = 0; i < 6; i++) await stranger.post("/auth/email", { email })
-  expect(await came(email, "/change-email/finish#", since)).toBe(5)
+  expect(await came(email, "/change-email/finish#", since, 5)).toBe(5)
   await app.through(owner, ONE, { id: newId(), email: null })
   const { token } = await app.link(owner, "/auth/email", email)
   expect((await owner.post("/auth/email/finish", { token })).status).toBe(200)

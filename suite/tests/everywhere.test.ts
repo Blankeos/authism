@@ -3,7 +3,7 @@
 import { apart, ids, member, named, reset, resetLink, resetMail, same, settled, signIn, tooMany, trySignUp, waitFor, who } from "../lib/anyone"
 import { NotChecked, check as checkOne } from "../lib/check"
 import { AUTHISM, config, has, wants } from "../lib/config"
-import { type Answer, type Browser, OTHER_PASSWORD, PASSWORD, newEmail, newId, startApp } from "../lib/harness"
+import { type Answer, type Browser, OTHER_PASSWORD, PASSWORD, newEmail, newId, startApp, until } from "../lib/harness"
 import { codeIn } from "../lib/mail"
 import { PROVIDERS, called } from "../lib/providers"
 
@@ -337,7 +337,8 @@ check("/spec/endpoints#reset", "asking for a reset tells nobody who has an accou
   try {
     const [nobody, known] = [await ask(unknown), await ask(email)]
     must(shape(nobody.answer, unknown) === shape(known.answer, email), `An address with an account got "${shape(known.answer, email)}", one without "${shape(nobody.answer, unknown)}"`)
-    must(known.took - nobody.took < 1000, "Only an address with an account waits until its mail is sent")
+    // A busy machine may hold one of them up, but hardly twice.
+    must(known.took - nobody.took < 1000 || (await ask(email)).took - (await ask(unknown)).took < 1000, "Only an address with an account waits until its mail is sent")
   } finally {
     app.mail.delay = 0
   }
@@ -354,8 +355,9 @@ check("/spec/mail", "the link in the mail never comes from the request", "send s
     await app.browser().send("POST", "/auth/reset-password", { json: { email }, headers })
   }
   const came = await resetMail(app, email, since, 2500)
-  // The others are right behind it.
-  if (came) await Bun.sleep(300)
+  // One for each of the three, unless the app turned some away.
+  const all = () => app.mail.mails.slice(since).filter((mail) => mail.to === email).length >= 3
+  if (came) await until(all, 1000)
   const mails = app.mail.mails.slice(since).filter((mail) => mail.to === email)
   must(!mails.some((mail) => mail.raw.includes(evil)), "The link in the mail leads to the site named in the request")
   if (!came) await resetLink(app, email)

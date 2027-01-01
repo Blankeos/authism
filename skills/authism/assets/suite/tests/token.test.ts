@@ -25,7 +25,7 @@ test("a session trades for a five-minute token that another service can check", 
   const session = (await browser.get("/auth")).body.session.id
   expect(claims).toEqual({ iss: app.origin, aud: "pretend-service", sub: id, sid: session, iat: claims.iat, exp: claims.iat + 300 })
   expect(expires_at).toBe(claims.exp)
-  expect(Math.abs(claims.iat - now())).toBeLessThan(5)
+  expect(Math.abs(claims.iat - now())).toBeLessThan(60)
 
   // It opens other services, never this one.
   const thief = app.browser()

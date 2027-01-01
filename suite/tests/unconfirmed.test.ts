@@ -19,7 +19,7 @@ async function signUp(app: App, email = newEmail(), browser: Browser = app.brows
 describe.skipIf(onlyRunning)("with email confirmation off", () => {
   test("a database and that one setting are enough to sign up and in", async () => {
     const app = await startApp({ ...NOTHING, AUTH_CONFIRM_EMAIL: "off" })
-    expect(app.output.split("\n").filter((line) => line.includes("AUTH_CONFIRM_EMAIL"))).toHaveLength(1)
+    await app.said("AUTH_CONFIRM_EMAIL")
     const planted = "p".repeat(43)
     const browser = app.browser()
     browser.jar.set("auth_session", planted)
@@ -32,6 +32,8 @@ describe.skipIf(onlyRunning)("with email confirmation off", () => {
     expect((await browser.get("/auth/methods")).body).toEqual({ confirm_email: false, mail: false, code: false, organizations: false, providers: [] })
     expect(codeOf(await browser.post("/auth/reset-password", { email }))).toEqual([404, "method_off"])
     expect(codeOf(await browser.post("/auth/email", { email: newEmail() }))).toEqual([404, "method_off"])
+    // Said once, when it starts.
+    expect(app.output.split("\n").filter((line) => line.includes("AUTH_CONFIRM_EMAIL"))).toHaveLength(1)
   })
 
   test("the rules for emails and passwords stay, and one address is one account", async () => {
@@ -61,7 +63,7 @@ describe.skipIf(onlyRunning)("with email confirmation off", () => {
     const google = { id: newId(), email: newEmail("squatter") }
     await app.through(squatter, ANY, google, { link: true })
     // An address nobody proved may be a stranger's: no notices.
-    expect(await app.mail.none(email)).toBe(true)
+    expect(await app.noMail(email)).toBe(true)
 
     const owner = app.browser()
     const { token } = await app.link(owner, "/auth/reset-password", email)
@@ -121,7 +123,7 @@ describe.skipIf(onlyRunning)("with email confirmation off", () => {
     const next = newEmail()
     const { token } = await app.link(browser, "/auth/email", next)
     expect((await browser.post("/auth/email/finish", { token })).body.user).toMatchObject({ email: next, email_confirmed: true })
-    expect(await app.mail.none(email)).toBe(true)
+    expect(await app.noMail(email)).toBe(true)
   })
 })
 
