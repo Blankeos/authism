@@ -9,7 +9,7 @@ In your app's folder:
 npx github:Blankeos/authism test
 ```
 
-It starts your app with an empty database, plays the browser, the mail server and the providers, and attacks the sign-in. No AI is involved, so you get the same answer every time. It takes about a minute, and needs [Node](https://nodejs.org). With only [Bun](https://bun.sh), write `bunx --bun` in place of `npx`.
+It starts your app with an empty database, plays the browser, the mail server and the providers, and attacks the sign-in. No AI is involved: the same checks run every time. [A few measure time](/testing#in-a-script), and a very busy machine can fool those. It takes about a minute, and needs [Node](https://nodejs.org). With only [Bun](https://bun.sh), write `bunx --bun` in place of `npx`.
 
 It starts the app with the `start` script in `package.json`, and says so. No such script, or an app in Rust, Go, Blood or another language with a `package.json` beside it? Then it doesn't guess. Build the app, and say how:
 
@@ -35,7 +35,7 @@ Is Authism at `/auth`, as it comes? Then it runs without a config, but checks no
 
 A route takes everything under it along: here `/sign-in/google` is at `/api/auth/login/google`.
 
-`npx github:Blankeos/authism init` looks at your app and writes a first one. It says what it found and what it didn't, so read it before you trust it. It takes `--start` and `--database` too, and writes down the first. If your app still has the whole list of providers, it writes down only those with keys. Like `test`, it starts the app with an empty database that has the auth tables.
+`npx github:Blankeos/authism init` looks at your app and writes a first one. It says what it found and what it didn't, so read it before you trust it. It takes `--start` and `--database` too, and writes down the first. If your app still has the whole list of providers, it writes down only those with keys. Like `test`, it starts the app with an empty database that has the auth tables, and [proves that the app uses it](/testing#what-it-does-to-your-app) before it sends anything that could change something. For an app that runs already it can't prove that, so it wants [`--throwaway`](/testing#an-app-that-already-runs).
 
 ## Read the result
 
@@ -66,9 +66,21 @@ A last line tells you when a newer recipe is out, and [what changed](/changes). 
 
 These tests make accounts, guess passwords and fill up limits. So:
 
-- **Your database is never touched.** The app gets a new, empty one, which is deleted afterwards. First the test checks that the app really uses it. If not, it stops.
+- **It proves which database your app uses, before anything else.** The app gets a new, empty one, which is deleted afterwards. In an app made from Authism, the test puts a made-up session into it and asks the app who that is. Any other app signs up one person, whose address must then be in the new database. If it isn't, everything stops.
 - **Only this machine.** Any other address is refused, unless you add a long option that says what it means. Only ever do that to an app that is yours, with data that may be lost.
-- **No real mail, no real provider.** Pretend ones take their place, as far as [your app lets them](/testing#a-sign-in-that-isnt-authism).
+- **One mail must reach the pretend mail server before a second one is asked for.** If it doesn't, everything stops. Providers are pretend ones too, as far as [your app lets them](/testing#a-sign-in-that-isnt-authism).
+- **Settings that lead to something real are replaced.** That goes for databases, mail servers, and the keys of well-known mail services, in the `.env` files of the app's folder or in your shell. What `start` itself sets is left as it is.
+
+**What can still happen.** When the test starts your app, and only then, this is the most:
+
+- One account in a wrong database, if your app ignores all of the settings above. The test then says which address to look for, and where, if it can see that. An app made from Authism doesn't even get that one.
+- Up to three mails to one address at `example.com`, which is nobody's, if the address of the mail service and its key are fixed in your code.
+- More of those, if such an app also has no reset and no mailed code in its `routes`, and writes to everyone who signs up. Then nothing tells the test that mail goes out.
+- Whatever your app does by itself when it starts, such as changing the tables of a database that is fixed in the code. It runs before anyone can look.
+
+The test only looks at databases and mail. A payment service, a file store or a queue gets whatever your app sends to it when somebody signs up. Keep their keys out of `start` and `.env` while you test, or use test keys.
+
+With `"throwaway": true`, or for an app that already runs, you say yourself that the database may be lost, and nobody checks.
 
 ## The config
 
@@ -76,7 +88,7 @@ Everything may be left out. A wrong name stops the test and tells you the neares
 
 | | |
 |---|---|
-| `version` | The [recipe](/changes) your app was made from. `init` writes it. If the tests are of another version, the result says so. |
+| `version` | The [recipe](/changes) your app was made from. `init` writes it, or `0.0.0` for an app from before there were numbers. If the tests are of another version, the result says so. |
 | `start` | How to start the app. Default: the `start` script in `package.json`. |
 | `database` | Where databases may be made and dropped, such as `postgres://postgres:pretend@127.0.0.1:5432/postgres`. Default: SQLite. |
 | `path` | Where the auth is. Default: `/auth`. |
@@ -142,15 +154,16 @@ The app is started anew for each check, so `start` must also make its tables. It
 | `$THROWAWAY` | An empty folder, for a database file |
 | `DATABASE_URL` | An empty database, SQLite or the PostgreSQL one from `database` |
 | `SMTP_HOST`, `SMTP_PORT` | The pretend mail server. It asks for no password, and has no TLS |
+| `MAIL_SERVICE` | A pretend mail service, to use as the address of yours |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Made-up keys. The same for each provider in `providers` |
 
 **Four routes are needed:** `/` (who is signed in, as JSON), `/sign-up`, `/sign-in` and `/sign-out`. Name the others that the app has: `/password`, `/reset-password` and its `/finish`, `/sign-in/code` and its `/finish`, `/sign-in/:provider` and its `/callback`. What you leave out is not checked.
 
-**No database file?** If the app keeps everything in memory, add `"throwaway": true`. That says its data may be lost.
+**Another kind of database, or none?** The test can look into SQLite files and PostgreSQL. If the app keeps everything in memory, encrypts the addresses, or uses another database that may be lost, add `"throwaway": true`. Then nobody checks which one it is.
 
 **Where to send someone after signing in:** if the app takes such an address, name its field, as in `"redirect_url": "next"`. Then the test tries to send people to another site with it. Otherwise that is "not checked".
 
-**Mail and providers.** An app on Node or Bun needs nothing: its calls to well-known providers, and to mail services such as Resend, Postmark, SendGrid and Amazon SES, go to the pretend ones. In other languages the app must be able to take their addresses from its settings. Mail over SMTP works in any language.
+**Mail and providers.** An app on Node or Bun needs nothing: its calls to well-known providers, and to mail services such as Resend, Postmark, SendGrid and Amazon SES, go to the pretend ones. In other languages the app must be able to take their addresses from its settings, such as `MAIL_URL=$MAIL_SERVICE` in `start`. Mail over SMTP works in any language. An app without mail needs nothing: leave those routes out.
 
 ## An app that already runs
 
@@ -161,7 +174,7 @@ eval "$(npx github:Blankeos/authism env)"
 DATABASE_URL=file:throwaway.db PORT=3000 AUTH_URL=http://localhost:3000 npm start
 ```
 
-Then, in another terminal, with the same `DATABASE_URL` so that it can look into the tables:
+Then, in the same folder in another terminal, with the same `DATABASE_URL` so that it can look into the tables:
 
 ```sh
 DATABASE_URL=file:throwaway.db npx github:Blankeos/authism test http://localhost:3000 --throwaway
@@ -173,7 +186,7 @@ DATABASE_URL=file:throwaway.db npx github:Blankeos/authism test http://localhost
 
 It ends with `0` when nothing failed, `1` when something did, and `2` when it could not test. `--json` prints the result for programs, with the skipped checks in it.
 
-A few checks measure time. They try again when the machine is busy, but if one of those fails, run the command once more before you believe it.
+A few checks measure time, or wait for something only so long. They try again when the machine is busy. If a failure speaks of time or of something that never came, run the command once more before you believe it. The other checks don't depend on that.
 
 ## Do the tests notice?
 
