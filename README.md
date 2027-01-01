@@ -56,4 +56,4 @@ Sponge is your stack. Jam is auth.
 
 ## What has been checked
 
-The JavaScript version passes every test in the suite, on SQLite and PostgreSQL. That means those checks pass, not that nothing can go wrong. This is an early version: a round of fixes to account linking and recovery is still on its way to the Rust, Go and Blood versions, which don't pass the newest tests yet. So don't put it in a live app yet. No person has audited it: [what was checked, and what wasn't](docs/not-covered.md).
+The JavaScript, Rust, Go and Blood versions pass every test in the suite, on SQLite and PostgreSQL. That means those checks pass, not that nothing can go wrong. This is an early version. No person has audited it: [what was checked, and what wasn't](docs/not-covered.md).

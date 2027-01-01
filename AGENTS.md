@@ -90,7 +90,7 @@ Keep it short, in this order:
 3. That email confirmation is off, and what that costs. [How to turn it on](docs/start.md#turn-on-email-confirmation).
 4. What works differently now: what needs a sign-in, and what happened to old rows.
 5. Which providers you added, if any, and for each: which keys turn it on, where to get them, and the callback to register.
-6. That Authism is an early version, not ready for a live app: fixes to account linking and recovery are on their way.
+6. That Authism is an early version, and no person has audited it yet. [What was checked, and what wasn't](docs/not-covered.md).
 7. Last, the one-line offer of other providers from [Which providers](#which-providers). Only now, at the first setup.
 
 ### Never

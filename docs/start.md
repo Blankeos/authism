@@ -42,7 +42,7 @@ Then open http://localhost:4420/sign-up. The mail and the providers are pretend.
 
 ## Before you go live
 
-This is an early version: a round of fixes to account linking and recovery is still on its way, so don't put it in a live app yet.
+This is an early version, and no person has audited it yet. [What was checked, and what wasn't](/not-covered).
 
 The rest can wait until your app works. Your agent can do it with you.
 
