@@ -3,7 +3,7 @@ import * as bun from "bun:test"
 import { appendFileSync } from "node:fs"
 import { basename } from "node:path"
 import { AUTHISM, NotChecked, Stop } from "./config"
-import { stopAll } from "./harness"
+import { last, stopAll } from "./harness"
 
 // Bun's test runner ends without an "exit". A test that failed halfway may have left a server.
 bun.afterAll(stopAll)
@@ -36,7 +36,8 @@ function one(name: string, work: Work, about: About = {}, args: unknown[] = []) 
   const full = named(args.length ? name.replace("%s", String(args[0])) : name)
   bun.test(args.length ? name.replace("%s", String(args[0])) : name, async () => {
     let timer: Timer | undefined
-    const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`No end to it in ${LIMIT / 1000} seconds`)), LIMIT - 500) })
+    last.sign = Date.now()
+    const late = new Promise((_, no) => { timer = setInterval(() => Date.now() - last.sign > LIMIT && no(new Error(`No answer for ${LIMIT / 1000} seconds`)), 500) })
     try {
       await Promise.race([work(...args), late])
       write(full, "passed")
@@ -46,9 +47,9 @@ function one(name: string, work: Work, about: About = {}, args: unknown[] = []) 
       write(full, can ? "failed" : "not checked", why, about)
       if (can) throw error
     } finally {
-      clearTimeout(timer)
+      clearInterval(timer)
     }
-  }, LIMIT)
+  }, 20 * LIMIT)
 }
 
 function skipped(why: string) {

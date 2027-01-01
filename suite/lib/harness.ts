@@ -47,6 +47,9 @@ export async function until<T>(look: () => T | Promise<T>, ms = 10_000): Promise
   }
 }
 
+/** When the app last did something for us. A slow machine is no reason to call a test stuck. */
+export const last = { sign: Date.now() }
+
 let count = Date.now() % 1e9
 /** A new address each time, so tests never meet. */
 export const newEmail = (name = "ana") => `${name}.${(count++).toString(36)}@example.com`
@@ -126,6 +129,7 @@ export class App {
   }
 
   run(env: Env) {
+    last.sign = Date.now()
     this.env = env
     this.origin = env.AUTH_URL ?? `http://localhost:${env.PORT}`
     this.base = `http://127.0.0.1:${env.PORT}`
@@ -173,7 +177,8 @@ export class App {
 
   /** Waits until it answers. `anything` will do when its paths aren't known yet. */
   async ready(anything = false) {
-    const deadline = Date.now() + (AUTHISM ? 20_000 : 90_000)
+    const started = Date.now()
+    const deadline = started + (AUTHISM ? 50_000 : 90_000)
     const { path } = translate("GET", AUTHISM ? "/auth/methods" : "/auth")
     let last = "nothing"
     while (Date.now() < deadline) {
@@ -185,7 +190,7 @@ export class App {
       if (anything ? status : AUTHISM ? status === 200 : status && status < 500 && status !== 404) return this
       if (status) last = String(status)
       // It is up, and this isn't one of its pages.
-      if (status === 404 && Date.now() > deadline - (AUTHISM ? 17_000 : 80_000)) break
+      if (status === 404 && Date.now() > started + (AUTHISM ? 3000 : 10_000)) break
       await Bun.sleep(25)
     }
     throw new Stop(last === "404"
@@ -385,6 +390,7 @@ export class Browser {
     const url = new URL(path, this.app.origin)
     const res = await fetch(this.app.base + url.pathname + url.search, { method, headers, body, redirect: "manual" })
     const text = await res.text()
+    last.sign = Date.now()
     if (res.status >= 500 && AUTHISM) throw new Error(`${method} ${path} answered ${res.status}: ${text}\n${RUNNING ? "" : this.app.output.slice(-2000)}`)
     const cookies = res.headers.getSetCookie().map(parseCookie)
     for (const cookie of cookies) {
